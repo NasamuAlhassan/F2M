@@ -71,6 +71,20 @@
       "when": 1796725718602,
       "tag": "0009_inspection_appeals",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796731139332,
+      "tag": "0010_driver_strikes",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796734235326,
+      "tag": "0011_driver_location",
+      "breakpoints": true
     }
   ]
 }

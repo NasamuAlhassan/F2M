@@ -18,15 +18,22 @@ import {
   getLot,
   getRegion,
   getJobForContract,
+  cancelWaitingJob,
+  headedTo,
+  isReturnLoad,
   jobSummary,
   listAvailableDrivers,
   listJobsForDriver,
   listOffersForDriver,
   listOpenRequestsForDriver,
   listVehicleClasses,
+  pausedUntil,
   quoteTransportOptions,
+  releaseJob,
   requestTransport,
   retryDispatch,
+  shareDriverLocation,
+  stopSharingLocation,
   t,
   updateDriverProfile,
   type DeliveryJob,
@@ -158,6 +165,13 @@ export async function logisticsRoutes(app: FastifyInstance): Promise<void> {
     return { job: job ? await jobView(job) : null };
   });
 
+  // Stop looking for a driver; any fee held goes back.
+  app.post('/jobs/:id/cancel', { preHandler: [app.authBuyer] }, async (req) => {
+    const { id } = req.params as { id: string };
+    const job = await cancelWaitingJob(id, req.user.sub);
+    return { ok: true, state: job.state };
+  });
+
   app.post('/jobs/:id/retry-dispatch', { preHandler: [app.authBuyer] }, async (req) => {
     const { id } = req.params as { id: string };
     return { job: await jobView(await retryDispatch(id, req.user.sub)) };
@@ -172,7 +186,10 @@ export async function logisticsRoutes(app: FastifyInstance): Promise<void> {
   // ---- Driver side (same domain calls the USSD screens make) ----
   app.get('/driver/jobs', { preHandler: [app.authDriver] }, async (req) => {
     const driverId = req.user.sub;
+    const from = await headedTo(driverId);
     return {
+      // Set when the driver has left jobs too often: no new offers until then.
+      pausedUntil: await pausedUntil(driverId),
       offers: await Promise.all((await listOffersForDriver(driverId)).map(async (o) => ({
                 jobId: o.jobId,
                 expiresAt: o.expiresAt,
@@ -180,7 +197,9 @@ export async function logisticsRoutes(app: FastifyInstance): Promise<void> {
               }))),
       // Read-only queue behind the sequential dispatcher (D-023) — the board's
       // "open requests" section.
-      openRequests: await Promise.all((await listOpenRequestsForDriver(driverId)).map((j) => jobView(j, driverId))),
+      // `returnLoad`: it starts near where the current or last trip ends; those come first.
+      openRequests: (await Promise.all((await listOpenRequestsForDriver(driverId)).map(async (j) => ({ ...(await jobView(j, driverId)), returnLoad: isReturnLoad(j, from) }))))
+        .sort((a, b) => Number(b.returnLoad) - Number(a.returnLoad)),
       jobs: await Promise.all((await listJobsForDriver(driverId)).map((j) => jobView(j, driverId))),
     };
   });
@@ -227,6 +246,26 @@ export async function logisticsRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     await declineJob(id, req.user.sub);
     return { ok: true };
+  });
+
+  // The driver's own choice to let the buyer and farmer follow them; the page posts while it is open.
+  app.post('/jobs/:id/location', { preHandler: [app.authDriver] }, async (req) => {
+    const { id } = req.params as { id: string };
+    const point = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).parse(req.body ?? {});
+    await shareDriverLocation(id, req.user.sub, point);
+    return { ok: true };
+  });
+  app.delete('/jobs/:id/location', { preHandler: [app.authDriver] }, async (req) => {
+    const { id } = req.params as { id: string };
+    await stopSharingLocation(id, req.user.sub);
+    return { ok: true };
+  });
+
+  // "I cannot make it": allowed once funded and before loading.
+  app.post('/jobs/:id/release', { preHandler: [app.authDriver] }, async (req) => {
+    const { id } = req.params as { id: string };
+    await releaseJob(id, req.user.sub);
+    return { ok: true, pausedUntil: await pausedUntil(req.user.sub) };
   });
 
   app.post('/jobs/:id/pickup', { preHandler: [app.authDriver] }, async (req) => {

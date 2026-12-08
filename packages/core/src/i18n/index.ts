@@ -107,6 +107,11 @@ export function resolveText(locale: string, text: I18nText): string {
   return t(locale, text.key, text.params);
 }
 
+export const englishKeys = (): string[] => Object.keys(en);
+
+/** True when the language has its own wording for the line, rather than falling back to English. */
+export const hasOwnText = (locale: string, key: string): boolean => Boolean(catalogs[locale]?.[key]);
+
 export function hasKey(locale: string, key: string): boolean {
   return Boolean(catalogs[locale]?.[key] ?? catalogs['en']?.[key]);
 }

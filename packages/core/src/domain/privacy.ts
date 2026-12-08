@@ -30,6 +30,7 @@ import {
 } from '../db/schema';
 import { DomainError, notFound } from './errors';
 import { withdrawLot } from './lots';
+import { jobEscrowBalance } from './ledger';
 import { owedRefunds } from './paymentFlow';
 import { rejectOffer, withdrawDemand, withdrawOffer } from './offers';
 import type { SubjectKind } from './verification';
@@ -46,12 +47,13 @@ import type { SubjectKind } from './verification';
  * and Ghana's Data Protection Act, 2012 (Act 843) also has registration duties that
  * are the owner's to meet.
  */
-export const PRIVACY_VERSION = '2026-12';
+export const PRIVACY_VERSION = '2026-12.2';
 
 export const PRIVACY_NOTICE: string[] = [
   'Farm to Market keeps your name, phone number, region and mobile-money number, and what you list, buy, carry and are paid.',
   'It uses them to match and complete sales, to send you messages about them, and to settle problems.',
   'People you trade with see your name and, once a sale is paid for, your phone number. F2M staff see what they need to help you, and an inspector sent to check produce sees the names, phone numbers and pickup place.',
+  'A driver can choose to share their location during a delivery. F2M keeps only the latest position, and tells the buyer and farmer of that delivery how far away the driver is. It is deleted when the driver arrives, gives up the job or turns sharing off, or after six hours with no update.',
   'Photos of produce may be graded by an AI service, and voice notes may be turned into text by a speech service.',
   'You can ask for a copy of your data, or ask for your account to be deleted. Records of sales and money, including the mobile-money numbers payments went to, are kept after deletion.',
   'F2M never asks for your mobile-money PIN.',
@@ -73,7 +75,7 @@ async function profile(s: Subject): Promise<Record<string, unknown> & { id: stri
   return row;
 }
 
-export async function recordConsent(s: Subject, version: string, channel: 'web' | 'ussd'): Promise<void> {
+export async function recordConsent(s: Subject, version: string, channel: 'web' | 'ussd' | 'ivr'): Promise<void> {
   if (version !== PRIVACY_VERSION) throw new DomainError('That privacy notice is out of date; read the current one', 'OLD_NOTICE', 409);
   if ((await acceptedVersion(s)) === version) return;
   await db.insert(consents).values({ subjectKind: s.kind, subjectId: s.id, version, channel });
@@ -108,7 +110,7 @@ export async function exportData(s: Subject) {
     listings: s.kind === 'farmer' ? await db.select().from(lots).where(eq(lots.farmerId, s.id)) : [],
     requests: s.kind === 'buyer' ? await db.select().from(demands).where(eq(demands.buyerId, s.id)) : [],
     orders: myContracts.map((c) => ({ id: c.id, state: c.state, quantityKg: c.quantityKg, agreedTotal: c.agreedTotal, platformFee: s.kind === 'buyer' ? c.platformFee : undefined, createdAt: c.createdAt })),
-    deliveries: myJobs.map((j) => ({ id: j.id, jobCode: j.jobCode, state: j.state, fee: j.quoteAmount })),
+    deliveries: myJobs.map((j) => ({ id: j.id, jobCode: j.jobCode, state: j.state, fee: j.quoteAmount, sharedLocation: j.driverSeenAt ? { lat: j.driverLat, lng: j.driverLng, at: j.driverSeenAt } : null })),
     messages:
       s.kind === 'buyer'
         ? (await db.select().from(buyerNotifications).where(eq(buyerNotifications.buyerId, s.id))).map((n) => ({ at: n.createdAt, message: n.message }))
@@ -151,7 +153,14 @@ export async function deletionBlockers(s: Subject): Promise<string[]> {
       .select({ id: deliveryJobs.id })
       .from(deliveryJobs)
       .where(and(eq(deliveryJobs.buyerId, s.id), inArray(deliveryJobs.state, ['ASSIGNED', 'FUNDING_FAILED', 'FUNDS_HELD', 'PICKED_UP', 'ARRIVED', 'DELIVERED'])));
-    if (moving.length) out.push('a delivery you paid for is still open');
+    // A fee kept for a replacement driver is the buyer's money too.
+    const searching = await db
+      .select({ id: deliveryJobs.id })
+      .from(deliveryJobs)
+      .where(and(eq(deliveryJobs.buyerId, s.id), inArray(deliveryJobs.state, ['REQUESTED', 'NO_DRIVER'])));
+    let feeHeld = false;
+    for (const j of searching) if ((await jobEscrowBalance(j.id)) > 0) feeHeld = true;
+    if (moving.length || feeHeld) out.push('a delivery you paid for is still open');
   }
   const reports = await db
     .select({ id: supportCases.id })

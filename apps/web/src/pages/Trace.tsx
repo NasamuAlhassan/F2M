@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, cropWord, ApiError, dateTime, ghs, intlLocale, placeName, sellerName, type PublicTrace, type TraceEvent } from '../api';
 import { POLL } from '../poll';
 import { CropMark, cropAccent, Glyph, RouteSpine } from '../components/engrave';
@@ -42,6 +42,7 @@ const EVENT_TONE: Record<string, Tone> = {
   TRANSPORT_REQUESTED: 'done',
   DRIVER_ASSIGNED: 'done',
   TRANSPORT_FUNDED: 'done',
+  DRIVER_RELEASED: 'refused',
   IN_TRANSIT: 'done',
   TRANSPORT_DELIVERED: 'done',
   DRIVER_PAID: 'done',
@@ -72,6 +73,11 @@ const sentence = (raw: string): string => {
 function eventLabel(e: Pick<TraceEvent, 'type' | 'payload'>, t: T): string {
   if (isLateOwed(e)) return t('web.trace.ev.lateOwed', 'A late payment is owed back to the buyer');
   const type = e.type;
+  if (type === 'DRIVER_RELEASED') {
+    return e.payload?.reason === 'no_show'
+      ? t('web.trace.ev.driverNoShow', 'Driver did not come: looking for another')
+      : t('web.trace.ev.driverDropped', 'Driver could not make it: looking for another');
+  }
   switch (type) {
     case 'LOT_REGISTERED': return t('web.trace.ev.listed', 'Listed for sale');
     case 'LOT_UPDATED': return t('web.trace.ev.updated', 'Listing changed');
@@ -153,6 +159,7 @@ function detailParts(payload: Record<string, unknown>, t: T, lateOwed = false, g
       case 'measuredKg': out.push(t('web.trace.p.weighed', 'weighed {kg} kg', { kg: n })); break;
       case 'distanceKm': out.push(t('web.trace.p.km', '{km} km', { km: n })); break;
       case 'vehicleClassCode': out.push(words(s)); break;
+      case 'jobCode': out.push(s); break; // a reference: its capitals stay
       case 'amount':
       case 'finalAmount': if (Number.isFinite(n)) out.push(ghs(n)); break;
       case 'refunded':
@@ -220,7 +227,9 @@ export function TraceEventLog({ events, gradeDeclared = true }: { events: TraceE
       {events.map((e, i) => {
         const late = isLateOwed(e);
         const tone: Tone = late ? 'quiet' : (EVENT_TONE[e.type] ?? 'quiet');
-        const details = e.payload ? detailParts(e.payload, t, late, gradeDeclared) : [];
+        // The label already says why a driver left.
+        const payload = e.type === 'DRIVER_RELEASED' && e.payload ? { ...e.payload, reason: null } : e.payload;
+        const details = payload ? detailParts(payload, t, late, gradeDeclared) : [];
         const last = i === events.length - 1;
         return (
           <li key={e.id} className="relative flex gap-3 pb-4 last:pb-0">
@@ -264,7 +273,10 @@ export function TracePage() {
   const events = priv.data?.events ?? (forbidden ? pub.data?.events : undefined);
 
   const title = t('web.trace.pageTitle', 'Lot history');
-  const back = { to: '/market', label: t('web.market.title', 'Marketplace') };
+  const came = useLocation().state as { fromListing?: boolean; from?: string } | null;
+  const back = came?.fromListing
+    ? { to: `/lots/${id}`, label: t('web.tab.lot', 'Listing'), state: { from: came.from } }
+    : { to: '/market', label: t('web.market.title', 'Marketplace') };
   const subtitle = t('web.trace.subtitle', 'Every step from farm to buyer, written down as it happened. No one can change or delete an entry.');
 
   if (!events) {

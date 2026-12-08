@@ -1,5 +1,8 @@
 import {
   addInspector,
+  listDriverStrikes,
+  pilotSummary,
+  waiveStrike,
   assignInspection,
   cancelInspection,
   inspectionQueue,
@@ -82,7 +85,18 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     return await claimCase(await getClaim(id));
   });
 
+  // How the pilot is going, in a handful of numbers.
+  app.get('/admin/summary', { preHandler: [app.authAdmin] }, async () => pilotSummary());
+
   // The pilot rail (PAYMENT_PROVIDER=manual): money a person must look for or send by hand.
+  app.get('/admin/driver-strikes', { preHandler: [app.authAdmin] }, async () => ({ strikes: await listDriverStrikes() }));
+
+  app.post('/admin/driver-strikes/:id/waive', { preHandler: [app.authAdmin] }, async (req) => {
+    const { id } = req.params as { id: string };
+    await waiveStrike(id, `admin:${req.login.authUserId}`);
+    return { ok: true };
+  });
+
   app.get('/admin/payments', { preHandler: [app.authAdmin] }, async () => ({
     tasks: (await pendingManualPayments()).map((t) => ({
       id: t.payment.id,

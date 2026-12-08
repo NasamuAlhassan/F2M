@@ -1,0 +1,746 @@
+[
+ {
+  "file": "en-speaker1-01.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "MAIZE",
+   "quantity": 10
+  }
+ },
+ {
+  "file": "en-speaker1-02.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "MAIZE",
+   "unit": "BAG_50KG",
+   "quantity": 5,
+   "price": 300
+  }
+ },
+ {
+  "file": "en-speaker1-03.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "TOMATO",
+   "quantity": 20
+  }
+ },
+ {
+  "file": "en-speaker1-04.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "TOMATO",
+   "quantity": 8,
+   "price": 600
+  }
+ },
+ {
+  "file": "en-speaker1-05.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "YAM"
+  }
+ },
+ {
+  "file": "en-speaker1-06.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "RICE",
+   "quantity": 15
+  }
+ },
+ {
+  "file": "en-speaker1-07.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "GROUNDNUT",
+   "quantity": 4,
+   "price": 500
+  }
+ },
+ {
+  "file": "en-speaker1-08.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "ONION",
+   "quantity": 12
+  }
+ },
+ {
+  "file": "en-speaker1-09.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "SOYBEAN",
+   "quantity": 7
+  }
+ },
+ {
+  "file": "en-speaker1-10.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "MILLET",
+   "quantity": 30
+  }
+ },
+ {
+  "file": "en-speaker1-11.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "COWPEA",
+   "quantity": 3
+  }
+ },
+ {
+  "file": "en-speaker1-12.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "SORGHUM",
+   "quantity": 6
+  }
+ },
+ {
+  "file": "en-speaker1-13.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "CASSAVA",
+   "quantity": 9
+  }
+ },
+ {
+  "file": "en-speaker1-14.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "PEPPER",
+   "quantity": 10,
+   "price": 400
+  }
+ },
+ {
+  "file": "en-speaker1-15.wav",
+  "locale": "en",
+  "expect": {
+   "crop": "PLANTAIN",
+   "quantity": 50
+  }
+ },
+ {
+  "file": "tw-speaker1-01.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "MAIZE",
+   "quantity": 10
+  }
+ },
+ {
+  "file": "tw-speaker1-02.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "MAIZE",
+   "unit": "BAG_50KG",
+   "quantity": 5,
+   "price": 300
+  }
+ },
+ {
+  "file": "tw-speaker1-03.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "TOMATO",
+   "quantity": 20
+  }
+ },
+ {
+  "file": "tw-speaker1-04.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "TOMATO",
+   "quantity": 8,
+   "price": 600
+  }
+ },
+ {
+  "file": "tw-speaker1-05.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "YAM"
+  }
+ },
+ {
+  "file": "tw-speaker1-06.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "RICE",
+   "quantity": 15
+  }
+ },
+ {
+  "file": "tw-speaker1-07.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "GROUNDNUT",
+   "quantity": 4,
+   "price": 500
+  }
+ },
+ {
+  "file": "tw-speaker1-08.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "ONION",
+   "quantity": 12
+  }
+ },
+ {
+  "file": "tw-speaker1-09.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "SOYBEAN",
+   "quantity": 7
+  }
+ },
+ {
+  "file": "tw-speaker1-10.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "MILLET",
+   "quantity": 30
+  }
+ },
+ {
+  "file": "tw-speaker1-11.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "COWPEA",
+   "quantity": 3
+  }
+ },
+ {
+  "file": "tw-speaker1-12.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "SORGHUM",
+   "quantity": 6
+  }
+ },
+ {
+  "file": "tw-speaker1-13.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "CASSAVA",
+   "quantity": 9
+  }
+ },
+ {
+  "file": "tw-speaker1-14.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "PEPPER",
+   "quantity": 10,
+   "price": 400
+  }
+ },
+ {
+  "file": "tw-speaker1-15.wav",
+  "locale": "tw",
+  "expect": {
+   "crop": "PLANTAIN",
+   "quantity": 50
+  }
+ },
+ {
+  "file": "ee-speaker1-01.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "MAIZE",
+   "quantity": 10
+  }
+ },
+ {
+  "file": "ee-speaker1-02.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "MAIZE",
+   "unit": "BAG_50KG",
+   "quantity": 5,
+   "price": 300
+  }
+ },
+ {
+  "file": "ee-speaker1-03.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "TOMATO",
+   "quantity": 20
+  }
+ },
+ {
+  "file": "ee-speaker1-04.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "TOMATO",
+   "quantity": 8,
+   "price": 600
+  }
+ },
+ {
+  "file": "ee-speaker1-05.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "YAM"
+  }
+ },
+ {
+  "file": "ee-speaker1-06.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "RICE",
+   "quantity": 15
+  }
+ },
+ {
+  "file": "ee-speaker1-07.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "GROUNDNUT",
+   "quantity": 4,
+   "price": 500
+  }
+ },
+ {
+  "file": "ee-speaker1-08.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "ONION",
+   "quantity": 12
+  }
+ },
+ {
+  "file": "ee-speaker1-09.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "SOYBEAN",
+   "quantity": 7
+  }
+ },
+ {
+  "file": "ee-speaker1-10.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "MILLET",
+   "quantity": 30
+  }
+ },
+ {
+  "file": "ee-speaker1-11.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "COWPEA",
+   "quantity": 3
+  }
+ },
+ {
+  "file": "ee-speaker1-12.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "SORGHUM",
+   "quantity": 6
+  }
+ },
+ {
+  "file": "ee-speaker1-13.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "CASSAVA",
+   "quantity": 9
+  }
+ },
+ {
+  "file": "ee-speaker1-14.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "PEPPER",
+   "quantity": 10,
+   "price": 400
+  }
+ },
+ {
+  "file": "ee-speaker1-15.wav",
+  "locale": "ee",
+  "expect": {
+   "crop": "PLANTAIN",
+   "quantity": 50
+  }
+ },
+ {
+  "file": "dag-speaker1-01.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "MAIZE",
+   "quantity": 10
+  }
+ },
+ {
+  "file": "dag-speaker1-02.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "MAIZE",
+   "unit": "BAG_50KG",
+   "quantity": 5,
+   "price": 300
+  }
+ },
+ {
+  "file": "dag-speaker1-03.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "TOMATO",
+   "quantity": 20
+  }
+ },
+ {
+  "file": "dag-speaker1-04.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "TOMATO",
+   "quantity": 8,
+   "price": 600
+  }
+ },
+ {
+  "file": "dag-speaker1-05.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "YAM"
+  }
+ },
+ {
+  "file": "dag-speaker1-06.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "RICE",
+   "quantity": 15
+  }
+ },
+ {
+  "file": "dag-speaker1-07.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "GROUNDNUT",
+   "quantity": 4,
+   "price": 500
+  }
+ },
+ {
+  "file": "dag-speaker1-08.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "ONION",
+   "quantity": 12
+  }
+ },
+ {
+  "file": "dag-speaker1-09.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "SOYBEAN",
+   "quantity": 7
+  }
+ },
+ {
+  "file": "dag-speaker1-10.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "MILLET",
+   "quantity": 30
+  }
+ },
+ {
+  "file": "dag-speaker1-11.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "COWPEA",
+   "quantity": 3
+  }
+ },
+ {
+  "file": "dag-speaker1-12.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "SORGHUM",
+   "quantity": 6
+  }
+ },
+ {
+  "file": "dag-speaker1-13.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "CASSAVA",
+   "quantity": 9
+  }
+ },
+ {
+  "file": "dag-speaker1-14.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "PEPPER",
+   "quantity": 10,
+   "price": 400
+  }
+ },
+ {
+  "file": "dag-speaker1-15.wav",
+  "locale": "dag",
+  "expect": {
+   "crop": "PLANTAIN",
+   "quantity": 50
+  }
+ },
+ {
+  "file": "ha-speaker1-01.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "MAIZE",
+   "quantity": 10
+  }
+ },
+ {
+  "file": "ha-speaker1-02.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "MAIZE",
+   "unit": "BAG_50KG",
+   "quantity": 5,
+   "price": 300
+  }
+ },
+ {
+  "file": "ha-speaker1-03.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "TOMATO",
+   "quantity": 20
+  }
+ },
+ {
+  "file": "ha-speaker1-04.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "TOMATO",
+   "quantity": 8,
+   "price": 600
+  }
+ },
+ {
+  "file": "ha-speaker1-05.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "YAM"
+  }
+ },
+ {
+  "file": "ha-speaker1-06.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "RICE",
+   "quantity": 15
+  }
+ },
+ {
+  "file": "ha-speaker1-07.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "GROUNDNUT",
+   "quantity": 4,
+   "price": 500
+  }
+ },
+ {
+  "file": "ha-speaker1-08.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "ONION",
+   "quantity": 12
+  }
+ },
+ {
+  "file": "ha-speaker1-09.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "SOYBEAN",
+   "quantity": 7
+  }
+ },
+ {
+  "file": "ha-speaker1-10.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "MILLET",
+   "quantity": 30
+  }
+ },
+ {
+  "file": "ha-speaker1-11.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "COWPEA",
+   "quantity": 3
+  }
+ },
+ {
+  "file": "ha-speaker1-12.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "SORGHUM",
+   "quantity": 6
+  }
+ },
+ {
+  "file": "ha-speaker1-13.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "CASSAVA",
+   "quantity": 9
+  }
+ },
+ {
+  "file": "ha-speaker1-14.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "PEPPER",
+   "quantity": 10,
+   "price": 400
+  }
+ },
+ {
+  "file": "ha-speaker1-15.wav",
+  "locale": "ha",
+  "expect": {
+   "crop": "PLANTAIN",
+   "quantity": 50
+  }
+ },
+ {
+  "file": "kus-speaker1-01.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "MAIZE",
+   "quantity": 10
+  }
+ },
+ {
+  "file": "kus-speaker1-02.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "MAIZE",
+   "unit": "BAG_50KG",
+   "quantity": 5,
+   "price": 300
+  }
+ },
+ {
+  "file": "kus-speaker1-03.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "TOMATO",
+   "quantity": 20
+  }
+ },
+ {
+  "file": "kus-speaker1-04.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "TOMATO",
+   "quantity": 8,
+   "price": 600
+  }
+ },
+ {
+  "file": "kus-speaker1-05.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "YAM"
+  }
+ },
+ {
+  "file": "kus-speaker1-06.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "RICE",
+   "quantity": 15
+  }
+ },
+ {
+  "file": "kus-speaker1-07.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "GROUNDNUT",
+   "quantity": 4,
+   "price": 500
+  }
+ },
+ {
+  "file": "kus-speaker1-08.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "ONION",
+   "quantity": 12
+  }
+ },
+ {
+  "file": "kus-speaker1-09.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "SOYBEAN",
+   "quantity": 7
+  }
+ },
+ {
+  "file": "kus-speaker1-10.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "MILLET",
+   "quantity": 30
+  }
+ },
+ {
+  "file": "kus-speaker1-11.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "COWPEA",
+   "quantity": 3
+  }
+ },
+ {
+  "file": "kus-speaker1-12.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "SORGHUM",
+   "quantity": 6
+  }
+ },
+ {
+  "file": "kus-speaker1-13.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "CASSAVA",
+   "quantity": 9
+  }
+ },
+ {
+  "file": "kus-speaker1-14.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "PEPPER",
+   "quantity": 10,
+   "price": 400
+  }
+ },
+ {
+  "file": "kus-speaker1-15.wav",
+  "locale": "kus",
+  "expect": {
+   "crop": "PLANTAIN",
+   "quantity": 50
+  }
+ }
+]

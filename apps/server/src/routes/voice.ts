@@ -162,12 +162,14 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       const live = await getInboundCallForSession(body.sessionId);
       if (live) return reply.type('application/xml').send(await answer(live.id));
       if (!body.recordingUrl && body.transcript === undefined) {
-        if (!farmer) {
+        const number = e164(phone);
+        // A withheld or foreign number cannot hold an account, so there is nobody to register.
+        if (!number) {
           return reply
             .type('application/xml')
             .send(await sayResponse(t(locale, 'voice.list.notRegistered', { code: config.USSD_SHORTCODE }), locale));
         }
-        const call = await startInboundCall({ phone: normalizePhone(phone), locale, sessionRef: body.sessionId });
+        const call = await startInboundCall({ phone: number, locale, sessionRef: body.sessionId });
         return reply.type('application/xml').send(await answer(call.id));
       }
       // A whole listing in one recording with no call around it (D-038's

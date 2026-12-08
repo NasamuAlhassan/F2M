@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, ApiError, dateTime, ghs, intlLocale, type Rating, type Registries, type Verification } from '../api';
 import { Glyph } from '../components/engrave';
 import { ListCell, ListRow, ListSection, ListValueRow, RowIcon } from '../components/list';
 import { MoneyState, type MoneyStateKind } from '../components/MoneyState';
 import { PayInstructions } from '../components/PayInstructions';
 import { RateCard, RatingLine } from '../components/Ratings';
+import { ReleaseJob } from '../components/ReleaseJob';
 import { VerificationBadge } from '../components/VerificationBadge';
 import { ActionSheet, ConfirmSheet, SheetFrame, SuccessSheet } from '../components/Sheets';
 import {
@@ -42,6 +43,7 @@ import {
   dealTone,
   DRIVER_PATH,
   driverFeeState,
+  feeHeldForNextDriver,
   driverNext,
   driverStepLabel,
   FEE_MONEY_STATE,
@@ -61,6 +63,9 @@ import {
   type DealView,
   type DriverStep,
 } from '../lib/deal';
+import { CancelSearch } from '../components/CancelSearch';
+import { NeedsSignal, sendDriverStep, useOutbox, withPending } from '../lib/outbox';
+import { DriverWhereabouts, SaveSpot, ShareLocation } from '../components/Tracking';
 import { InspectionCard } from '../components/InspectionCard';
 import { useT } from '../lib/i18n';
 import { deadline, useNowClock, type Deadline } from '../lib/time';
@@ -103,13 +108,17 @@ export function DealPage() {
     refetchInterval: sample ? false : 15_000,
   });
 
+  const pending = useOutbox();
+
   useEffect(() => {
     if (!query.data) return;
     const d = query.data.deal;
     document.title = `${d.quantityKg.toLocaleString(intlLocale(code))} kg ${cropWord(d.crop.name, code)} · Farm to Market`;
   }, [query.data, code]);
 
-  if (!query.data) {
+  // A saved copy must not outlive the person's right to see the sale (a job taken back).
+  const gone = query.error instanceof ApiError && (query.error.status === 403 || query.error.status === 404);
+  if (!query.data || gone) {
     return (
       <div className="mx-auto max-w-[var(--measure)]">
         <PageHeader title={t('web.deal.pageTitle', 'Sale')} />
@@ -123,7 +132,7 @@ export function DealPage() {
       </div>
     );
   }
-  return <DealBody view={query.data} sample={Boolean(sample)} queryKey={queryKey} />;
+  return <DealBody view={withPending(query.data, pending)} sample={Boolean(sample)} queryKey={queryKey} />;
 }
 
 /** The registries (vehicle names), shared and cached with every other page. */
@@ -196,6 +205,16 @@ function DealBody({ view, sample, queryKey }: { view: DealView; sample: boolean;
       )}
 
       <NextStep view={view} sample={sample} queryKey={queryKey} />
+      {!sample && view.viewer === 'buyer' && view.transport && (view.transport.state === 'REQUESTED' || view.transport.state === 'NO_DRIVER') && (
+        <CancelSearch
+          jobId={view.transport.jobId}
+          contractId={view.deal.id}
+          heldFee={feeHeldForNextDriver(view.transport.state, view.timeline) ? (view.transport.fee ?? null) : null}
+          className="-mt-4 mb-4"
+        />
+      )}
+      <DriverWhereabouts view={view} />
+      {!sample && <SaveSpot view={view} queryKey={queryKey} />}
       {view.viewer === 'buyer' && <PayInstructions items={view.payInstructions} />}
       <MoneyCard view={view} />
       <InspectionCard view={view} sample={sample} queryKey={queryKey} />
@@ -688,7 +707,10 @@ function NextStep({ view, sample, queryKey }: { view: DealView; sample: boolean;
   } else if (OLDER_PAGE_STEPS[next.action]) {
     const step = OLDER_PAGE_STEPS[next.action]!;
     title = step.title(t, deal.finalGrade);
-    body = step.body(t);
+    body =
+      next.action === 'retry_transport' && feeHeldForNextDriver(view.transport?.state, view.timeline)
+        ? t('web.deal.retryHeldBody', 'Your driver fee is still held, so there is nothing more to pay. Try again, or collect it yourself and the fee is refunded.')
+        : step.body(t);
     main = (
       <Link to={viewer === 'farmer' ? '/farmer/dashboard' : `/contracts/${deal.id}`} viewTransition onClick={pushNav} className={`${btnLargeCls} min-w-0 flex-1`}>
         {step.button(t)}
@@ -775,6 +797,7 @@ const DRIVER_STEPS: Record<
 function DriverStepCard({ view, step, act, note }: { view: DealView; step: DriverStep; act: DealActionApi; note: string | null }) {
   const { t, code } = useT();
   const hours = useReceiptWindowHours();
+  const navigate = useNavigate();
   const { people, deal } = view;
   const [confirmArrive, setConfirmArrive] = useState(false);
   const crop = cropWord(deal.crop.name, code);
@@ -818,6 +841,16 @@ function DriverStepCard({ view, step, act, note }: { view: DealView; step: Drive
             <Glyph name="route" strokeWidth={2} className="h-[1.1em] w-[1.1em]" />
             {t('web.deal.directions', 'Directions')}
           </a>
+        )}
+        {(view.transport?.state === 'FUNDS_HELD' || view.transport?.state === 'PICKED_UP') && <ShareLocation jobId={view.transport.jobId} />}
+        {view.transport?.state === 'FUNDS_HELD' && atFarm && (
+          <ReleaseJob
+            jobId={view.transport.jobId}
+            contractId={view.deal.id}
+            load={t('web.deal.title', '{kg} kg {crop}', { kg: deal.quantityKg.toLocaleString(intlLocale(code)), crop })}
+            fee={view.transport.fee ?? null}
+            onReleased={() => navigate('/driver/jobs')}
+          />
         )}
       </div>
       {confirmArrive && (
@@ -900,6 +933,10 @@ function WAITING_TEXT(t: T, view: DealView, who: string, hours: number | null): 
     case 'retry_transport':
       return t('web.deal.waitRetry', 'No driver yet. Waiting for {who} to try again', { who: buyerName });
     case 'finding_driver':
+      if (feeHeldForNextDriver(view.transport?.state, view.timeline))
+        return viewer === 'buyer'
+          ? t('web.deal.waitAnotherYou', 'Finding another driver. Your fee is still held, so there is nothing more to pay.')
+          : t('web.deal.waitAnother', 'Finding another driver');
       return t('web.deal.waitFinding', 'Finding a driver who works this road');
     case 'securing_transport':
       return viewer === 'driver'
@@ -1224,6 +1261,11 @@ function Timeline({ view }: { view: DealView }) {
   const shown = steps.slice(hidden);
 
   const reached = new Set(view.timeline.map((e) => e.kind));
+  // Back in the search (a driver left): taking the job is still ahead, whoever did it before.
+  if (view.transport && ['REQUESTED', 'NO_DRIVER'].includes(view.transport.state)) {
+    reached.delete('driver_assigned');
+    reached.delete('at_pickup');
+  }
   const lastIdx = Math.max(-1, ...DEAL_PATH.map((k, i) => (reached.has(k) ? i : -1)));
   const closed = ['SETTLED', 'CANCELLED', 'CANCELLED_REFUNDED'].includes(view.deal.state);
   // The driver's Next is always their own tap, the one NextStep shows: grading
@@ -1535,6 +1577,13 @@ function useEventWords(view: DealView) {
         return { title: v === 'driver' ? t('web.deal.evFundedYou', 'Your fee is held for you') : t('web.deal.evFunded', "The driver's fee is held") };
       case 'transport_cancelled':
         return { title: t('web.deal.evTransportCancelled', 'The pickup was cancelled') };
+      case 'driver_released':
+        return {
+          title:
+            (d.reason as string) === 'no_show'
+              ? t('web.deal.evNoShow', 'The driver did not come. F2M is looking for another')
+              : t('web.deal.evReleased', 'The driver could not make it. F2M is looking for another'),
+        };
       case 'collected':
         return { title: t('web.deal.evCollected', 'Collected from the farm') };
       case 'grade_disputed':
@@ -2004,10 +2053,19 @@ function useDealAction(view: DealView, sample: boolean, queryKey: QueryKey) {
           body: JSON.stringify({ reason: a.reason, note: a.note || undefined, deduction: a.deduction }),
         });
       else if (a.kind === 'answer') await api(`/api/farmer/claims/${a.claimId}/answer`, { method: 'POST', body: JSON.stringify({ accept: a.accept }) });
-      else await api(`/api/jobs/${view.transport!.jobId}/${DRIVER_PATH[a.step]}`, { method: 'POST' });
+      else if ((await sendDriverStep(view.transport!.jobId, contractId, a.step)) === 'queued') return { ...a, queued: true };
       return a;
     },
     onSuccess: (a) => {
+      // Saved for later: the outbox shows the step until it is sent.
+      if ('queued' in a) {
+        haptic('success');
+        toast(t('web.offline.stepSaved', 'No signal. Saved on this phone, and sent when you have one.'), 'info');
+        const then = onDone.current;
+        onDone.current = null;
+        then?.(a);
+        return;
+      }
       // The step shows at once; the fresh deal replaces it when it lands.
       const kind: DealEventKind = a.kind === 'driver' ? a.step : ACTION_EVENT[a.kind];
       queryClient.setQueryData<DealView>(queryKey, (old) =>
@@ -2067,6 +2125,7 @@ function useDealAction(view: DealView, sample: boolean, queryKey: QueryKey) {
   };
   const say = (err: unknown): string => {
     if (err instanceof NoJobError) return err.message;
+    if (err instanceof NeedsSignal) return t('web.offline.needsSignal', 'This step pays the farmer, so it needs a signal. Try again when you have one.');
     if (err instanceof ApiError && err.status === 409 && err.code === 'STATE_CHANGED')
       return t('web.deal.stateChanged', 'This sale has just changed. Look at it again before you answer.');
     return errorText(err, t, t('web.deal.errAction', 'That did not go through. Try again.'));

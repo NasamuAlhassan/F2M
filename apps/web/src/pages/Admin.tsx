@@ -13,6 +13,7 @@ import {
   type AdminInspection,
   type AdminInspector,
   type AdminRefund,
+  type DriverStrike,
   type AdminPaymentTask,
   type AdminPerson,
   type AdminPersonKind,
@@ -112,7 +113,7 @@ export function AdminPage() {
   );
 }
 
-type Tab = 'claims' | 'payments' | 'people' | 'inspections' | 'reports';
+type Tab = 'claims' | 'payments' | 'people' | 'inspections' | 'reports' | 'numbers';
 
 function AdminDesk() {
   const [tab, setTab] = useState<Tab>('claims');
@@ -192,6 +193,9 @@ function AdminDesk() {
           <button type="button" role="tab" aria-selected={tab === 'reports'} className={pillItemCls(tab === 'reports')} onClick={() => setTab('reports')}>
             Reports
           </button>
+          <button type="button" role="tab" aria-selected={tab === 'numbers'} className={pillItemCls(tab === 'numbers')} onClick={() => setTab('numbers')}>
+            Numbers
+          </button>
         </SegmentedControl>
       </div>
       {tab === 'claims' ? (
@@ -205,9 +209,79 @@ function AdminDesk() {
         </>
       ) : tab === 'inspections' ? (
         <InspectionsTab query={inspections} />
+      ) : tab === 'numbers' ? (
+        <NumbersTab />
       ) : (
         <ReportsTab />
       )}
+    </>
+  );
+}
+
+/* ── Numbers ────────────────────────────────────────────────────────────── */
+
+interface PilotSummary {
+  asOf: number;
+  people: { farmers: number; buyers: number; drivers: number; driversAvailable: number };
+  listings: { open: number; openKg: number };
+  orders: { total: number; last30Days: number; open: number; completed: number; dropped: number; completedValue: number };
+  problems: { claims: number; claimsOpen: number };
+  deliveries: { paid: number; searching: number; noDriver: number };
+  feesEarned: number;
+}
+
+/** The pilot at a glance, counted from F2M's own records. */
+function NumbersTab() {
+  const summary = useQuery({ queryKey: ['admin', 'summary'], queryFn: () => api<PilotSummary>('/api/admin/summary'), refetchInterval: POLL_MS });
+  const s = summary.data;
+  if (!s) {
+    return <LoadGate isError={summary.isError} error={summary.error} retrying={summary.isFetching} onRetry={() => void summary.refetch()} label="the numbers" />;
+  }
+  const n = (value: number) => value.toLocaleString('en-GH');
+  const groups: { header: string; rows: [string, string][] }[] = [
+    {
+      header: 'Orders',
+      rows: [
+        ['All orders', n(s.orders.total)],
+        ['Made in the last 30 days', n(s.orders.last30Days)],
+        ['Still open', n(s.orders.open)],
+        ['Completed', n(s.orders.completed)],
+        ['Declined, expired or cancelled', n(s.orders.dropped)],
+        ['Value of completed orders', ghs(s.orders.completedValue)],
+        ['F2M fees earned', ghs(s.feesEarned)],
+      ],
+    },
+    {
+      header: 'Problems and delivery',
+      rows: [
+        ['Claims raised', n(s.problems.claims)],
+        ['Claims still open', n(s.problems.claimsOpen)],
+        ['Deliveries paid', n(s.deliveries.paid)],
+        ['Looking for a driver', n(s.deliveries.searching)],
+        ['No driver found', n(s.deliveries.noDriver)],
+      ],
+    },
+    {
+      header: 'People and produce',
+      rows: [
+        ['Farmers', n(s.people.farmers)],
+        ['Buyers', n(s.people.buyers)],
+        ['Drivers', n(s.people.drivers)],
+        ['Drivers on duty', n(s.people.driversAvailable)],
+        ['Open listings', n(s.listings.open)],
+        ['Produce listed, kg', n(s.listings.openKg)],
+      ],
+    },
+  ];
+  return (
+    <>
+      {groups.map((g, i) => (
+        <ListSection key={g.header} header={g.header} footer={i === groups.length - 1 ? `Counted ${dateTime(s.asOf)}.` : undefined}>
+          {g.rows.map(([label, value]) => (
+            <ListValueRow key={label} label={label} value={value} />
+          ))}
+        </ListSection>
+      ))}
     </>
   );
 }
@@ -615,6 +689,7 @@ function PeopleTab() {
           </button>
         ))}
       </SegmentedControl>
+      {kind === 'driver' && <DriverStrikes />}
       <label className="sr-only" htmlFor="admin-people-q">
         Search by name or phone
       </label>
@@ -656,6 +731,75 @@ function PeopleTab() {
         </ListSection>
       )}
       {open && <VerificationSheet kind={kind} person={open} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+/** Jobs drivers gave back or missed. Two points in 30 days pause new jobs; a reviewer may forgive one. */
+function DriverStrikes() {
+  const say = useErrorText();
+  const qc = useQueryClient();
+  const [forgive, setForgive] = useState<DriverStrike | null>(null);
+  const strikes = useQuery({
+    queryKey: ['admin', 'driver-strikes'],
+    queryFn: () => api<{ strikes: DriverStrike[] }>('/api/admin/driver-strikes'),
+  });
+  const waive = useMutation({
+    mutationFn: (id: string) => api(`/api/admin/driver-strikes/${id}/waive`, { method: 'POST' }),
+    onSuccess: () => {
+      setForgive(null);
+      return qc.invalidateQueries({ queryKey: ['admin', 'driver-strikes'] });
+    },
+    // Already forgiven by someone else: show it as it now is.
+    onError: () => void qc.invalidateQueries({ queryKey: ['admin', 'driver-strikes'] }),
+  });
+  const why = (s: DriverStrike) => (s.kind === 'no_show' ? 'did not come (2 points)' : 'gave it back (1 point)');
+
+  if (!strikes.data) {
+    return strikes.isError ? (
+      <LoadGate isError error={strikes.error} onRetry={() => void strikes.refetch()} retrying={strikes.isFetching} label="the missed jobs" />
+    ) : null;
+  }
+  if (strikes.data.strikes.length === 0) return null;
+  return (
+    <>
+      <ListSection header="Jobs given back or missed" footer="2 points within 30 days: no new jobs for 7 days. Forgive one when it was not the driver's fault.">
+        {strikes.data.strikes.map((s) => (
+          <ListRow
+            key={s.id}
+            record
+            title={s.driverName}
+            subtitle={`${s.jobCode} · ${why(s)} · ${dateTime(s.createdAt)} · ${s.driverPhone}`}
+            trailing={<span className="text-subhead text-[var(--label-secondary)]">{s.waivedAt ? 'Forgiven' : 'Forgive'}</span>}
+            accessory={s.waivedAt ? undefined : 'chevron'}
+            onClick={
+              s.waivedAt
+                ? undefined
+                : () => {
+                    waive.reset();
+                    setForgive(s);
+                  }
+            }
+          />
+        ))}
+      </ListSection>
+      {forgive && (
+        <ConfirmSheet
+          title={`Forgive ${forgive.driverName}?`}
+          body="It stops counting against them. This cannot be undone."
+          summary={[
+            { label: 'Job', value: forgive.jobCode },
+            { label: 'What happened', value: why(forgive) },
+          ]}
+          confirm="Forgive it"
+          busy={waive.isPending}
+          error={waive.error ? say(waive.error, 'Could not forgive that. Try again.') : null}
+          onConfirm={() => {
+            if (!waive.isPending) waive.mutate(forgive.id);
+          }}
+          onClose={() => setForgive(null)}
+        />
+      )}
     </>
   );
 }

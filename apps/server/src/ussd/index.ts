@@ -1,6 +1,7 @@
 import { registerScreens } from './machine';
 import {
   driverActive,
+  driverRelease,
   driverHome,
   driverOfferDetail,
   driverOffers,
@@ -72,6 +73,7 @@ registerScreens(
   driverOffers,
   driverOfferDetail,
   driverActive,
+  driverRelease,
   driverPayments,
 );
 

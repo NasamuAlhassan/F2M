@@ -610,6 +610,9 @@ function Footer() {
             <Link to="/privacy" className={footLinkCls}>
               {t('web.privacy.title', 'Privacy')}
             </Link>
+            <Link to="/terms" className={footLinkCls}>
+              {t('web.terms.title', 'Terms of use')}
+            </Link>
           </li>
           {phoneOn && (
             <li>

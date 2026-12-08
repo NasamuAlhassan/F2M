@@ -1,4 +1,4 @@
-import { DomainError, getContract, getDealView, dealRoleOf, listDealsFor, rateOnDeal } from '@ftm/core';
+import { DomainError, getContract, getDealView, dealRoleOf, listDealsFor, pinDealSpot, rateOnDeal } from '@ftm/core';
 import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 
@@ -28,6 +28,18 @@ export async function dealRoutes(app: FastifyInstance): Promise<void> {
     }
     if (!role) throw new DomainError('Deal not found', 'NOT_FOUND', 404);
     return getDealView(id, role);
+  });
+
+  // "I am here": the farmer pins the pickup point, the buyer the delivery point.
+  app.post('/deals/:id/spot', { preHandler: [app.authBuyerOrFarmer] }, async (req) => {
+    const { id } = req.params as { id: string };
+    const point = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).parse(req.body ?? {});
+    const role = await getContract(id)
+      .then((contract) => dealRoleOf(contract, { kind: req.user.kind, sub: req.user.sub }))
+      .catch(() => null);
+    if (role !== 'buyer' && role !== 'farmer') throw new DomainError('Deal not found', 'NOT_FOUND', 404);
+    await pinDealSpot(id, role, point);
+    return { ok: true };
   });
 
   // Rate someone on a deal that has been received. Once per person per deal; it cannot be changed.

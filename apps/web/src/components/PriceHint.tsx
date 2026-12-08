@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { api } from '../api';
 import { useT } from '../lib/i18n';
+import { useDebounced } from '../lib/useDebounced';
 import { Glyph } from './engrave';
 
 export interface PriceCheck {
@@ -15,16 +16,6 @@ export interface PriceCheck {
     perKg: { low: number; mid: number; high: number };
     perUnit: { low: number; mid: number; high: number } | null;
   } | null;
-}
-
-/** Wait for typing to pause, so every keystroke is not a request. */
-function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const id = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(id);
-  }, [value, ms]);
-  return v;
 }
 
 export interface PriceCheckArgs {

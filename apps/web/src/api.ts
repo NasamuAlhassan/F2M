@@ -295,6 +295,9 @@ export interface MarketLot {
   clockType: 'storable' | 'perishable';
   listingType: 'SAME_DAY' | 'FORWARD';
   declaredBand: string;
+  /** False for a short voice listing: the farmer named no grade. Older servers leave it out. */
+  qualityDeclared?: boolean;
+  harvestedAt?: number | null;
   remainingKg: number;
   unitCode: string | null;
   unitName: string;
@@ -324,8 +327,43 @@ export interface MarketLot {
   /** How many offer threads are open on the lot. */
   openBids?: number;
   community?: string | null;
-  landmark?: string | null;
   expiresAt?: number | null;
+}
+
+/** One page of the marketplace search (GET /api/market/lots). */
+export interface MarketPage {
+  lots: MarketLot[];
+  /** Every lot that matches, not just this page. */
+  total: number;
+  nextOffset: number | null;
+}
+
+/** What GET /api/market/lots/:id adds to a lot's card. */
+export interface MarketLotDetail {
+  /** Newest first. */
+  photos: string[];
+  seller: { completedOrders: number; memberSince: number | null; otherOpenLots: number };
+  /** One trip from the farm to the buyer's own location. No option means more than one trip. */
+  transport: {
+    distanceKm: number;
+    forKg: number;
+    options: Array<{ vehicleClassCode: string; name: string; capacityKg: number; fee: number }>;
+  };
+  similar: MarketLot[];
+}
+
+/** A job a driver gave back, or never came for (GET /api/admin/driver-strikes). */
+export interface DriverStrike {
+  id: string;
+  kind: 'dropped' | 'no_show';
+  createdAt: number;
+  waivedAt: number | null;
+  waivedBy: string | null;
+  driverId: string;
+  driverName: string;
+  driverPhone: string;
+  jobCode: string;
+  contractId: string;
 }
 
 export interface AvailableDriver {

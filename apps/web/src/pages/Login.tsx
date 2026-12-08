@@ -135,6 +135,9 @@ function Frame({ title, note, children }: { title?: string; note?: string; child
         <Link to="/privacy" className="mt-2 inline-flex min-h-11 items-center self-center text-footnote text-[var(--tint)] underline underline-offset-4">
           {t('web.login.privacyLink', 'How F2M uses your information')}
         </Link>
+        <Link to="/terms" className="inline-flex min-h-11 items-center self-center text-footnote text-[var(--tint)] underline underline-offset-4">
+          {t('web.terms.title', 'Terms of use')}
+        </Link>
         {/* Honesty (PRODUCT.md): this stays visible before anyone signs in. */}
         <p className="mt-6 text-center text-footnote text-[var(--label-secondary)]">{t('web.login.prototype', 'Prototype · all payments are simulated')}</p>
       </main>

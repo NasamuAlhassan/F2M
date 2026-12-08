@@ -446,6 +446,7 @@ export const LOT_EVENT_TYPES = [
   'VOICE_CALL',
   // Phase 3: delivery milestones, receipt, claims.
   'DRIVER_AT_PICKUP',
+  'DRIVER_RELEASED', // the assigned driver gave the job back, or never came
   'DRIVER_DEPARTED',
   'DRIVER_ARRIVED',
   'DELIVERED',
@@ -654,6 +655,10 @@ export const deliveryJobs = f2m.table(
     pickupLng: doublePrecision('pickup_lng').notNull(),
     dropoffLat: doublePrecision('dropoff_lat').notNull(),
     dropoffLng: doublePrecision('dropoff_lng').notNull(),
+    // The driver's latest shared position, only while the job is on the road (domain/tracking.ts).
+    driverLat: doublePrecision('driver_lat'),
+    driverLng: doublePrecision('driver_lng'),
+    driverSeenAt: bigint('driver_seen_at', { mode: 'number' }),
     state: text('state', { enum: DELIVERY_JOB_STATES }).notNull().default('REQUESTED'),
     fundingAttempts: bigint('funding_attempts', { mode: 'number' }).notNull().default(0),
     assignedAt: bigint('assigned_at', { mode: 'number' }),
@@ -1124,7 +1129,7 @@ export const consents = f2m.table(
     subjectKind: text('subject_kind', { enum: ['farmer', 'buyer', 'driver'] }).notNull(),
     subjectId: text('subject_id').notNull(),
     version: text('version').notNull(),
-    channel: text('channel', { enum: ['web', 'ussd'] }).notNull(),
+    channel: text('channel', { enum: ['web', 'ussd', 'ivr'] }).notNull(),
     createdAt: createdAt(),
   },
   (t) => [index('consents_subject_idx').on(t.subjectKind, t.subjectId)],
@@ -1157,3 +1162,23 @@ export const settings = f2m.table('settings', {
   value: text('value').notNull(),
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 });
+
+// A driver who left an accepted job (D-064). Points build up to a pause in new offers.
+export const driverStrikes = f2m.table(
+  'driver_strikes',
+  {
+    id: id(),
+    driverId: text('driver_id')
+      .notNull()
+      .references(() => drivers.id),
+    jobId: text('job_id')
+      .notNull()
+      .references(() => deliveryJobs.id),
+    kind: text('kind', { enum: ['dropped', 'no_show'] }).notNull(),
+    waivedAt: bigint('waived_at', { mode: 'number' }),
+    waivedBy: text('waived_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('driver_strikes_driver_idx').on(t.driverId)],
+);
+export type DriverStrike = typeof driverStrikes.$inferSelect;

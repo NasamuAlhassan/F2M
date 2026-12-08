@@ -8,6 +8,10 @@ import {
   pollPaymentsOnce,
   recoverStuckFunding,
   recoverStuckJobFunding,
+  forgetStaleLocations,
+  redispatchOrphanedJobs,
+  refundIdleFees,
+  releaseNoShows,
   refreshPriceFeeds,
   sweepAlerts,
   refundMissedPickups,
@@ -72,7 +76,11 @@ export async function sweepOnce(now = Date.now(), opts: { alerts?: boolean } = {
   const expiredDemands = await step(() => expireDemands(now), 0);
   const missedPickupsRefunded = await step(() => refundMissedPickups(now), 0);
   const expiredJobOffers = await step(() => expireJobOffers(now), 0);
-  const staleJobsCancelled = await step(() => cancelStaleJobs(now), 0);
+  const staleJobsCancelled = await step(() => cancelStaleJobs(), 0);
+  await step(async () => void (await releaseNoShows(now)), undefined);
+  await step(async () => void (await refundIdleFees(now)), undefined);
+  await step(async () => void (await redispatchOrphanedJobs(now)), undefined);
+  await step(async () => await forgetStaleLocations(now), undefined);
   await step(async () => void (await runMatching()), undefined); // catch demand/lot pairs that appeared between event-driven runs
   const settlement = await step(() => sweepSettlement(now), { autoReceived: 0, unanswered: 0 });
   const releasesStarted = await step(() => releaseDuePayments(), 0);

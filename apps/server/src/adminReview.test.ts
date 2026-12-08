@@ -105,6 +105,8 @@ describe('who may review', () => {
 
     // A listed id gets in whatever its phone says.
     expect((await send('GET', '/api/admin/claims', adminToken())).statusCode).toBe(200);
+    expect((await send('GET', '/api/admin/summary', await testBuyerToken())).statusCode).toBe(403);
+    expect((await send('GET', '/api/admin/summary', adminToken())).json()).toMatchObject({ orders: { total: expect.any(Number), completed: expect.any(Number) }, feesEarned: expect.any(Number) });
     expect((await send('GET', '/api/admin/claims', testLoginToken('auth-admin-2', '+233200000999'))).statusCode).toBe(200);
   });
 

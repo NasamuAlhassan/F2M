@@ -87,6 +87,8 @@ const envSchema = z
     NOTIFY_PROVIDER: z.enum(['mock', 'at']).default('mock'),
     USSD_SHORTCODE: z.string().default('*384*7247#'),
     DISPATCH_OFFER_TTL_MINUTES: z.coerce.number().default(10),
+    // Hours after a job is funded (or the produce is ready, if later) before a driver who has not come is replaced.
+    DRIVER_PICKUP_DUE_HOURS: z.coerce.number().positive().default(24),
     // A listing lapses this many days after it was listed or last changed (Phase 1).
     LISTING_TTL_DAYS: z.coerce.number().default(30),
 

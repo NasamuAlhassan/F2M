@@ -9,6 +9,7 @@ import {
   orderTotal,
   disputeGrading,
   DomainError,
+  driverTracking,
   getJobForContract,
   suggestTransport,
   formatGhs,
@@ -145,6 +146,14 @@ export const lotDetail: UssdScreen = {
       lines.push({ key: 'ussd.lot.askingUnit', params: { price: formatGhs(lot.askingPricePerUnit) } });
     } else if (lot.askingPricePerKg) {
       lines.push({ key: 'ussd.lot.asking', params: { price: formatGhs(lot.askingPricePerKg) } });
+    }
+    // Where the driver is, when they are sharing it and the place they are heading for is pinned.
+    // Not on the grade screen, which is already a full page of money.
+    const job = contract && contract.state !== 'GRADED' ? await getJobForContract(contract.id) : undefined;
+    const truck = job ? await driverTracking(job) : null;
+    if (truck && truck.distanceKm !== null) {
+      const mins = Math.max(1, Math.round((Date.now() - truck.at) / 60_000));
+      lines.push({ key: truck.towards === 'pickup' ? 'ussd.lot.driverToYou' : 'ussd.lot.driverToBuyer', params: { km: Math.max(1, Math.round(truck.distanceKm)), mins } });
     }
     if (contract && ASK_INSPECTOR_STATES.includes(contract.state)) lines.push({ key: 'ussd.lot.askInspector' });
     // A listing on the market can be changed, marked sold, or taken off (Phase 1).

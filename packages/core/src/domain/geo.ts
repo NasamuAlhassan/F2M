@@ -17,6 +17,11 @@ export function haversineKm(a: GeoPoint, b: GeoPoint): number {
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.sqrt(h));
 }
 
+/** The point rounded to two decimals, about a kilometre. */
+export function coarsePoint(p: GeoPoint): GeoPoint {
+  return { lat: Math.round(p.lat * 100) / 100, lng: Math.round(p.lng * 100) / 100 };
+}
+
 /** GPS fix if present, else the region centroid — a GPS-less farmer still gets matched. */
 export function resolvePoint(gpsLat: number | null, gpsLng: number | null, regionCode: string): GeoPoint {
   if (gpsLat !== null && gpsLng !== null) return { lat: gpsLat, lng: gpsLng };

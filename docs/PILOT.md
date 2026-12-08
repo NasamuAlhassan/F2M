@@ -74,6 +74,19 @@ the farmer asked for an inspector to settle a disputed grade, for `INSPECTION_DU
 The app charges nothing for an inspection and pays the inspector nothing: who pays, and how much,
 is yours to decide and settle outside it.
 
+## Drivers who do not come
+
+A driver can give a funded job back before loading (website, or **3. I cannot make it** on a basic
+phone). A driver who neither loads nor reports being at the farm within `DRIVER_PICKUP_DUE_HOURS`
+(24) is replaced: three quarters of the way through they are warned by text and the farmer is asked
+to confirm if the produce has gone. The buyer's transport fee stays held for the next driver. It goes
+back if the produce is collected another way, if the buyer stops the search, or after two days with
+no driver.
+
+Giving a job back is one point, not turning up is two; two points within 30 days stop new job offers
+for a week. A reviewer can forgive one where it was not the driver's fault
+(`GET /api/admin/driver-strikes`, then `POST /api/admin/driver-strikes/:id/waive`).
+
 ## Ratings
 
 Once an order is **received**, its buyer, farmer and driver (if one delivered it) can each rate the
@@ -109,3 +122,16 @@ recordings held by the carrier.
 It is not a licensed payment service. Holding customers' money in a F2M account is
 the question for the Bank of Ghana and a lawyer (`docs/COSTS.md` §6); keep pilot
 amounts small, and keep buyers and farmers informed that payments are made by hand.
+
+## Following a driver
+
+A driver with a smartphone turns on "Share my location" on the driver page and keeps the page open. The buyer and farmer see how far away the driver is and how old the reading is. A distance appears only when the farm or delivery place has been saved from a phone standing there. A basic phone cannot share a position, so ring the driver.
+
+A step a driver taps with no signal is sent when the signal returns and recorded then. Until it arrives, a late-pickup warning can still go out; the release comes hours after the warning, and a reviewer can waive the strike.
+
+## Price guide: what the check found (8 December 2026)
+
+Run on WFP's Ghana file (`npm run prices:check`, 12 months a crop). The newest data in that file is July 2023, so it cannot say what prices are today.
+
+- The estimate was off by 18% for the typical crop; "same as last month" was off by 17%. Maize, millet and sorghum were within 5%; tomato, pepper, plantain, soya and cowpea were off by about 19-25%.
+- The seasonal "prices usually rise / fall" line pointed the right way 29 times in 57. That is a coin toss: do not rely on it.

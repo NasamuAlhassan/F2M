@@ -1,23 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate, useNavigation, useSearchParams } from 'react-router-dom';
-import { api, dateTime, type MarketLot, type PrivacyStatus, type Role } from '../api';
+import { api, dateTime, type MarketPage, type PrivacyStatus, type Role } from '../api';
 import { useT, type Translate } from '../lib/i18n';
 import { useLiveUpdates } from '../lib/live';
+import { searchKey } from '../lib/marketSearch';
 import { popNav, pushNav } from '../lib/nav';
 import { formatMsisdn } from '../lib/phone';
 import { signOut, useAccount, type AccountView } from '../lib/session';
 import { useScrolled } from '../lib/useScrolled';
+import { useUrlText } from '../lib/useUrlText';
 import { POLL } from '../poll';
 import { AppIcon, Glyph } from './engrave';
 import { LangSwitch } from './LangSwitch';
 import { ListCell, ListRow, ListSection, ListValueRow, PageChromeContext, Switch, type PageChrome } from './list';
 import { OfferAgreedHost } from './OfferThread';
 import { OfflineBar } from './OfflineBar';
+import { OutboxBar } from './OutboxBar';
 import { SheetFrame } from './Sheets';
 import { SkipLink } from './SkipLink';
 import { pillItemCls, SlidingPillGroup } from './SlidingPill';
 import { ThemeChooser } from './ThemeSwitch';
+import { SharingBar } from './Tracking';
 import { BusyLabel, btnGhostCls, EmptyState, iconBtnCls, quietBtnCls, searchInputCls, Skeleton } from './ui';
 
 /* ── The app chrome (D-060, DESIGN.md "App chrome") ─────────────
@@ -559,6 +563,7 @@ function AccountSheet({ account, role, onClose }: { account: AccountView | null;
       <ListSection>
         <ListRow to="/help" title={t('web.account.help', 'Help and my reports')} onClick={onClose} />
         <ListRow to="/privacy" title={t('web.account.privacy', 'Privacy and my data')} onClick={onClose} />
+        <ListRow to="/terms" title={t('web.terms.title', 'Terms of use')} onClick={onClose} />
       </ListSection>
       <ListSection header={t('web.language.switch', 'Language')}>
         <LangSwitch variant="rows" />
@@ -616,12 +621,12 @@ function PrivacyReminder() {
 
 /**
  * Which tab a page belongs to. Detail pages keep their parent tab lit: an
- * order under Orders, a lot's history under Marketplace, a sale under
+ * order under Orders, a lot and its history under Marketplace, a sale under
  * Contracts for a buyer and under the home tab for a farmer or driver.
  */
 function activeTab(pathname: string, role: Role, tabs: string[]): string | null {
   if (/^\/demands(\/|$)/.test(pathname)) return '/orders';
-  if (/^\/lots\/[^/]+\/trace/.test(pathname)) return '/market';
+  if (/^\/lots\//.test(pathname)) return '/market';
   if (/^\/deals\//.test(pathname)) return role === 'buyer' ? '/contracts' : role === 'farmer' ? '/farmer/dashboard' : '/driver/jobs';
   return tabs.find((to) => pathname === to || pathname.startsWith(`${to}/`)) ?? null;
 }
@@ -677,7 +682,8 @@ export function Layout({ role: routeRole }: { role?: Role }) {
   const subscribeCache = useCallback((cb: () => void) => qc.getQueryCache().subscribe(cb), [qc]);
   const lotCount = useSyncExternalStore(
     subscribeCache,
-    () => qc.getQueryData<{ lots: MarketLot[] }>(['market-lots'])?.lots.length,
+    // The unfiltered search's total: a filtered one would not be the market's size.
+    () => qc.getQueryData<{ pages: MarketPage[] }>(searchKey(''))?.pages[0]?.total,
   );
   const inbox = useInbox(role, Boolean(account));
   const unread = inbox.unread;
@@ -714,11 +720,13 @@ export function Layout({ role: routeRole }: { role?: Role }) {
       [/^\/contracts/, t('web.tab.contracts', 'Contracts')],
       [/^\/demands\//, t('web.tab.order', 'Order')],
       [/^\/lots\/.+\/trace/, t('web.tab.lotHistory', 'Lot history')],
+      [/^\/lots\//, t('web.tab.lot', 'Listing')],
       [/^\/deals\//, t('web.tab.sale', 'Sale')],
       [/^\/prices/, t('web.tab.prices', 'Prices')],
       [/^\/farmer/, t('web.tab.sellerDesk', 'Seller desk')],
       [/^\/driver/, t('web.tab.dispatch', 'Dispatch board')],
       [/^\/privacy/, t('web.privacy.title', 'Privacy')],
+      [/^\/terms/, t('web.terms.title', 'Terms of use')],
       [/^\/help/, t('web.help.title', 'Help')],
     ];
     // A desk that is not this person's is about to redirect: do not name it.
@@ -782,7 +790,10 @@ export function Layout({ role: routeRole }: { role?: Role }) {
     // ones replace, because by then the page is the market.
     navigate({ pathname: '/market', search: next.toString() }, { replace: pathname === '/market' });
   };
-  const query = pathname === '/market' ? (searchParams.get('q') ?? '') : '';
+  const [query, typeQuery] = useUrlText(pathname === '/market' ? (searchParams.get('q') ?? '') : '', (q) => {
+    setQuery(q);
+    return q;
+  });
 
   const openAccount = () => setAccountOpen(true);
   const accountLabel = t('web.account.open', 'Your account: {name}', { name: displayName });
@@ -804,13 +815,15 @@ export function Layout({ role: routeRole }: { role?: Role }) {
             {back && (
               <Link
                 to={back.to}
+                state={back.state}
                 viewTransition
                 onClick={popNav}
                 aria-label={t('web.common.backTo', 'Back to {place}', { place: back.label })}
                 className="-ml-2 inline-flex min-h-11 min-w-0 items-center gap-0.5 rounded-full pl-0.5 pr-2 text-body font-semibold text-[var(--tint-strong)] transition-opacity active:opacity-50 lg:hidden"
               >
                 <Glyph name="chevronLeft" strokeWidth={2} className="h-[22px] w-[22px] flex-shrink-0" />
-                <span className="truncate">{back.label}</span>
+                {/* With the title in the bar there is no room for both: the chevron alone (the label stays in aria-label). */}
+                <span className={chrome?.titleInBar ? 'sr-only' : 'truncate'}>{back.label}</span>
               </Link>
             )}
             <Link
@@ -835,7 +848,8 @@ export function Layout({ role: routeRole }: { role?: Role }) {
           <span
             aria-hidden
             className={`headline min-w-0 max-w-[50%] truncate text-center text-title3 text-[var(--label)] transition-opacity duration-150 lg:hidden ${
-              chrome?.titleInBar ? 'opacity-100' : 'opacity-0'
+              // Unseen, it takes no width, so it cannot squeeze the back label into "M…".
+              chrome?.titleInBar ? 'opacity-100' : 'w-0 opacity-0'
             }`}
           >
             {chrome?.title}
@@ -870,7 +884,7 @@ export function Layout({ role: routeRole }: { role?: Role }) {
                   className={`${searchInputCls} pl-10`}
                   placeholder={t('web.nav.searchShort', 'Search crops…')}
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => typeQuery(e.target.value)}
                 />
               </div>
             )}
@@ -895,6 +909,8 @@ export function Layout({ role: routeRole }: { role?: Role }) {
       </header>
 
       <OfflineBar />
+      <SharingBar />
+      <OutboxBar />
 
       <main
         id="main"
@@ -906,6 +922,7 @@ export function Layout({ role: routeRole }: { role?: Role }) {
         {back && (
           <Link
             to={back.to}
+            state={back.state}
             viewTransition
             onClick={popNav}
             aria-label={t('web.common.backTo', 'Back to {place}', { place: back.label })}

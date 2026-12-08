@@ -1,12 +1,16 @@
 import { useMutation, useQuery, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { api, dateTime, ghs, intlLocale, type JobView, type Registries } from '../api';
+import { api, dateTime, ghs, intlLocale, shortDate, type JobView, type Registries } from '../api';
 import { POLL } from '../poll';
 import { cropAccent, CropMark, Glyph, VehicleMark } from '../components/engrave';
 import { LanguageSection } from '../components/LanguageSection';
 import { ListRow, ListSection, ListValueRow, RowIcon, SectionHeader, Switch } from '../components/list';
 import { MoneyState } from '../components/MoneyState';
+import { FirstSteps } from '../components/FirstSteps';
+import { ReleaseJob } from '../components/ReleaseJob';
+import { NeedsSignal, sendDriverStep, useOutbox, withPending } from '../lib/outbox';
+import { ShareLocation } from '../components/Tracking';
 import { ConfirmSheet, SuccessSheet } from '../components/Sheets';
 import {
   btnGhostCls,
@@ -60,6 +64,15 @@ import { deadline, useNowClock } from '../lib/time';
 
 /** A job as /api/driver/jobs sends it, with its optional pickup and drop-off places. */
 type DriverJob = JobView;
+
+interface Board {
+  /** Set when this driver has left jobs too often: no new offers until then. */
+  pausedUntil?: number | null;
+  offers: OfferView[];
+  /** `returnLoad`: it starts near where the current or last trip ends; those come first. */
+  openRequests: Array<DriverJob & { returnLoad?: boolean }>;
+  jobs: DriverJob[];
+}
 
 interface OfferView extends DriverJob {
   jobId: string;
@@ -463,7 +476,8 @@ function ActiveJobCard({ job, crop }: { job: DriverJob; crop: string }) {
     queryFn: () => api<DealView>(`/api/deals/${job.contractId}`),
     refetchInterval: POLL.active,
   });
-  const deal = dealQ.data;
+  const pending = useOutbox();
+  const deal = dealQ.data && withPending(dealQ.data, pending);
   // Only this job's own steps: an earlier, cancelled job on the sale leaves its steps behind.
   const kinds = deal ? currentJobKinds(deal.timeline) : [];
   // The deal's copy of the job is refreshed with the deal, so prefer it.
@@ -473,8 +487,14 @@ function ActiveJobCard({ job, crop }: { job: DriverJob; crop: string }) {
   const fee = feeWords(t, state, kinds);
 
   const act = useMutation({
-    mutationFn: (s: DriverStep) => api(`/api/jobs/${job.id}/${DRIVER_PATH[s]}`, { method: 'POST' }),
-    onSuccess: (_d, s) => {
+    mutationFn: (s: DriverStep) => sendDriverStep(job.id, job.contractId, s),
+    onSuccess: (outcome, s) => {
+      if (outcome === 'queued') {
+        haptic('success');
+        toast(t('web.offline.stepSaved', 'No signal. Saved on this phone, and sent when you have one.'), 'info');
+        setConfirmArrive(false);
+        return;
+      }
       queryClient.setQueryData<DealView>(['deal', job.contractId], (old) =>
         old
           ? { ...old, timeline: [...old.timeline, { id: `local-${s}-${Date.now()}`, at: Date.now(), kind: s, actor: 'driver', channel: 'web', data: {} }] }
@@ -505,7 +525,11 @@ function ActiveJobCard({ job, crop }: { job: DriverJob; crop: string }) {
     inFlight.current = true;
     act.mutate(s);
   };
-  const errorMsg = act.error ? errorText(act.error, t, t('web.deal.errAction', 'That did not go through. Try again.')) : null;
+  const errorMsg = !act.error
+    ? null
+    : act.error instanceof NeedsSignal
+      ? t('web.offline.needsSignal', 'This step pays the farmer, so it needs a signal. Try again when you have one.')
+      : errorText(act.error, t, t('web.deal.errAction', 'That did not go through. Try again.'));
   // The next step needs the deal; without it, say so and offer a retry.
   const needsDeal = ['FUNDS_HELD', 'PICKED_UP'].includes(state);
   const dealError = !deal && dealQ.isError && needsDeal ? errorText(dealQ.error, t, t('web.driver.errStep', 'Could not check your next step.')) : null;
@@ -656,6 +680,15 @@ function ActiveJobCard({ job, crop }: { job: DriverJob; crop: string }) {
             <BusyLabel busy={dealQ.isFetching} label={t('web.common.retry', 'Retry')} busyLabel={t('web.common.retrying', 'Retrying…')} />
           </button>
         )}
+        {(state === 'FUNDS_HELD' || state === 'PICKED_UP') && <ShareLocation jobId={job.id} />}
+        {state === 'FUNDS_HELD' && (step === 'at_pickup' || step === 'loaded') && (
+          <ReleaseJob
+            jobId={job.id}
+            contractId={job.contractId}
+            load={kgCrop(t, job.quantityKg, crop, code)}
+            fee={job.quoteAmount}
+          />
+        )}
         <div className="flex flex-wrap items-center gap-x-2">
           {details}
           {from && (step === 'at_pickup' || step === 'loaded') && (
@@ -708,7 +741,7 @@ export function DriverJobsPage() {
   const { account } = useAccount();
   const { data, isError, error, isFetching, refetch } = useQuery({
     queryKey: ['driver-jobs'],
-    queryFn: () => api<{ offers: OfferView[]; openRequests: DriverJob[]; jobs: DriverJob[] }>('/api/driver/jobs'),
+    queryFn: () => api<Board>('/api/driver/jobs'),
     refetchInterval: POLL.active,
   });
   const { data: registries } = useQuery({ queryKey: ['registries'], queryFn: () => api<Registries>('/api/registries') });
@@ -798,6 +831,12 @@ export function DriverJobsPage() {
   const active = data.jobs.filter(pinned);
   const history = data.jobs.filter((j) => !pinned(j));
   const onDuty = profile?.active ?? true;
+  const pausedDate = data.pausedUntil && data.pausedUntil > nowMs ? shortDate(data.pausedUntil, code) : null;
+  const pausedNote = pausedDate
+    ? t('web.driver.paused', 'No new jobs until {date}, because you gave back or missed jobs. Jobs you already have are still yours.', {
+        date: pausedDate,
+      })
+    : null;
   const boardEmpty = data.offers.length === 0 && active.length === 0 && data.openRequests.length === 0 && history.length === 0;
   const goOnDuty = () => save.mutate({ active: true });
   const toRoutes = () => {
@@ -812,7 +851,9 @@ export function DriverJobsPage() {
   const paidWeek = data.jobs.filter((j) => j.paidAt && j.paidAt >= weekStart).reduce((sum, j) => sum + j.quoteAmount, 0);
   const waiting = data.jobs.filter((j) => ['FUNDS_HELD', 'PICKED_UP', 'ARRIVED', 'DELIVERED'].includes(j.state)).reduce((sum, j) => sum + j.quoteAmount, 0);
 
-  const summary = !onDuty ? (
+  const summary = pausedNote ? (
+    pausedNote
+  ) : !onDuty ? (
     <>
       {t('web.driver.offDutyNote', 'You are off duty. Loads will not be offered to you.')}{' '}
       <button
@@ -838,6 +879,7 @@ export function DriverJobsPage() {
   return (
     <div className="mx-auto max-w-4xl">
       {header(summary)}
+      <FirstSteps role="driver" />
       {/* An accept error whose offer has left the board (it expired or went to someone else) has no card to sit on. */}
       {acceptError && !data.offers.some((o) => o.jobId === acceptError.jobId) && (
         <ErrorStamp message={acceptError.message} onDismiss={() => setAcceptError(null)} className="mb-6" />
@@ -862,12 +904,13 @@ export function DriverJobsPage() {
           icon={<Glyph name="route" />}
           title={t('web.driver.emptyTitle', 'No jobs yet')}
           body={
-            onDuty
+            pausedNote ??
+            (onDuty
               ? t('web.driver.emptyBody', 'When a load on the roads you drive needs a driver, it appears here and we send you a text.')
-              : t('web.driver.emptyBodyOff', 'You are off duty, so no loads are offered to you.')
+              : t('web.driver.emptyBodyOff', 'You are off duty, so no loads are offered to you.'))
           }
           action={
-            onDuty ? (
+            pausedDate ? undefined : onDuty ? (
               <button type="button" className={btnTintedCls} onClick={toRoutes}>
                 {t('web.driver.addRoads', 'Add the roads you drive')}
               </button>
@@ -886,10 +929,18 @@ export function DriverJobsPage() {
               <div className="certificate">
                 <EmptyState
                   compact
-                  icon={<Glyph name={onDuty ? 'route' : 'pause'} />}
-                  title={onDuty ? t('web.driver.noOffersTitle', 'No pickups offered yet') : t('web.driver.offDutyTitle', 'You are off duty')}
+                  icon={<Glyph name={onDuty && !pausedDate ? 'route' : 'pause'} />}
+                  title={
+                    pausedDate
+                      ? t('web.driver.pausedTitle', 'New jobs are paused')
+                      : onDuty
+                        ? t('web.driver.noOffersTitle', 'No pickups offered yet')
+                        : t('web.driver.offDutyTitle', 'You are off duty')
+                  }
                   body={
-                    onDuty
+                    pausedNote ? (
+                      pausedNote
+                    ) : onDuty
                       ? t('web.driver.noOffersBody', 'When a load on your routes needs a driver, it appears here and we send you an SMS.')
                       : t('web.driver.offDutyNote', 'You are off duty. Loads will not be offered to you.')
                   }
@@ -918,7 +969,8 @@ export function DriverJobsPage() {
             )}
           </section>
 
-          {data.openRequests.length > 0 && (
+          {/* A paused driver is offered nothing, so there is no queue to promise. */}
+          {data.openRequests.length > 0 && !pausedDate && (
             <ListSection
               header={t('web.driver.queueTitle2', 'Coming up')}
               footer={t('web.driver.queueExplain', 'Each load goes to the nearest driver first. If they pass, it comes to you automatically.')}
@@ -939,6 +991,11 @@ export function DriverJobsPage() {
                     trailing={
                       <span className="flex flex-col items-end gap-1">
                         <span className={`${moneySmCls} text-body`}>{ghs(j.quoteAmount, code)}</span>
+                        {j.returnLoad && (
+                          <span className="stamp inline-flex min-h-6 items-center whitespace-nowrap bg-[var(--green-wash)] px-2 py-0.5 text-footnote text-[var(--green)]">
+                            {t('web.driver.returnLoad', 'On your way back')}
+                          </span>
+                        )}
                         <span className="stamp inline-flex min-h-6 items-center whitespace-nowrap bg-[var(--fill)] px-2 py-0.5 text-footnote text-[var(--label-secondary-strong)]">
                           {t('web.driver.notYours', 'Not yours yet')}
                         </span>
