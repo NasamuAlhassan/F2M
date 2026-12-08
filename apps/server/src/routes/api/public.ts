@@ -1,5 +1,6 @@
 import {
   AVAILABLE_LOCALES,
+  config,
   db,
   getCommodityById,
   getFarmerById,
@@ -23,9 +24,24 @@ const PUBLIC_PAYLOAD_FIELDS: Record<string, string[]> = {
   CONTRACT_OFFERED: ['allocatedKg'],
   GRADED: ['gradeBand', 'confidence'],
   DISPUTE_RESOLVED: ['gradeBand'],
+  INSPECTED: ['gradeBand', 'measuredKg'],
   DRIVER_ASSIGNED: ['vehicleClassCode', 'distanceKm'],
   IN_TRANSIT: ['distanceKm'],
 };
+
+/**
+ * A farmer's name as a stranger scanning a QR code may read it: the first name
+ * and the initial of the last ("Ama Atinga" -> "Ama A."). Enough to recognise
+ * a seller you dealt with, not enough to find their house. A name with no
+ * letters (a voice listing that misheard it) is withheld.
+ */
+export function publicFarmerName(name: string | null | undefined): string | null {
+  const words = (name ?? '').trim().split(/\s+/).filter((w) => /\p{L}/u.test(w));
+  if (words.length === 0) return null;
+  const [first, ...rest] = words;
+  const last = rest.at(-1);
+  return last ? `${first} ${[...last][0]!.toLocaleUpperCase()}.` : first!;
+}
 
 /**
  * The QR-code destination (D-033): anyone who scans a lot's certification QR
@@ -52,6 +68,12 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
     return { locale: code, live: isLocaleLive(code), messages: webMessages(code) };
   });
 
+  // Public facts about this deployment: whether the phone simulator (and its
+  // demo-only shortcuts) is switched on. Nothing secret from config leaves here.
+  // And one rule every screen quotes: how long a buyer has to confirm a delivery or report a problem.
+  // platformFeePercent: F2M's fee on top of an order's goods total, 0 when none (a guide for the bid form; the order itself carries the frozen fee).
+  app.get('/public/config', async () => ({ simulator: config.simulatorEnabled, receiptWindowHours: config.RECEIPT_WINDOW_HOURS, platformFeePercent: config.PLATFORM_FEE_PERCENT }));
+
   app.get('/public/trace/:lotId', async (req) => {
     const { lotId } = req.params as { lotId: string };
     const lot = await getLot(lotId); // 404s on unknown
@@ -75,7 +97,13 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
           .find((g) => g.gradeBand !== null)
       : undefined;
 
-    const events = (await getTrace(lot.id)).map((e) => {
+    const events = (await getTrace(lot.id))
+      // A buyer's late payment being owed back is between the buyer and F2M: not part of the produce's public story.
+      .filter((e) => !(e.type === 'REFUNDED' && (e.payload as { reason?: string } | null)?.reason === 'hold_after_close'))
+      // Asking for an inspector, and a finding that was only evidence, are between the two sides. A finding
+      // that set the grade is part of the produce's story.
+      .filter((e) => e.type !== 'INSPECTION_REQUESTED' && !(e.type === 'INSPECTED' && !(e.payload as { applied?: boolean } | null)?.applied))
+      .map((e) => {
       const allowed = PUBLIC_PAYLOAD_FIELDS[e.type] ?? [];
       const raw = (e.payload ?? {}) as Record<string, unknown>;
       const payload: Record<string, unknown> = {};
@@ -100,12 +128,13 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
         quantityKg: lot.quantityKg,
         unitName: unit ? t('en', unit.nameKey) : 'unit',
         declaredBand: lot.declaredBand,
+        qualityDeclared: lot.qualityDeclared,
         regionName: t('en', getRegion(lot.regionCode).nameKey),
         readyDate: lot.readyDate,
         status: lot.status,
         createdAt: lot.createdAt,
       },
-      farmer: farmer ? { name: farmer.name, regionName: t('en', getRegion(farmer.regionCode).nameKey), district: farmer.district } : null,
+      farmer: farmer ? { name: publicFarmerName(farmer.name), regionName: t('en', getRegion(farmer.regionCode).nameKey), district: farmer.district } : null,
       certification: grading
         ? { gradeBand: grading.gradeBand, confidence: grading.confidence, model: grading.model, gradedAt: grading.createdAt }
         : null,

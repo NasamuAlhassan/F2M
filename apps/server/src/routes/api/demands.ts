@@ -11,6 +11,7 @@ import {
   listMatchesForDemand,
   listOffersForDemand,
   priceTermsSchema,
+  withdrawDemand,
 } from '@ftm/core';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -43,6 +44,13 @@ export async function demandRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
+  // Take a request off the market. 409 while an order from it is still in progress.
+  app.post('/demands/:id/withdraw', { preHandler: [app.authBuyer] }, async (req) => {
+    const { id } = req.params as { id: string };
+    const demand = await withdrawDemand(id, req.user.sub);
+    return { demand: { ...demand, priceTerms: demandPriceTerms(demand) } };
+  });
+
   app.get('/demands/:id', { preHandler: [app.authBuyer] }, async (req) => {
     const { id } = req.params as { id: string };
     const demand = await getDemand(id);
@@ -62,6 +70,8 @@ export async function demandRoutes(app: FastifyInstance): Promise<void> {
             lotCode: lot.lotCode,
             farmerName: farmer?.name ?? null,
             farmerRegion: farmer?.regionCode ?? null,
+            farmerDistrict: farmer?.district ?? null,
+            lotCommunity: lot.community ?? null,
             allocatedKg: m.allocatedKg,
             score: m.score,
             breakdown: m.breakdown,

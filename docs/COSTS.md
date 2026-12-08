@@ -349,8 +349,8 @@ collections plus Paystack payouts — at the cost of two integrations and two
 floats. For a pilot, **Paystack alone is the right call**: one integration, a
 48-hour document review, and the payout side is where it is strongest.
 
-**Keep this in proportion.** `PRODUCT.md` records that no platform fee exists
-today, so payment cost is currently the *entire* cost of a transaction — and at
+**Keep this in proportion.** The platform fee (`PLATFORM_FEE_PERCENT`) defaults to 0,
+so payment cost is by default the *entire* cost of a transaction — and at
 ~2% it still dwarfs hosting ($7/month) and AI ($0.60/month) by orders of
 magnitude.
 
@@ -480,9 +480,10 @@ down. It needs a decision before any real settlement:
 
 1. **Who absorbs the fee** — the buyer (funds `holdAmount + fee`), the farmer
    (receives `finalAmount − fee`), or the platform (eats it)? This is a product
-   and fairness question, not a technical one, and it is sharper given
-   `PRODUCT.md` records that no platform fee exists today.
-2. **Add a fee account** so journals reflect what the rail actually did.
+   and fairness question, not a technical one. The platform's own fee is built as
+   buyer-paid on top of the goods (`holdAmount + platformFee`), so the farmer keeps her price.
+2. **Add a processor-fee account** so journals reflect what the rail actually did.
+   (The platform's own fee already has accounts: `fee:contract:<id>:held`, then `f2m:revenue:fees`.)
 
 Nothing needs changing while `PAYMENT_PROVIDER=mock`. It should not go live
 without it.

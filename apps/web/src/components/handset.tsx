@@ -1,4 +1,4 @@
-import { useId, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useId, useRef, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { useT } from '../lib/i18n';
 
 /**
@@ -75,6 +75,9 @@ interface HandsetProps {
   end?: SoftKey;
   /** D-pad centre — OK/Send for a composed line, when text entry is live. */
   ok?: SoftKey;
+  /** The screen region (tabIndex -1), so a page can move focus to it when a
+   *  session opens. */
+  screenRef?: Ref<HTMLDivElement>;
 }
 
 export function Handset({
@@ -90,11 +93,12 @@ export function Handset({
   call,
   end,
   ok,
+  screenRef,
 }: HandsetProps) {
   const { t } = useT();
   const keypadHintId = useId();
   return (
-    <div className={`w-[330px] flex-shrink-0 ${ringing ? 'handset-ring' : ''}`}>
+    <div className={`w-full max-w-[330px] ${ringing ? 'handset-ring' : ''}`}>
       <div
         className="rounded-t-[42px] rounded-b-[30px] border border-black/40 px-4 pb-5 pt-4"
         style={{
@@ -116,9 +120,9 @@ export function Handset({
 
         {/* Maker's mark: embossed, wordless — this is a handset, not a brand. */}
         <div className="mx-auto mb-3 flex items-center justify-center gap-[3px] opacity-30">
-          <span className="h-[3px] w-[3px] rounded-full bg-[var(--paper)]" />
-          <span className="h-[3px] w-8 rounded-full bg-[var(--paper)]" />
-          <span className="h-[3px] w-[3px] rounded-full bg-[var(--paper)]" />
+          <span className="h-[3px] w-[3px] rounded-full bg-[#efe9df]" />
+          <span className="h-[3px] w-8 rounded-full bg-[#efe9df]" />
+          <span className="h-[3px] w-[3px] rounded-full bg-[#efe9df]" />
         </div>
 
         {/* ── The LCD ── */}
@@ -127,7 +131,7 @@ export function Handset({
           style={{ boxShadow: 'inset 0 3px 12px rgba(0,0,0,.55), 0 1px 0 rgba(255,255,255,.06)' }}
         >
           <div
-            className={`serial flex min-h-[236px] flex-col rounded-[2px] px-3 py-2.5 text-[12.5px] leading-[1.55] ${
+            className={`serial flex min-h-[200px] flex-col sm:min-h-[236px] rounded-[2px] px-3 py-2.5 text-[12.5px] leading-[1.55] ${
               ringing ? 'lcd-pulse' : ''
             }`}
             style={
@@ -136,15 +140,23 @@ export function Handset({
                 : { background: '#7f8c38', color: '#1a2005' } // standby: dimmer than lit, still 4.5:1
             }
           >
-            <div className="mb-2 flex items-center justify-between border-b border-[#1a2005]/25 pb-1.5 text-[10px] tracking-wide">
+            <div className="mb-2 flex items-center justify-between border-b border-[#1a2005]/25 pb-1.5 text-[11px] tracking-wide">
               <span className="flex items-center gap-1">
                 <SignalBars />
                 {network}
               </span>
               <span>{statusRight}</span>
             </div>
-            <div className="flex-1 whitespace-pre-wrap break-words" aria-live="polite" aria-atomic="true">
-              {children}
+            <div
+              ref={screenRef}
+              tabIndex={-1}
+              role="region"
+              aria-label={t('web.phone.screen', 'Phone screen')}
+              className="flex-1 whitespace-pre-wrap break-words rounded-[2px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a2005]"
+            >
+              <div aria-live="polite" aria-atomic="true">
+                {children}
+              </div>
             </div>
           </div>
         </div>
@@ -156,9 +168,9 @@ export function Handset({
         </div>
 
         {/* ── Call keys flanking the D-pad ── */}
-        <div className="mt-2 flex items-center justify-between gap-2">
+        <div className="mt-3 flex items-center justify-between gap-2">
           <CallKey soft={call} tone="send" />
-          <DPad ok={ok} />
+          <DPad ok={ok} label={t('web.phone.okLabel', 'OK, send')} />
           <CallKey soft={end} tone="end" />
         </div>
 
@@ -199,14 +211,17 @@ function SignalBars() {
   );
 }
 
+/* Soft keys are drawn 30px tall and call keys 36px, the size of the real
+   thing, but each carries a transparent hit area to 44px (WCAG 2.5.8 and the
+   44px floor on phones). The rows are spaced so those areas never overlap. */
 function SoftButton({ soft, align }: { soft?: SoftKey; align: 'left' | 'right' }) {
-  if (!soft) return <span className="h-[26px] w-[86px]" />;
+  if (!soft) return <span className="h-[30px] w-[96px]" />;
   return (
     <button
       type="button"
       disabled={soft.disabled}
       onClick={soft.onClick}
-      className={`smallcaps h-[26px] w-[86px] border border-black/45 text-[9px] text-[var(--paper)] shadow-[0_2px_0_#0a1c17] transition-[translate,box-shadow,filter] not-disabled:hover:brightness-115 active:translate-y-[2px] active:shadow-none disabled:opacity-30 disabled:active:translate-y-0 disabled:active:shadow-[0_2px_0_#0a1c17] ${
+      className={`relative h-[30px] font-bold uppercase tracking-[0.08em] min-w-[96px] max-w-[48%] border border-black/45 px-2 text-[11px] leading-tight text-[#efe9df] shadow-[0_2px_0_#0a1c17] transition-[translate,box-shadow,filter] before:absolute before:inset-x-0 before:-inset-y-[8px] not-disabled:hover:brightness-115 active:translate-y-[2px] active:shadow-none disabled:opacity-50 disabled:active:translate-y-0 disabled:active:shadow-[0_2px_0_#0a1c17] ${
         align === 'left' ? 'rounded-[4px_12px_12px_4px]' : 'rounded-[12px_4px_4px_12px]'
       }`}
       style={{ background: 'linear-gradient(180deg, #2f5449 0%, #1c3b33 100%)' }}
@@ -221,13 +236,13 @@ function CallKey({ soft, tone }: { soft?: SoftKey; tone: 'send' | 'end' }) {
     tone === 'send'
       ? 'linear-gradient(180deg, #2e6b45 0%, #1d4a2e 100%)'
       : 'linear-gradient(180deg, #8f3527 0%, #66231a 100%)';
-  if (!soft) return <span className="h-[34px] w-[62px]" />;
+  if (!soft) return <span className="h-[36px] w-[76px]" />;
   return (
     <button
       type="button"
       disabled={soft.disabled}
       onClick={soft.onClick}
-      className="smallcaps h-[34px] w-[62px] rounded-[10px] border border-black/45 text-[8.5px] text-[var(--paper)] shadow-[0_2.5px_0_#0a1c17] transition-[translate,box-shadow,filter] not-disabled:hover:brightness-115 active:translate-y-[2.5px] active:shadow-none disabled:opacity-30 disabled:active:translate-y-0 disabled:active:shadow-[0_2.5px_0_#0a1c17]"
+      className="relative h-[36px] font-bold uppercase tracking-[0.08em] w-[76px] rounded-[10px] border border-black/45 px-1 text-[11px] leading-tight text-[#efe9df] shadow-[0_2.5px_0_#0a1c17] transition-[translate,box-shadow,filter] before:absolute before:inset-x-0 before:-inset-y-[5px] not-disabled:hover:brightness-115 active:translate-y-[2.5px] active:shadow-none disabled:opacity-50 disabled:active:translate-y-0 disabled:active:shadow-[0_2.5px_0_#0a1c17]"
       style={{ background: face }}
     >
       {soft.label}
@@ -235,32 +250,34 @@ function CallKey({ soft, tone }: { soft?: SoftKey; tone: 'send' | 'end' }) {
   );
 }
 
-/** Navigation ring. Its centre doubles as OK/Send — the one button that submits
- *  whatever line the keypad just composed, same as the centre key on a real
- *  feature phone. Decorative (no input) whenever nothing is being composed. */
-function DPad({ ok }: { ok?: SoftKey }) {
+/** Navigation ring. The whole ring is OK/Send while a line is being composed —
+ *  the one button that submits what the keypad typed, same as the centre key
+ *  on a real feature phone. Decorative (no input) the rest of the time. */
+function DPad({ ok, label }: { ok?: SoftKey; label: string }) {
+  const ring = 'h-[52px] w-[52px] shrink-0 rounded-full border border-black/45 shadow-[0_2.5px_0_#0a1c17]';
+  const face = { background: 'linear-gradient(180deg, #2f5449 0%, #1c3b33 100%)' };
+  const centre =
+    'serial flex h-[26px] w-[26px] items-center justify-center rounded-full border border-black/40 bg-[#14322b] text-[11px] font-bold text-[#8fd0a8] shadow-[inset_0_1px_2px_rgba(0,0,0,.6)]';
+  if (!ok) {
+    return (
+      <div aria-hidden="true" className={`flex items-center justify-center ${ring}`} style={face}>
+        <div className={centre} />
+      </div>
+    );
+  }
   return (
-    <div
-      className="flex h-[52px] w-[52px] items-center justify-center rounded-full border border-black/45 shadow-[0_2.5px_0_#0a1c17]"
-      style={{ background: 'linear-gradient(180deg, #2f5449 0%, #1c3b33 100%)' }}
+    <button
+      type="button"
+      disabled={ok.disabled}
+      onClick={ok.onClick}
+      aria-label={label}
+      className={`flex items-center justify-center transition-[translate,box-shadow,filter] not-disabled:hover:brightness-115 active:translate-y-[2.5px] active:shadow-none disabled:opacity-50 disabled:active:translate-y-0 disabled:active:shadow-[0_2.5px_0_#0a1c17] ${ring}`}
+      style={face}
     >
-      {ok ? (
-        <button
-          type="button"
-          disabled={ok.disabled}
-          onClick={ok.onClick}
-          aria-label={ok.label}
-          className="serial flex h-[22px] w-[22px] items-center justify-center rounded-full border border-black/40 bg-[#14322b] text-[8px] font-bold text-[#8fd0a8] relative shadow-[inset_0_1px_2px_rgba(0,0,0,.6)] transition-opacity before:absolute before:-inset-[6px] before:rounded-full active:opacity-70 disabled:opacity-40"
-        >
-          OK
-        </button>
-      ) : (
-        <div
-          aria-hidden="true"
-          className="h-[22px] w-[22px] rounded-full border border-black/40 bg-[#14322b] shadow-[inset_0_1px_2px_rgba(0,0,0,.6)]"
-        />
-      )}
-    </div>
+      <span aria-hidden="true" className={centre}>
+        OK
+      </span>
+    </button>
   );
 }
 
@@ -337,19 +354,23 @@ function KeypadButton({
       onClick={onClick}
       onKeyDown={onKeyDown}
       onContextMenu={(e) => e.preventDefault()}
-      className="group flex h-[42px] flex-col items-center justify-center rounded-[9px] border border-black/45 leading-none text-[var(--paper)] shadow-[0_2.5px_0_#0a1c17] transition-[translate,box-shadow,filter] not-disabled:hover:brightness-115 active:translate-y-[2.5px] active:shadow-none disabled:opacity-60 disabled:active:translate-y-0 disabled:active:shadow-[0_2.5px_0_#0a1c17]"
+      className="group flex h-[46px] flex-col items-center justify-center rounded-[9px] border border-black/45 leading-none text-[#efe9df] shadow-[0_2.5px_0_#0a1c17] transition-[translate,box-shadow,filter] not-disabled:hover:brightness-115 active:translate-y-[2.5px] active:shadow-none disabled:opacity-60 disabled:active:translate-y-0 disabled:active:shadow-[0_2.5px_0_#0a1c17]"
       style={{ background: 'linear-gradient(180deg, #2f5449 0%, #1c3b33 100%)', touchAction: 'manipulation' }}
       aria-label={letters ? `${digit} ${letters}` : digit}
       aria-describedby={describedBy}
     >
       <span
         className={`text-[15px] font-semibold ${
-          digit === '*' ? 'text-[var(--gold)]' : digit === '#' ? 'text-[#8fd0a8]' : ''
+          digit === '*' ? 'text-[#d97a1f]' : digit === '#' ? 'text-[#8fd0a8]' : ''
         }`}
       >
         {digit}
       </span>
-      {letters && <span className="mt-[2px] text-[7.5px] tracking-[0.12em] text-[var(--ink-3)]">{letters}</span>}
+      {letters && (
+        <span aria-hidden="true" className="mt-[3px] text-[11px] tracking-[0.1em] text-[#bcbdb1]">
+          {letters}
+        </span>
+      )}
     </button>
   );
 }

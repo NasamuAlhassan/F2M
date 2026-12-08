@@ -1,10 +1,12 @@
-import type { ReactNode, SVGProps } from 'react';
+import { useId, type ReactNode, type SVGProps } from 'react';
+import { useT, type Translate } from '../lib/i18n';
 
 /**
- * The engraving plate: every icon here is drawn line-work — one stroke
- * weight, currentColor, no emoji. Carried over from the paper world on
- * purpose (D-039 → market redesign) — hand-drawn line icons were never the
- * problem, and the F2M seal is a confirmed brand mark (PRODUCT.md).
+ * The icon set (D-060): line icons on a 24px grid, a 1.75px stroke with round
+ * caps and joins (2px beside 600-weight text), currentColor, no emoji, no icon
+ * font, no SF Symbols. Size them in em: 1.1em in rows, 1.25em in bars, 24px in
+ * the tab bar. The six tab marks also have filled variants for the selected
+ * tab (`<Glyph name="home" filled />`); everything else is outline.
  */
 
 function Mark({ children, ...rest }: SVGProps<SVGSVGElement> & { children: ReactNode }) {
@@ -13,7 +15,7 @@ function Mark({ children, ...rest }: SVGProps<SVGSVGElement> & { children: React
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.4"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -147,27 +149,37 @@ export function CropMark({ code, className }: { code: string; className?: string
 /**
  * Each commodity gets its own true-to-produce color instead of one uniform
  * green wash: a market stall of maize, tomato, and pepper isn't monochrome,
- * and neither should its cards be. Falls back to the brand green for any
- * commodity not in the registry yet.
+ * and neither should its cards be. The pairs live in index.css as
+ * --crop-<code>-wash / --crop-<code>-ink, with a dark pair each (ink on wash
+ * at 3:1 or more in both modes, checked in tokens.test.ts). Falls back to the
+ * brand green for any commodity not in the registry yet.
  */
-const CROP_ACCENTS: Record<string, { wash: string; ink: string }> = {
-  MAIZE: { wash: '#fdf1d3', ink: '#a3690c' },
-  TOMATO: { wash: '#ffe1da', ink: '#c8482d' },
-  YAM: { wash: '#f5e3d1', ink: '#96602c' },
-  RICE: { wash: '#f7ecd4', ink: '#9a7a22' },
-  GROUNDNUT: { wash: '#f2e0cd', ink: '#8a5a34' },
-  PEPPER: { wash: '#fde1e1', ink: '#c23434' },
-  ONION: { wash: '#f4e2f2', ink: '#8a3f82' },
-  PLANTAIN: { wash: '#eef4d3', ink: '#6d8a1f' },
-  CASSAVA: { wash: '#f6e6dc', ink: '#8f4f3a' },
-  MILLET: { wash: '#efebdc', ink: '#76683a' },
-  SORGHUM: { wash: '#f6e0da', ink: '#8c3324' },
-  SOYBEAN: { wash: '#f0f2d8', ink: '#6e7420' },
-  COWPEA: { wash: '#eceae4', ink: '#4a4740' },
-};
+const CROP_CODES = new Set([
+  'MAIZE',
+  'TOMATO',
+  'YAM',
+  'RICE',
+  'GROUNDNUT',
+  'PEPPER',
+  'ONION',
+  'PLANTAIN',
+  'CASSAVA',
+  'MILLET',
+  'SORGHUM',
+  'SOYBEAN',
+  'COWPEA',
+]);
 
+/**
+ * A crop's wash and ink, as CSS values (var() references that follow dark
+ * mode). They colour two things only: the 30px crop icon tile that leads a row
+ * (RowIcon in list.tsx) and the no-photo media panel (.hatch). Never text,
+ * buttons or chips.
+ */
 export function cropAccent(code: string): { wash: string; ink: string } {
-  return CROP_ACCENTS[code] ?? { wash: 'var(--forest-wash)', ink: 'var(--forest)' };
+  if (!CROP_CODES.has(code)) return { wash: 'var(--tint-wash)', ink: 'var(--tint-strong)' };
+  const key = code.toLowerCase();
+  return { wash: `var(--crop-${key}-wash)`, ink: `var(--crop-${key}-ink)` };
 }
 
 /**
@@ -269,7 +281,7 @@ const GLYPH_PATHS: Record<string, ReactNode> = {
     <>
       <circle cx="12" cy="8" r="3.4" />
       <path d="M5.5 20c.8-3.6 3.4-5.6 6.5-5.6s5.7 2 6.5 5.6" />
-      <path d="M7.5 7h9M9.7 5.2C10.3 4 11.1 3.4 12 3.4s1.7.6 2.3 1.8" strokeWidth="1.1" />
+      <path d="M7.5 7h9M9.7 5.2C10.3 4 11.1 3.4 12 3.4s1.7.6 2.3 1.8" />
     </>
   ),
   driver: (
@@ -281,7 +293,25 @@ const GLYPH_PATHS: Record<string, ReactNode> = {
   ),
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   cross: <path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5" />,
+  // Points down (disclosures). chevronRight drills in; chevronLeft goes back.
   chevron: <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />,
+  chevronRight: <path d="m9.5 5.5 6.5 6.5-6.5 6.5" />,
+  chevronLeft: <path d="M14.5 5.5 8 12l6.5 6.5" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
+  ellipsis: (
+    <>
+      <circle cx="6" cy="12" r="1.1" fill="currentColor" />
+      <circle cx="12" cy="12" r="1.1" fill="currentColor" />
+      <circle cx="18" cy="12" r="1.1" fill="currentColor" />
+    </>
+  ),
+  share: (
+    <>
+      <path d="M12 3.5v11M8 7.5l4-4 4 4" />
+      <path d="M8.5 10.5H7a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-1.5" />
+    </>
+  ),
   route: (
     <>
       <circle cx="5.5" cy="18.5" r="2" />
@@ -292,7 +322,7 @@ const GLYPH_PATHS: Record<string, ReactNode> = {
   sms: (
     <>
       <path d="M3.5 5.5h17v11h-9l-4.5 3.5v-3.5h-3.5Z" />
-      <path d="M7.5 9.5h9M7.5 12.5h6" strokeWidth="1" />
+      <path d="M7.5 9.5h9M7.5 12.5h6" />
     </>
   ),
   speak: (
@@ -305,7 +335,7 @@ const GLYPH_PATHS: Record<string, ReactNode> = {
     <>
       <rect x="5.5" y="10.5" width="13" height="9.5" rx="2" />
       <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
-      <path d="M12 14.2v2.2" strokeWidth="1.6" />
+      <path d="M12 14.2v2.2" />
     </>
   ),
   clock: (
@@ -319,14 +349,14 @@ const GLYPH_PATHS: Record<string, ReactNode> = {
     <>
       <path d="M4 10h16l-1.6 9.2a1.5 1.5 0 0 1-1.5 1.3H7.1a1.5 1.5 0 0 1-1.5-1.3L4 10Z" />
       <path d="M8.5 10 11 4.5M15.5 10 13 4.5" />
-      <path d="M9 13.5v4M12 13.5v4M15 13.5v4" strokeWidth="1.1" />
+      <path d="M9 13.5v4M12 13.5v4M15 13.5v4" />
     </>
   ),
   list: (
     <>
       <rect x="5.5" y="4.5" width="13" height="16" rx="2" />
       <path d="M9.5 4.5v-.7c0-.7.6-1.3 1.3-1.3h2.4c.7 0 1.3.6 1.3 1.3v.7" />
-      <path d="M8.5 10h7M8.5 13.5h7M8.5 17h4.5" strokeWidth="1.2" />
+      <path d="M8.5 10h7M8.5 13.5h7M8.5 17h4.5" />
     </>
   ),
   document: (
@@ -334,7 +364,7 @@ const GLYPH_PATHS: Record<string, ReactNode> = {
       <path d="M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5Z" />
       <path d="M14 3.5v4h4" />
       <circle cx="12" cy="13.5" r="2.5" />
-      <path d="m10.9 15.7-.6 2.8 1.7-.9 1.7.9-.6-2.8" strokeWidth="1.1" />
+      <path d="m10.9 15.7-.6 2.8 1.7-.9 1.7.9-.6-2.8" />
     </>
   ),
   chart: (
@@ -350,83 +380,210 @@ const GLYPH_PATHS: Record<string, ReactNode> = {
       <path d="M6.5 9.5V19a1 1 0 0 0 1 1h3v-5h3v5h3a1 1 0 0 0 1-1V9.5" />
     </>
   ),
+  // The buyer's role mark: a woven market basket carried by its arched
+  // handle (the tab bar's `basket` is the market itself, open at the top).
+  buyer: (
+    <>
+      <path d="M7.5 11.5a4.5 5.5 0 0 1 9 0" />
+      <path d="M3.5 11.5h17l-1.8 7.4a1.5 1.5 0 0 1-1.5 1.1H6.8a1.5 1.5 0 0 1-1.5-1.1Z" />
+      <path d="M5 15h14M6 18h12" />
+      <path d="M9.5 11.5 9 20M14.5 11.5l.5 8.5" />
+    </>
+  ),
+  // Money going back where it came from: an arrow that turns home.
+  return: (
+    <>
+      <path d="M9 8.5H15a4.5 4.5 0 0 1 0 9H8" />
+      <path d="M11.5 5 8 8.5l3.5 3.5" />
+    </>
+  ),
+  // Waiting on purpose: two upright bars, as on a player.
+  pause: (
+    <>
+      <rect x="7" y="5.5" width="3.2" height="13" rx="1.2" />
+      <rect x="13.8" y="5.5" width="3.2" height="13" rx="1.2" />
+    </>
+  ),
 };
 
-export function Glyph({ name, className }: { name: keyof typeof GLYPH_PATHS | string; className?: string }) {
-  return <Mark className={className}>{GLYPH_PATHS[name] ?? <circle cx="12" cy="12" r="7" />}</Mark>;
+/**
+ * Filled variants of the six tab marks, for the selected tab. `shape` is
+ * painted in currentColor; `knock` lines are cut out of it (a mask), so the
+ * detail shows whatever sits behind the tab bar, in any theme.
+ */
+const FILLED_PATHS: Record<string, { shape: ReactNode; knock?: ReactNode }> = {
+  home: {
+    shape: (
+      <path
+        fill="currentColor"
+        d="M6 12.4v7.1A1.5 1.5 0 0 0 7.5 21H10v-5.5h4V21h2.5a1.5 1.5 0 0 0 1.5-1.5v-7.1h1.4a.9.9 0 0 0 .6-1.6l-7.4-6.7a.9.9 0 0 0-1.2 0L4 10.8a.9.9 0 0 0 .6 1.6Z"
+      />
+    ),
+  },
+  basket: {
+    shape: (
+      <>
+        <path fill="currentColor" d="M4 10h16l-1.6 9.2a1.5 1.5 0 0 1-1.5 1.3H7.1a1.5 1.5 0 0 1-1.5-1.3L4 10Z" />
+        <path d="M8.5 10 11 4.5M15.5 10 13 4.5" />
+      </>
+    ),
+    knock: <path d="M9 13.5v4M12 13.5v4M15 13.5v4" />,
+  },
+  list: {
+    shape: (
+      <>
+        <rect fill="currentColor" x="5.5" y="4.5" width="13" height="16" rx="2" />
+        <path d="M9.5 4.5v-.7c0-.7.6-1.3 1.3-1.3h2.4c.7 0 1.3.6 1.3 1.3v.7" />
+      </>
+    ),
+    knock: <path d="M8.5 10h7M8.5 13.5h7M8.5 17h4.5" />,
+  },
+  document: {
+    shape: <path fill="currentColor" d="M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5Z" />,
+    knock: (
+      <>
+        <path d="M14 3.5v4h4" />
+        <circle cx="12" cy="13.5" r="2.5" />
+      </>
+    ),
+  },
+  chart: {
+    shape: (
+      <>
+        <path d="M4 19.5h16" />
+        <path fill="currentColor" d="m5.5 15.5 4-4.5 3.5 3 5.5-6.5v12h-13Z" />
+        <path d="M15 7.5h3.5V11" />
+      </>
+    ),
+  },
+  route: {
+    shape: (
+      <>
+        <circle fill="currentColor" cx="5.5" cy="18.5" r="2.5" />
+        <circle fill="currentColor" cx="18.5" cy="5.5" r="2.5" />
+        <path d="M7.5 18.5h6a3 3 0 0 0 3-3v-4a3 3 0 0 1 3-3" />
+      </>
+    ),
+  },
+};
+
+/**
+ * A line icon by name. `filled` picks the filled variant where one exists
+ * (the six tab marks: home, basket, list, document, chart, route) and falls
+ * back to the outline. `strokeWidth` defaults to 1.75; pass 2 beside
+ * 600-weight text. Decorative by default (aria-hidden): give the control
+ * around it an aria-label.
+ */
+export function Glyph({
+  name,
+  className,
+  filled = false,
+  strokeWidth,
+}: {
+  name: keyof typeof GLYPH_PATHS | string;
+  className?: string;
+  filled?: boolean;
+  strokeWidth?: number;
+}) {
+  const maskId = useId();
+  const sw = strokeWidth ?? 1.75;
+  const solid = filled ? FILLED_PATHS[name] : undefined;
+  if (solid) {
+    return (
+      <Mark className={className} strokeWidth={sw}>
+        {solid.knock ? (
+          <>
+            <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+              <rect width="24" height="24" fill="#fff" stroke="none" />
+              <g stroke="#000" fill="none">
+                {solid.knock}
+              </g>
+            </mask>
+            <g mask={`url(#${maskId})`}>{solid.shape}</g>
+          </>
+        ) : (
+          solid.shape
+        )}
+      </Mark>
+    );
+  }
+  return (
+    <Mark className={className} strokeWidth={sw}>
+      {GLYPH_PATHS[name] ?? <circle cx="12" cy="12" r="7" />}
+    </Mark>
+  );
 }
 
-/* ── The rosette — the engraved seal ornament ───────────────── */
+/* ── The seal ───────────────────────────────────────────────────
+   The journal's engraved rosette in gold around the initials. Decorative:
+   every use sits beside its own label ("Farm to Market") or inside a
+   labelled link. */
 
-export function Rosette({ className }: { className?: string }) {
+export function AppIcon({ size = 40, className = '' }: { size?: number; className?: string }) {
   const petals = Array.from({ length: 16 }, (_, i) => (i * 360) / 16);
   return (
-    <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" className={className} aria-hidden="true">
-      <circle cx="24" cy="24" r="22.5" strokeWidth="1.4" />
-      <circle cx="24" cy="24" r="19.5" strokeWidth="0.7" />
-      {petals.map((a) => (
-        <ellipse
-          key={a}
-          cx="24"
-          cy="9.5"
-          rx="2.6"
-          ry="5.5"
-          strokeWidth="0.6"
-          transform={`rotate(${a} 24 24)`}
-        />
-      ))}
-      <circle cx="24" cy="24" r="10.5" strokeWidth="0.7" />
+    <svg viewBox="0 0 48 48" width={size} height={size} aria-hidden="true" className={`shrink-0 ${className}`}>
+      <g fill="none" stroke="var(--accent)">
+        <circle cx="24" cy="24" r="22.5" strokeWidth="1.4" />
+        <circle cx="24" cy="24" r="19.5" strokeWidth="0.7" />
+        {petals.map((a) => (
+          <ellipse key={a} cx="24" cy="9.5" rx="2.6" ry="5.5" strokeWidth="0.6" transform={`rotate(${a} 24 24)`} />
+        ))}
+        <circle cx="24" cy="24" r="10.5" strokeWidth="0.7" />
+      </g>
+      <text
+        x="24"
+        y="26.9"
+        textAnchor="middle"
+        fill="var(--label)"
+        style={{ fontFamily: 'var(--font-sans)', fontSize: 8.4, fontWeight: 800, letterSpacing: '0.04em' }}
+      >
+        F2M
+      </text>
     </svg>
   );
 }
 
-/** The F2M seal — rosette with engraved initials. */
-export function F2MSeal({ className, dark }: { className?: string; dark?: boolean }) {
-  return (
-    // Decorative everywhere: every usage sits beside its own label or inside a
-    // labelled link, and a visible "F2M" would pollute that name (WCAG 2.5.3).
-    <span aria-hidden="true" className={`relative inline-flex items-center justify-center ${className ?? ''}`}>
-      <Rosette className={`h-full w-full ${dark ? 'text-[var(--paper)]' : 'text-[var(--gold)]'}`} />
-      <span
-        className={`display absolute text-[0.34em] font-bold tracking-[0.08em] ${
-          dark ? 'text-[var(--paper)]' : 'text-[var(--ink)]'
-        }`}
-      >
-        F2M
-      </span>
-    </span>
-  );
-}
+/* ── The sale's six steps as a route (Trace) ───────────────────── */
 
-/* ── The spine as an engraved route (transit raise) ─────────── */
-
-const ROUTE_STATIONS = [
-  { label: 'Register', doneWhen: ['LOT_REGISTERED'] },
-  { label: 'Match', doneWhen: ['MATCHED'] },
-  { label: 'Contract', doneWhen: ['CONTRACT_ACCEPTED', 'FUNDS_HELD'] },
-  { label: 'Grade', doneWhen: ['GRADED'] },
-  { label: 'Pay', doneWhen: ['PAYMENT_RELEASED', 'SETTLED'] },
-  { label: 'Trace', doneWhen: ['SETTLED'] },
+const ROUTE_STATIONS: Array<{ id: string; label: (t: Translate) => string; doneWhen: string[] }> = [
+  { id: 'register', label: (t) => t('web.spine.register', 'Register'), doneWhen: ['LOT_REGISTERED'] },
+  { id: 'match', label: (t) => t('web.spine.match', 'Match'), doneWhen: ['MATCHED'] },
+  { id: 'contract', label: (t) => t('web.spine.contract', 'Contract'), doneWhen: ['CONTRACT_ACCEPTED', 'FUNDS_HELD'] },
+  { id: 'grade', label: (t) => t('web.spine.grade', 'Grade'), doneWhen: ['GRADED'] },
+  { id: 'pay', label: (t) => t('web.spine.pay', 'Pay'), doneWhen: ['PAYMENT_RELEASED', 'SETTLED'] },
+  { id: 'trace', label: (t) => t('web.spine.trace', 'Trace'), doneWhen: ['SETTLED'] },
 ];
 
-/** Six stations, done legs inked solid, the active station burning gold. */
+/** Six stations: done legs solid green with a check, the current one ringed with a halo, the rest a quiet ring. */
 export function RouteSpine({ eventTypes, compact }: { eventTypes: string[]; compact?: boolean }) {
   const seen = new Set(eventTypes);
   const done = ROUTE_STATIONS.map((s) => s.doneWhen.some((t) => seen.has(t)));
   const activeIdx = done.findIndex((d) => !d);
+  const { t } = useT();
+  const doneCount = done.filter(Boolean).length;
+  const summary =
+    activeIdx === -1
+      ? t('web.spine.allDone', 'Progress of this sale: every step is done')
+      : t('web.spine.summary', 'Progress of this sale: {done} of {total} steps done, next is {step}', {
+          done: doneCount,
+          total: ROUTE_STATIONS.length,
+          step: ROUTE_STATIONS[activeIdx]!.label(t),
+        });
   const W = 600;
-  const y = 14;
+  const y = 16;
   const pad = 30;
   const step = (W - pad * 2) / (ROUTE_STATIONS.length - 1);
 
   return (
     <div className="w-full overflow-x-auto">
       <svg
-        viewBox={`0 0 ${W} ${compact ? 40 : 46}`}
+        viewBox={`0 0 ${W} ${compact ? 44 : 50}`}
         className="w-full"
         style={{ minWidth: 600 }}
         fill="none"
-        aria-label="Transaction spine"
+        role="img"
+        aria-label={summary}
       >
         {ROUTE_STATIONS.slice(0, -1).map((_, i) => {
           const x1 = pad + i * step + 8;
@@ -440,9 +597,9 @@ export function RouteSpine({ eventTypes, compact }: { eventTypes: string[]; comp
               y1={y}
               x2={x2}
               y2={y}
-              stroke={legDone ? 'var(--ink)' : legActive ? 'var(--ink-3)' : 'var(--ink-2)'}
-              strokeWidth={legDone ? 2 : 1}
-              strokeDasharray={legDone ? undefined : '1.5 4'}
+              stroke={legDone ? 'var(--tint-fill)' : legActive ? 'var(--label-tertiary)' : 'var(--fill-strong)'}
+              strokeWidth={2}
+              strokeDasharray={legDone ? undefined : '2 4'}
               className={legDone ? 'route-ink' : undefined}
               style={legDone ? ({ '--route-len': x2 - x1, strokeDasharray: x2 - x1 } as React.CSSProperties) : undefined}
             />
@@ -453,34 +610,34 @@ export function RouteSpine({ eventTypes, compact }: { eventTypes: string[]; comp
           const isDone = done[i];
           const isActive = i === activeIdx;
           return (
-            <g key={s.label}>
+            <g key={s.id}>
               {isDone ? (
                 <>
-                  <circle cx={x} cy={y} r="6" fill="var(--ink)" />
+                  <circle cx={x} cy={y} r="7" fill="var(--tint-fill)" />
                   <path
                     d={`M${x - 2.6} ${y + 0.2} l1.8 1.9 l3.4 -3.8`}
-                    stroke="var(--paper)"
-                    strokeWidth="1.4"
+                    stroke="var(--on-tint)"
+                    strokeWidth="1.75"
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
                 </>
               ) : isActive ? (
                 <>
-                  <circle cx={x} cy={y} r="7" stroke="var(--gold)" strokeWidth="1.4" className="ember" />
-                  <circle cx={x} cy={y} r="3" fill="var(--gold)" />
+                  <circle cx={x} cy={y} r="9" fill="var(--orange-wash)" className="ember" />
+                  <circle cx={x} cy={y} r="6.5" stroke="var(--orange)" strokeWidth="2.5" fill="var(--bg-cell)" />
                 </>
               ) : (
-                <circle cx={x} cy={y} r="5" stroke="var(--ink-3)" strokeWidth="1" fill="var(--paper)" />
+                <circle cx={x} cy={y} r="6.5" stroke="var(--label-tertiary)" strokeWidth="1.75" fill="var(--bg-cell)" />
               )}
               <text
                 x={x}
-                y={compact ? 36 : 40}
+                y={compact ? 37 : 42}
                 textAnchor="middle"
-                fill={isDone ? 'var(--ink)' : isActive ? 'var(--gold-ink)' : 'var(--ink-6)'}
-                style={{ font: `700 10px 'Hanken Grotesk', sans-serif`, letterSpacing: '0.06em' }}
+                fill={isDone || isActive ? 'var(--label)' : 'var(--label-secondary)'}
+                style={{ fontFamily: 'var(--font-sans)', fontSize: 12, fontWeight: isActive ? 700 : 600 }}
               >
-                {s.label.toUpperCase()}
+                {s.label(t)}
               </text>
             </g>
           );

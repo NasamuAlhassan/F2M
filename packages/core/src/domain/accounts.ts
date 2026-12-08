@@ -12,10 +12,10 @@ import { getFarmerById, getFarmerByPhone, normalizePhone, registerFarmer } from 
  * that already registered by USSD is linked rather than duplicated, so a
  * farmer who lists by USSD and later opens the web sees the same lots.
  *
- * The phone always comes from the verified login, never from a form, so
- * nobody can sign up with their own password and claim another person's
- * number. Until SMS confirmation is on, Supabase cannot prove the person owns
- * that number; the invite list in supabase/migrations is what stands in for it.
+ * The phone always comes from the login token, never from a form. Until SMS
+ * confirmation is on, Supabase cannot prove the person owns that number, and
+ * signup is open (D-062), so whoever signs up with a number first gets its F2M
+ * records. The invite list in supabase/migrations can be switched back on.
  */
 export type AccountRole = Account['role'];
 

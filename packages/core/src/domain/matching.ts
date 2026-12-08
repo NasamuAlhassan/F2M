@@ -169,7 +169,15 @@ async function matchDemand(demand: Demand, onlyLotId?: string): Promise<OfferRes
     // The request's price for the grade the farmer declared, per unit.
     const perKg = priceTerms[lot.declaredBand as GradeBand] ?? priceTerms[demand.minBand as GradeBand] ?? 0;
     if (perKg <= 0) continue;
-    const offer = await engineBid({ demandId: demand.id, lot, units: wholeUnits, pricePerUnit: Math.round(perKg * unit.kgPerUnit) });
+    let offer;
+    try {
+      offer = await engineBid({ demandId: demand.id, lot, units: wholeUnits, pricePerUnit: Math.round(perKg * unit.kgPerUnit) });
+    } catch (err) {
+      // The request moved since it was listed here (withdrawn, or its kilos taken by another
+      // bid): nothing more to bid for it this pass. Anything else is a real failure.
+      if (err instanceof DomainError && (err.code === 'REQUEST_CLOSED' || err.code === 'MORE_THAN_NEEDED')) break;
+      throw err;
+    }
     remainingKg -= wholeUnits * unit.kgPerUnit;
     results.push({ offer });
   }
@@ -183,7 +191,8 @@ export async function expireDemands(now = Date.now()): Promise<number> {
       .from(demands)
       .where(and(inArray(demands.status, ['open', 'partially_matched']), lt(demands.windowEnd, now))));
   for (const demand of stale) {
-    (await db.update(demands).set({ status: 'expired' }).where(eq(demands.id, demand.id)));
+    // Only one still open: a request withdrawn or filled since the list was read keeps that.
+    (await db.update(demands).set({ status: 'expired' }).where(and(eq(demands.id, demand.id), inArray(demands.status, ['open', 'partially_matched']))));
   }
   return stale.length;
 }

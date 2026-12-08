@@ -1,17 +1,20 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { api, type PriceTerms, type Registries } from '../api';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { api, ghs, intlLocale, shortDate, type PriceTerms, type Registries } from '../api';
 import { useT } from '../lib/i18n';
+import { useOptionalAccount } from '../lib/session';
 import { AiRequestBox, type RequestFields } from './AiRequestBox';
-import { PriceHint } from './PriceHint';
+import { QuantityField } from './list';
+import { PriceHint, usePriceCheck } from './PriceHint';
+import { FeeNote } from './FeeNote';
+import { ConfirmSheet } from './Sheets';
 import {
   affixInputCls,
   affixTextCls,
   affixWrapCls,
-  btnCls,
-  btnGhostCls,
+  btnLargeCls,
   BusyLabel,
-  Card,
+  errorText,
   ErrorStamp,
   FieldError,
   FieldSet,
@@ -19,36 +22,59 @@ import {
   fieldCls,
   FormField,
   GradeBadge,
+  gradeWord,
   RadioCard,
+  toast,
 } from './ui';
 
 const MULTIPLIERS: Record<'A' | 'B' | 'C', number> = { A: 1.0, B: 0.88, C: 0.7 };
 const BANDS = ['A', 'B', 'C'] as const;
 type Band = (typeof BANDS)[number];
+const DAY = 86_400_000;
+/** Above this (pesewas), or far above the market, a request is reviewed once before it is posted. */
+const REVIEW_ABOVE = 500_000; // GHS 5,000
 
 export interface DemandPrefill {
   commodityCode?: string;
   unitCode?: string;
   unitQty?: number;
+  /** A lot's kilograms, turned into a count of the unit. Used when unitQty is not given. */
+  remainingKg?: number;
+  /** The window opens no earlier than this (ms). */
+  readyDate?: number;
   minBand?: 'A' | 'B' | 'C';
   basePriceGhs?: string;
 }
 
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
 type DemandField = 'qty' | 'price' | 'termA' | 'termB' | 'termC' | 'start' | 'end';
+
+/** The form's parts, for a host that places the primary action itself (a sheet's pinned footer, a phone's bottom bar). */
+export interface DemandFormParts {
+  /** The fields (and the review sheet, which portals). */
+  body: ReactNode;
+  /** The error notice and the 50px "Post request" button (it submits the form by id). */
+  footer: ReactNode;
+  /** Something was typed: closing should ask before throwing it away. */
+  dirty: boolean;
+}
 
 export function NewDemandForm({
   registries,
   onDone,
-  onCancel,
   initial,
+  render,
 }: {
   registries: Registries;
   onDone: () => void;
-  onCancel?: () => void;
   initial?: DemandPrefill;
+  /** Lay the parts out yourself. Without it, the button sits under the fields. */
+  render?: (parts: DemandFormParts) => ReactNode;
 }) {
-  const { t } = useT();
+  const { t, code } = useT();
   const queryClient = useQueryClient();
+  const account = useOptionalAccount();
   // Two of these can be open on one page (a bid sheet over the orders list),
   // so every id is scoped to this instance.
   const uid = useId();
@@ -65,18 +91,37 @@ export function NewDemandForm({
     end: `${uid}-end`,
     region: `${uid}-region`,
   };
+  const formId = `${uid}-form`;
   const [commodityCode, setCommodityCode] = useState(initial?.commodityCode ?? registries.commodities[0]?.code ?? '');
   const commodity = registries.commodities.find((c) => c.code === commodityCode);
   const [unitCode, setUnitCode] = useState(initial?.unitCode ?? '');
-  const [unitQty, setUnitQty] = useState(String(initial?.unitQty ?? 10));
+  // No made-up quantity or price: empty until the buyer (or a lot they picked) says.
+  const [unitQty, setUnitQty] = useState(() => {
+    if (initial?.unitQty !== undefined) return String(initial.unitQty);
+    if (initial?.remainingKg !== undefined) {
+      const u = commodity?.units.find((x) => x.code === initial.unitCode) ?? commodity?.units[0];
+      if (u && u.kgPerUnit > 0) return String(Math.max(1, Math.round(initial.remainingKg / u.kgPerUnit)));
+    }
+    return '';
+  });
+  const initialQty = useRef(unitQty);
   const [minBand, setMinBand] = useState<'A' | 'B' | 'C'>(initial?.minBand ?? 'B');
-  const [basePrice, setBasePrice] = useState(initial?.basePriceGhs ?? '4.00'); // GHS/kg
+  const [basePrice, setBasePrice] = useState(initial?.basePriceGhs ?? ''); // GHS/kg
   const [terms, setTerms] = useState<Partial<Record<'A' | 'B' | 'C', string>>>({});
-  const [windowStart, setWindowStart] = useState(() => new Date().toISOString().slice(0, 10));
-  const [windowEnd, setWindowEnd] = useState(() => new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10));
-  const [regionCode, setRegionCode] = useState('GREATER_ACCRA');
+  const [windowStart, setWindowStart] = useState(() => isoDay(Math.max(Date.now(), initial?.readyDate ?? 0)));
+  const [windowEnd, setWindowEnd] = useState(() => isoDay(Math.max(Date.now(), initial?.readyDate ?? 0) + 2 * DAY));
+  // The buyer's own region, the first time we know it; never a hard-coded one.
+  const homeRegion = (rc?: string | null) => (rc && registries.regions.some((r) => r.code === rc) ? rc : null);
+  const [regionCode, setRegionCode] = useState(() => homeRegion(account?.regionCode) ?? registries.regions[0]?.code ?? '');
+  const regionTouched = useRef(false);
+  useEffect(() => {
+    const mine = homeRegion(account?.regionCode);
+    if (mine && !regionTouched.current) setRegionCode(mine);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account?.regionCode]);
   const [error, setError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Partial<Record<DemandField, string>>>({});
+  const [reviewing, setReviewing] = useState(false);
   // A ref as well as isPending: two taps inside one frame both see isPending=false.
   const sending = useRef(false);
 
@@ -129,13 +174,24 @@ export function NewDemandForm({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['demands'] });
+      setReviewing(false);
+      toast(t('web.demandForm.posted', 'Request posted. We are looking for farmers now.'));
       onDone();
     },
-    onError: (err) =>
-      setError(err instanceof Error ? err.message : t('web.demandForm.failed', 'Could not post your request. Check your connection and try again.')),
+    onError: (err) => setError(errorText(err, t, t('web.demandForm.failed', 'Could not post your request. Try again.'))),
   });
 
   const kg = activeUnit ? Math.round(activeUnit.kgPerUnit * Number(unitQty) * 10) / 10 : 0;
+  const basePesewas = basePrice.trim() && Number(basePrice) > 0 ? Math.round(Number(basePrice) * 100) : null;
+  // The most this request can hold: every kilo at the best grade's price.
+  const topPrice = Math.max(derived.A, derived.B, derived.C);
+  const maxHold = Number.isFinite(kg) && kg > 0 && basePesewas !== null && topPrice > 0 ? Math.round(kg * topPrice) : null;
+  const priceCheck = usePriceCheck({ commodityCode, regionCode, price: basePesewas, side: 'buy' });
+  const reference = priceCheck?.suggested?.perKg.mid ?? null;
+  const farAbove = basePesewas !== null && reference !== null && reference > 0 && basePesewas > reference * 1.5;
+  const cedis = (p: number) => (p / 100).toLocaleString(intlLocale(code), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const regionName = registries.regions.find((r) => r.code === regionCode)?.name ?? regionCode;
+  const dayMs = (iso: string) => new Date(iso).getTime();
 
   // The latest last day a perishable allows, for the date picker's max.
   const lastAllowedDay = (() => {
@@ -210,6 +266,17 @@ export function NewDemandForm({
       return;
     }
     setError(null);
+    // A large request, or a price far above the market, is read back once first.
+    if ((maxHold !== null && maxHold > REVIEW_ABOVE) || farAbove) {
+      setReviewing(true);
+      return;
+    }
+    post();
+  }
+
+  function post() {
+    if (sending.current || create.isPending) return;
+    setError(null);
     sending.current = true;
     create.mutate(undefined, {
       onSettled: () => {
@@ -235,7 +302,10 @@ export function NewDemandForm({
     }
     if (f.pricePerKgGhs !== undefined) setBasePrice(String(f.pricePerKgGhs));
     if (f.minBand) setMinBand(f.minBand);
-    if (f.regionCode) setRegionCode(f.regionCode);
+    if (f.regionCode) {
+      regionTouched.current = true;
+      setRegionCode(f.regionCode);
+    }
     if (f.windowDays !== undefined) setWindowEnd(new Date(Date.now() + f.windowDays * 86400000).toISOString().slice(0, 10));
     setErrors({});
   }
@@ -252,12 +322,15 @@ export function NewDemandForm({
     C: t('web.demandForm.termC', 'Grade C'),
   };
 
-  return (
-    // The dialog that holds this form already names it (Orders, the bid sheet).
-    <Card>
-      <form noValidate onSubmit={submit} aria-busy={create.isPending} className="flex flex-col gap-5">
+  const dirty = unitQty !== initialQty.current || basePrice !== (initial?.basePriceGhs ?? '') || Object.keys(terms).length > 0;
+  const busy = create.isPending && !reviewing;
+
+  const body = (
+    <>
+      <form id={formId} noValidate onSubmit={submit} aria-busy={create.isPending || undefined} className="flex flex-col gap-6">
         <AiRequestBox onFields={applyFields} />
-        <div className="grid gap-4 sm:grid-cols-2">
+
+        <div className="grid gap-5 sm:grid-cols-2">
           <FormField id={ids.crop} label={t('web.demandForm.cropLabel', 'Crop')}>
             <select
               id={ids.crop}
@@ -278,53 +351,41 @@ export function NewDemandForm({
             </select>
           </FormField>
 
-          <fieldset className="m-0 min-w-0 border-0 p-0 text-sm">
-            <legend className="smallcaps mb-1.5 p-0 text-[var(--ink-6)]">{t('web.demandForm.qtyLegend', 'How much you need')}</legend>
-            <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
-              <input
-                {...fieldAria(ids.qty, errors.qty, ids.kg)}
-                aria-label={t('web.demandForm.qtyNumber', 'How many')}
-                className={`${fieldCls} serial`}
-                type="text"
-                inputMode="decimal"
-                name="quantity"
-                autoComplete="off"
-                spellCheck={false}
-                value={unitQty}
-                onChange={(e) => {
-                  const v = e.target.value.replace(/\s+/g, '');
-                  setUnitQty(v);
-                  clearFixed({ ...values, unitQty: v });
-                }}
-                onBlur={() => blurCheck('qty', !!unitQty)}
-              />
-              <select
-                id={ids.unit}
-                name="unit"
-                aria-label={t('web.demandForm.unitLabel', 'Unit')}
-                className={fieldCls}
-                value={activeUnit?.code ?? ''}
-                onChange={(e) => setUnitCode(e.target.value)}
-              >
-                {units.map((u) => (
-                  <option key={u.code} value={u.code}>
-                    {u.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <FieldError id={`${ids.qty}-error`} message={errors.qty} />
-            <p id={ids.kg} className="serial mt-1.5 text-sm font-semibold text-[var(--ink-7)]">
-              {Number.isFinite(kg) && kg > 0 ? t('web.demandForm.kgTotal', '= {kg} kg in total', { kg: kg.toLocaleString('en-GH') }) : null}
-            </p>
-          </fieldset>
+          <FormField id={ids.unit} label={t('web.demandForm.unitLabel', 'Unit')}>
+            <select
+              id={ids.unit}
+              name="unit"
+              className={fieldCls}
+              value={activeUnit?.code ?? ''}
+              onChange={(e) => setUnitCode(e.target.value)}
+            >
+              {units.map((u) => (
+                <option key={u.code} value={u.code}>
+                  {u.name}
+                </option>
+              ))}
+            </select>
+          </FormField>
 
-          <FieldSet
-            id={`${uid}-grade`}
+          <QuantityField
+            id={ids.qty}
+            name="quantity"
             className="sm:col-span-2"
-            legend={t('web.demandForm.gradeLegend', 'Lowest grade you will take')}
-          >
-            <div className="grid gap-2 md:grid-cols-3">
+            label={t('web.demandForm.qtyLegend', 'How much you need')}
+            unit={activeUnit?.name ?? ''}
+            value={unitQty}
+            min={0}
+            error={errors.qty}
+            hint={Number.isFinite(kg) && kg > 0 ? t('web.demandForm.kgTotal', '= {kg} kg in total', { kg: kg.toLocaleString(intlLocale(code)) }) : undefined}
+            onChange={(raw) => {
+              const v = raw.replace(/\s+/g, '');
+              setUnitQty(v);
+              clearFixed({ ...values, unitQty: v });
+            }}
+          />
+
+          <FieldSet id={`${uid}-grade`} className="sm:col-span-2" legend={t('web.demandForm.gradeLegend', 'Lowest grade you will take')}>
+            <div className="certificate overflow-hidden">
               {BANDS.map((g) => (
                 <RadioCard
                   key={g}
@@ -342,12 +403,13 @@ export function NewDemandForm({
 
           <FormField
             id={ids.price}
+            className="sm:col-span-2"
             label={t('web.demandForm.priceLabel', 'Your price for grade {band}', { band: minBand })}
             error={errors.price}
             hint={t('web.demandForm.priceHint', 'The other grades are worked out from this below. You can change them.')}
           >
             <div className={affixWrapCls}>
-              <span id={`${ids.price}-pre`} className={`${affixTextCls} pl-3 font-semibold`}>
+              <span id={`${ids.price}-pre`} className={`${affixTextCls} pl-3`}>
                 GHS
               </span>
               <input
@@ -378,8 +440,17 @@ export function NewDemandForm({
             />
           </FormField>
 
-          <FormField id={ids.region} label={t('web.demandForm.regionLabel', 'Deliver to')}>
-            <select id={ids.region} name="region" className={fieldCls} value={regionCode} onChange={(e) => setRegionCode(e.target.value)}>
+          <FormField id={ids.region} className="sm:col-span-2" label={t('web.demandForm.regionLabel', 'Deliver to')}>
+            <select
+              id={ids.region}
+              name="region"
+              className={fieldCls}
+              value={regionCode}
+              onChange={(e) => {
+                regionTouched.current = true;
+                setRegionCode(e.target.value);
+              }}
+            >
               {registries.regions.map((r) => (
                 <option key={r.code} value={r.code}>
                   {r.name}
@@ -432,29 +503,23 @@ export function NewDemandForm({
           </FormField>
         </div>
 
-        <fieldset
-          aria-describedby={`${uid}-terms-note`}
-          className="certificate m-0 min-w-0 border-0 bg-[var(--paper)] p-4 text-sm"
-        >
-          <legend className="smallcaps float-left mb-1 w-full p-0 text-[var(--ink-6)]">
+        <fieldset aria-describedby={`${uid}-terms-note`} className="m-0 min-w-0 border-0 p-0">
+          <legend className="mb-1.5 p-0 text-subhead font-semibold text-[var(--label)]">
             {t('web.demandForm.termsLegend', 'Price for each grade')}
           </legend>
-          <p id={`${uid}-terms-note`} className="clear-both mb-3 text-xs leading-snug text-[var(--ink-6)]">
-            {t('web.demandForm.termsNote', 'The farmer accepts this full list. Produce graded as rejected is paid 0.')}
-          </p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="certificate grid grid-cols-1 gap-4 p-4 sm:grid-cols-3">
             {BANDS.map((band) => {
               const field = `term${band}` as const;
               return (
                 <div key={band}>
-                  <label htmlFor={ids[field]} className="mb-1.5 flex items-center gap-2 font-semibold text-[var(--ink)]">
+                  <label htmlFor={ids[field]} className="mb-1.5 flex items-center gap-2 text-subhead font-semibold text-[var(--label)]">
                     <span aria-hidden="true">
                       <GradeBadge grade={band} />
                     </span>
                     {termLabel[band]}
                   </label>
                   <div className={affixWrapCls}>
-                    <span id={`${ids[field]}-pre`} className={`${affixTextCls} pl-3 font-semibold`}>
+                    <span id={`${ids[field]}-pre`} className={`${affixTextCls} pl-3`}>
                       GHS
                     </span>
                     <input
@@ -464,7 +529,7 @@ export function NewDemandForm({
                       inputMode="decimal"
                       autoComplete="off"
                       spellCheck={false}
-                      value={terms[band] ?? (derived[band] / 100).toFixed(2)}
+                      value={terms[band] ?? (derived[band] > 0 ? (derived[band] / 100).toFixed(2) : '')}
                       onChange={(e) => {
                         const v = e.target.value.replace(/\s+/g, '');
                         const next = { ...terms, [band]: v };
@@ -493,23 +558,103 @@ export function NewDemandForm({
               );
             })}
           </div>
+          <p id={`${uid}-terms-note`} className="px-4 pt-2 text-footnote text-[var(--label-secondary)]">
+            {t('web.demandForm.termsNote', 'The farmer accepts this full list. Produce graded as rejected is paid 0.')}
+          </p>
         </fieldset>
 
-        {error && <ErrorStamp message={error} onDismiss={() => setError(null)} />}
-        <div className="flex gap-3">
-          <button
-            type="submit"
-            className={`${btnCls} flex-1 py-2.5`}
-            aria-disabled={create.isPending || undefined}
-            aria-busy={create.isPending || undefined}
-          >
-            <BusyLabel busy={create.isPending} label={t('web.demandForm.submit', 'Post request')} busyLabel={t('web.demandForm.submitting', 'Posting…')} />
-          </button>
-          <button type="button" className={`${btnGhostCls} flex-1 py-2.5`} onClick={onCancel ?? onDone}>
-            {t('web.demandForm.cancel', 'Cancel')}
-          </button>
-        </div>
+        {/* The money this request can hold, live, before anyone says yes. */}
+        <p aria-live="polite" className="certificate px-4 py-3 text-body leading-relaxed">
+          {maxHold !== null ? (
+            <span className="text-[var(--label)]">
+              {t(
+                'web.demandForm.upTo',
+                'Up to GHS {max} is held from your MoMo when a farmer accepts. You pay for the grade the produce gets.',
+                { max: cedis(maxHold) },
+              )}
+            </span>
+          ) : (
+            <span className="text-[var(--label-secondary)]">
+              {t('web.demandForm.upToEmpty', 'Enter how much you need and your price to see the most that can be held.')}
+            </span>
+          )}
+        </p>
+        <FeeNote total={maxHold} about className="px-4" />
       </form>
-    </Card>
+
+      {reviewing && maxHold !== null && basePesewas !== null && (
+        <ConfirmSheet
+          title={t('web.demandForm.reviewTitle', 'Check your request')}
+          body={
+            farAbove
+              ? t('web.demandForm.reviewFar', 'Your price is well above what the market has been paying. Check it before you post.')
+              : t('web.demandForm.reviewLarge', 'This is a large request. Check it before you post.')
+          }
+          summary={[
+            { label: t('web.demandForm.rowCrop', 'Crop'), value: commodity?.name ?? commodityCode },
+            { label: t('web.demandForm.rowKg', 'How much'), value: t('web.demandForm.kgValue', '{kg} kg', { kg: kg.toLocaleString(intlLocale(code)) }) },
+            { label: t('web.demandForm.rowGrade', 'Lowest grade'), value: gradeWord(minBand, t) },
+            {
+              label: t('web.demandForm.rowPrice', 'Price per kg'),
+              value: t('web.demandForm.priceValue', '{price} for grade {band}', { price: ghs(basePesewas, code), band: minBand }),
+              money: true,
+            },
+            { label: t('web.demandForm.rowRegion', 'Deliver to'), value: regionName },
+            {
+              label: t('web.demandForm.rowWindow', 'Between'),
+              value: t('web.demandForm.windowValue', '{from} and {to}', {
+                from: shortDate(dayMs(windowStart), code),
+                to: shortDate(dayMs(windowEnd), code),
+              }),
+            },
+            { label: t('web.demandForm.rowUpTo', 'Held at most'), value: ghs(maxHold, code), money: true, total: true },
+          ]}
+          confirm={t('web.demandForm.submitAmt', 'Post request · up to GHS {max}', { max: cedis(maxHold) })}
+          busy={create.isPending}
+          onConfirm={post}
+          onClose={() => {
+            if (!create.isPending) setReviewing(false);
+          }}
+          error={error}
+        >
+          <p className="px-4 text-footnote text-[var(--label-secondary)]">
+            {t('web.demandForm.reviewNote', 'Nothing is taken now. Money is held only when a farmer accepts, and you pay for the grade the produce gets.')}
+          </p>
+          <FeeNote total={maxHold} about className="mt-1 px-4" />
+        </ConfirmSheet>
+      )}
+    </>
+  );
+
+  // The primary action, for the sheet's pinned footer or the phone's bottom bar.
+  const footer = (
+    <>
+      {error && !reviewing && <ErrorStamp message={error} onDismiss={() => setError(null)} className="mb-3" />}
+      <button
+        type="submit"
+        form={formId}
+        className={btnLargeCls}
+        aria-disabled={create.isPending || undefined}
+        aria-busy={busy || undefined}
+      >
+        <BusyLabel
+          busy={busy}
+          label={
+            maxHold !== null
+              ? t('web.demandForm.submitAmt', 'Post request · up to GHS {max}', { max: cedis(maxHold) })
+              : t('web.demandForm.submit', 'Post request')
+          }
+          busyLabel={t('web.demandForm.submitting', 'Posting…')}
+        />
+      </button>
+    </>
+  );
+
+  if (render) return <>{render({ body, footer, dirty: dirty && !create.isPending })}</>;
+  return (
+    <>
+      {body}
+      <div className="mt-6">{footer}</div>
+    </>
   );
 }

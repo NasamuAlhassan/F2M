@@ -1,4 +1,5 @@
-import { bigint, boolean, doublePrecision, index, pgSchema, text, uniqueIndex } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { bigint, boolean, doublePrecision, index, integer, pgSchema, text, uniqueIndex } from 'drizzle-orm/pg-core';
 
 // Postgres (Supabase in production, PGlite in tests and local dev; docs/HOSTING.md).
 // Every whole number is a 64-bit bigint read as a JS number: epoch milliseconds
@@ -148,6 +149,9 @@ export const lots = f2m.table(
       .references(() => units.id),
     unitQty: doublePrecision('unit_qty').notNull(),
     declaredBand: text('declared_band').notNull(), // farmer self-assessment, soft signal only
+    // False when the farmer was not asked about quality (the short voice listing): the band
+    // above is then only a neutral placeholder for matching, and screens say "not yet graded".
+    qualityDeclared: boolean('quality_declared').notNull().default(true),
     // How the listing was made (D-036): web sellers upload photos; ussd/ivr
     // sellers may not read SMS, so buyers see their phone and call instead.
     channel: text('channel', { enum: ['web', 'ussd', 'ivr'] }).notNull().default('ussd'),
@@ -285,6 +289,9 @@ export const contracts = f2m.table(
     quantityKg: doublePrecision('quantity_kg').notNull(),
     priceTerms: text('price_terms').notNull(), // JSON, frozen at offer time — D-015
     holdAmount: bigint('hold_amount', { mode: 'number' }).notNull(), // pesewas = qty × best-band price
+    // F2M's fee on this order (pesewas), on top of holdAmount and paid by the buyer; 0 when none (PLATFORM_FEE_PERCENT).
+    // Frozen at acceptance: changing the setting never reprices an order already made.
+    platformFee: bigint('platform_fee', { mode: 'number' }).notNull().default(0),
     displayCurrency: text('display_currency').notNull().default('GHS'),
     settlementCurrency: text('settlement_currency').notNull().default('GHS'), // the currency the payment rail moves
     state: text('state', { enum: CONTRACT_STATES }).notNull().default('OFFERED'),
@@ -333,7 +340,7 @@ export const gradings = f2m.table(
       .notNull()
       .references(() => rubrics.id), // pinned version — disputes re-grade under the same rubric
     attempt: bigint('attempt', { mode: 'number' }).notNull().default(1),
-    provider: text('provider', { enum: ['hf', 'mock'] }).notNull(),
+    provider: text('provider', { enum: ['hf', 'mock', 'inspector'] }).notNull(),
     model: text('model'),
     gradeBand: text('grade_band'),
     confidence: doublePrecision('confidence'),
@@ -375,7 +382,7 @@ export const payments = f2m.table(
     direction: text('direction', { enum: ['collection', 'disbursement'] }).notNull(),
     /** What a farmer payout is for (Phase 3): the advance at pickup, or the balance on receipt. Null for holds, driver fees, legacy rows. */
     kind: text('kind', { enum: ['advance', 'balance'] }),
-    provider: text('provider', { enum: ['mock'] }).notNull(), // a licensed payment provider joins in Phase 6
+    provider: text('provider', { enum: ['mock', 'manual'] }).notNull(), // a licensed payment provider joins in Phase 6
     providerRef: text('provider_ref').notNull(), // UUID sent as X-Reference-Id — idempotency key
     amount: bigint('amount', { mode: 'number' }).notNull(), // pesewas
     currency: text('currency').notNull(),
@@ -446,6 +453,9 @@ export const LOT_EVENT_TYPES = [
   'CLAIM_RAISED',
   'CLAIM_ANSWERED',
   'CLAIM_RESOLVED',
+  // Independent inspection.
+  'INSPECTION_REQUESTED',
+  'INSPECTED',
 ] as const;
 export type LotEventType = (typeof LOT_EVENT_TYPES)[number];
 
@@ -458,7 +468,7 @@ export const lotEvents = f2m.table(
       .references(() => lots.id),
     seq: bigint('seq', { mode: 'number' }).notNull(), // per-lot monotonic — append-only, never updated or deleted
     type: text('type', { enum: LOT_EVENT_TYPES }).notNull(),
-    actorType: text('actor_type', { enum: ['farmer', 'buyer', 'system'] }).notNull(),
+    actorType: text('actor_type', { enum: ['farmer', 'buyer', 'system', 'inspector'] }).notNull(),
     actorId: text('actor_id'),
     payload: text('payload'), // JSON
     createdAt: createdAt(),
@@ -692,7 +702,9 @@ export const notifications = f2m.table(
     message: text('message').notNull(),
     contractId: text('contract_id').references(() => contracts.id),
     lotId: text('lot_id').references(() => lots.id),
-    status: text('status', { enum: ['pending', 'sent', 'failed'] }).notNull().default('pending'),
+    // 'sending' = a server has claimed it and is talking to the carrier (sent_at is then when
+    // that began). A text column, so the extra value needs no migration.
+    status: text('status', { enum: ['pending', 'sending', 'sent', 'failed'] }).notNull().default('pending'),
     provider: text('provider'),
     error: text('error'),
     createdAt: createdAt(),
@@ -921,6 +933,219 @@ export const orderClaims = f2m.table(
   (t) => [index('order_claims_contract_idx').on(t.contractId), index('order_claims_status_idx').on(t.status)],
 );
 export type OrderClaim = typeof orderClaims.$inferSelect;
+
+/**
+ * What F2M has checked about a farmer, buyer or driver (concept doc: "Register and verify").
+ * Append-only: the newest row for a person is their standing, and the older ones are the record
+ * of how it changed and who changed it. A person with no row is "unverified".
+ */
+export const VERIFICATION_LEVELS = ['unverified', 'partly', 'verified'] as const;
+export const VERIFICATION_CHECKS = ['phone', 'identity', 'momo_name', 'location', 'references'] as const;
+export const verifications = f2m.table(
+  'verifications',
+  {
+    id: id(),
+    subjectKind: text('subject_kind', { enum: ['farmer', 'buyer', 'driver'] }).notNull(),
+    subjectId: text('subject_id').notNull(),
+    level: text('level', { enum: VERIFICATION_LEVELS }).notNull(),
+    checks: text('checks').notNull().default('[]'), // JSON list of VERIFICATION_CHECKS that were done
+    note: text('note'),
+    reviewedBy: text('reviewed_by').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('verifications_subject_idx').on(t.subjectKind, t.subjectId, t.createdAt)],
+);
+export type Verification = typeof verifications.$inferSelect;
+
+/**
+ * A rating one party of a finished order gives another (concept doc: ratings). One per
+ * rater, person rated and order, and it cannot be changed: it is tied to a real, delivered
+ * trade, so it cannot be faked by someone who never dealt with the person.
+ */
+export const ratings = f2m.table(
+  'ratings',
+  {
+    id: id(),
+    contractId: text('contract_id')
+      .notNull()
+      .references(() => contracts.id),
+    raterKind: text('rater_kind', { enum: ['farmer', 'buyer', 'driver'] }).notNull(),
+    raterId: text('rater_id').notNull(),
+    rateeKind: text('ratee_kind', { enum: ['farmer', 'buyer', 'driver'] }).notNull(),
+    rateeId: text('ratee_id').notNull(),
+    stars: integer('stars').notNull(), // 1..5
+    comment: text('comment'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('ratings_once_idx').on(t.contractId, t.raterKind, t.raterId, t.rateeKind, t.rateeId),
+    index('ratings_ratee_idx').on(t.rateeKind, t.rateeId),
+  ],
+);
+export type Rating = typeof ratings.$inferSelect;
+
+/**
+ * A complaint or request for help (concept doc 7.10: "a reference, status, evidence record,
+ * responsible reviewer and escalation path"). It never moves money: money disputes on a delivery
+ * are order claims. support_case_events is the evidence record, append-only.
+ */
+export const CASE_CATEGORIES = ['payment', 'quality', 'delivery', 'fraud', 'cancellation', 'other'] as const;
+export const CASE_STATUSES = ['open', 'in_review', 'escalated', 'resolved'] as const;
+export const supportCases = f2m.table(
+  'support_cases',
+  {
+    id: id(),
+    reference: text('reference').notNull(), // short, read out over the phone: F2M-C-7KQ4M
+    reporterKind: text('reporter_kind', { enum: ['farmer', 'buyer', 'driver'] }).notNull(),
+    reporterId: text('reporter_id').notNull(),
+    category: text('category', { enum: CASE_CATEGORIES }).notNull(),
+    contractId: text('contract_id').references(() => contracts.id),
+    channel: text('channel', { enum: ['web', 'ussd'] }).notNull(),
+    status: text('status', { enum: CASE_STATUSES }).notNull().default('open'),
+    assignee: text('assignee'), // the reviewer working on it
+    createdAt: createdAt(),
+    updatedAt: bigint('updated_at', { mode: 'number' })
+      .notNull()
+      .$defaultFn(() => Date.now()),
+  },
+  (t) => [uniqueIndex('support_cases_reference_idx').on(t.reference), index('support_cases_reporter_idx').on(t.reporterKind, t.reporterId), index('support_cases_status_idx').on(t.status)],
+);
+export type SupportCase = typeof supportCases.$inferSelect;
+
+export const supportCaseEvents = f2m.table(
+  'support_case_events',
+  {
+    id: id(),
+    caseId: text('case_id')
+      .notNull()
+      .references(() => supportCases.id),
+    actor: text('actor').notNull(), // 'reporter' or 'admin:<user id>'
+    kind: text('kind', { enum: ['opened', 'note', 'status'] }).notNull(),
+    text: text('text'),
+    toStatus: text('to_status', { enum: CASE_STATUSES }),
+    /** False for a reviewer's private note: the reporter never sees it. */
+    visibleToReporter: boolean('visible_to_reporter').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [index('support_case_events_case_idx').on(t.caseId, t.createdAt)],
+);
+export type SupportCaseEvent = typeof supportCaseEvents.$inferSelect;
+
+/** Refunds a reviewer sent by hand on the pilot rail, with the MoMo reference that proves it. */
+export const refundRecords = f2m.table(
+  'refund_records',
+  {
+    id: id(),
+    contractId: text('contract_id')
+      .notNull()
+      .references(() => contracts.id),
+    buyerId: text('buyer_id')
+      .notNull()
+      .references(() => buyers.id),
+    amount: bigint('amount', { mode: 'number' }).notNull(),
+    reference: text('reference').notNull(),
+    note: text('note'),
+    recordedBy: text('recorded_by').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('refund_records_contract_idx').on(t.contractId)],
+);
+
+/**
+ * People F2M appoints to grade produce independently (concept doc §7.3). A reviewer adds them by
+ * their Supabase user id; it is not a trading role.
+ */
+export const inspectors = f2m.table(
+  'inspectors',
+  {
+    id: id(),
+    authUserId: text('auth_user_id').notNull(),
+    name: text('name').notNull(),
+    phone: text('phone').notNull(),
+    regionCode: text('region_code').notNull(),
+    /** What qualifies them, as the reviewer recorded it. Shown to the people they inspect for. */
+    credentials: text('credentials').notNull(),
+    active: boolean('active').notNull().default(true),
+    addedBy: text('added_by').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('inspectors_auth_user_idx').on(t.authUserId)],
+);
+export type Inspector = typeof inspectors.$inferSelect;
+
+export const INSPECTION_STATUSES = ['requested', 'assigned', 'done', 'cancelled'] as const;
+
+/** One request for an independent check of an order, and what the inspector found. */
+export const inspections = f2m.table(
+  'inspections',
+  {
+    id: id(),
+    contractId: text('contract_id')
+      .notNull()
+      .references(() => contracts.id),
+    requestedByKind: text('requested_by_kind', { enum: ['buyer', 'farmer'] }).notNull(),
+    requestedById: text('requested_by_id').notNull(),
+    channel: text('channel', { enum: ['web', 'ussd'] }).notNull(),
+    reason: text('reason'),
+    status: text('status', { enum: INSPECTION_STATUSES }).notNull().default('requested'),
+    inspectorId: text('inspector_id').references(() => inspectors.id),
+    /** Until then the AI grade can be made to wait for the inspector. */
+    dueAt: bigint('due_at', { mode: 'number' }).notNull(),
+    /** Set when the farmer appeals a disputed grade to an inspector: the AI re-grade waits until then. */
+    appealDueAt: bigint('appeal_due_at', { mode: 'number' }),
+    completedAt: bigint('completed_at', { mode: 'number' }),
+    gradeBand: text('grade_band'),
+    // Measurements, kept apart from what was judged by eye. Empty when not measured.
+    measuredKg: doublePrecision('measured_kg'),
+    moisturePercent: doublePrecision('moisture_percent'),
+    sampleNote: text('sample_note'),
+    observations: text('observations'),
+    /** True when this finding became the order's grade; false when it is evidence only. */
+    appliedAsGrade: boolean('applied_as_grade').notNull().default(false),
+    cancelReason: text('cancel_reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('inspections_contract_idx').on(t.contractId),
+    index('inspections_status_idx').on(t.status),
+    index('inspections_inspector_idx').on(t.inspectorId),
+    uniqueIndex('inspections_one_open_idx')
+      .on(t.contractId)
+      .where(sql`status in ('requested', 'assigned')`),
+  ],
+);
+export type Inspection = typeof inspections.$inferSelect;
+
+/** Which version of the privacy notice a person agreed to, and where. Append-only. */
+export const consents = f2m.table(
+  'consents',
+  {
+    id: id(),
+    subjectKind: text('subject_kind', { enum: ['farmer', 'buyer', 'driver'] }).notNull(),
+    subjectId: text('subject_id').notNull(),
+    version: text('version').notNull(),
+    channel: text('channel', { enum: ['web', 'ussd'] }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('consents_subject_idx').on(t.subjectKind, t.subjectId)],
+);
+
+/** A person asking for their data to be removed. A reviewer completes it (domain/privacy.ts). */
+export const deletionRequests = f2m.table(
+  'deletion_requests',
+  {
+    id: id(),
+    subjectKind: text('subject_kind', { enum: ['farmer', 'buyer', 'driver'] }).notNull(),
+    subjectId: text('subject_id').notNull(),
+    channel: text('channel', { enum: ['web', 'ussd'] }).notNull(),
+    status: text('status', { enum: ['pending', 'cancelled', 'completed'] }).notNull().default('pending'),
+    decidedBy: text('decided_by'),
+    decidedAt: bigint('decided_at', { mode: 'number' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('deletion_requests_subject_idx').on(t.subjectKind, t.subjectId), index('deletion_requests_status_idx').on(t.status)],
+);
+export type DeletionRequest = typeof deletionRequests.$inferSelect;
 
 /**
  * Small facts the server must remember between requests (docs/HOSTING.md):

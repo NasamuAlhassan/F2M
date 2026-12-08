@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '../db/client';
 import {
   contracts,
@@ -9,6 +9,7 @@ import {
   type ContractState,
   type LotEventType,
 } from '../db/schema';
+import { closeInspections, restartInspectionClock } from '../domain/inspectionHold';
 import { DomainError, notFound } from '../domain/errors';
 import { appendLotEvent, type DbLike } from '../domain/trace';
 
@@ -131,7 +132,11 @@ export async function transitionContract(
     if (extra.declineReasonKey) updates.declineReasonKey = extra.declineReasonKey;
     if (extra.disputeNote) updates.disputeNote = extra.disputeNote;
 
-    const updated = (await tx.update(contracts).set(updates).where(eq(contracts.id, contractId)).returning())[0]!;
+    // Moved only from the state we just checked. Two servers making the same move at the same
+    // moment (the buyer's "received" and the 24 h clock, say) both pass the rule above; the
+    // second one's update matches no row, and it stops here instead of paying out twice.
+    const updated = (await tx.update(contracts).set(updates).where(and(eq(contracts.id, contractId), eq(contracts.state, contract.state))).returning())[0];
+    if (!updated) throw new DomainError(`Cannot move contract to ${to}: it has just changed`, 'STATE_CHANGED', 409);
 
     await applySideEffects(tx, updated, to);
     // Awaited inside the transaction: the ledger lines commit with the state change, or neither does.
@@ -169,6 +174,10 @@ async function applySideEffects(tx: DbLike, contract: Contract, to: ContractStat
     await setMatch('accepted');
     if (await lotIsEmpty()) (await tx.update(lots).set({ status: 'contracted' }).where(eq(lots.id, contract.lotId)));
   }
+
+  // `db` joins the ambient transaction, so these close with the state change.
+  if (to === 'RECEIVED' || to === 'SETTLED' || to === 'CANCELLED' || to === 'CANCELLED_REFUNDED') await closeInspections(contract.id);
+  if (to === 'PICKUP_CONFIRMED') await restartInspectionClock(contract.id);
 
   if (to === 'DECLINED' || to === 'EXPIRED' || to === 'CANCELLED' || to === 'CANCELLED_REFUNDED') {
     // Release the reservation taken at offer time, on both sides — the produce

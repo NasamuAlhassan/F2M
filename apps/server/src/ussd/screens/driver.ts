@@ -1,4 +1,5 @@
 import {
+  personName,
   acceptJob,
   confirmJobPickup,
   declineJob,
@@ -26,8 +27,9 @@ export const driverRegName: UssdScreen = {
   key: 'driver_reg_name',
   render: () => [{ key: 'ussd.driver.reg.name' }],
   handleInput: (input, ctx) => {
-    if (!input || input.length < 2) return invalid();
-    ctx.data.drvName = input;
+    const name = personName(input);
+    if (!name) return { error: { key: 'ussd.reg.nameInvalid' } };
+    ctx.data.drvName = name;
     ctx.data.drvRegionPage = 0;
     return { next: 'driver_reg_region' };
   },
@@ -139,6 +141,7 @@ export const driverHome: UssdScreen = {
       { key: 'ussd.driver.home.payments' },
       { key: 'ussd.driver.home.language' }, // fills the menu's dead key 4
       { key: 'ussd.home.prices' },
+      { key: 'ussd.driver.home.report' },
     ];
     return lines;
   },
@@ -155,6 +158,8 @@ export const driverHome: UssdScreen = {
       case '5':
         ctx.data.pricesPage = 0;
         return { next: 'prices_commodity' };
+      case '6':
+        return { next: 'report_what' };
       default:
         return invalid();
     }

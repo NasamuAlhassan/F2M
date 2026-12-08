@@ -17,14 +17,15 @@ interface ChatMessage {
  * because graded records already carry it.
  * Pipeline: prompt embeds the rubric verbatim → strict JSON extraction → Zod
  * validation bound to the rubric → one repair round-trip on invalid JSON →
- * exponential backoff on 429/503. Throws when exhausted; the grading flow
- * falls back to the mock provider so a cold model never kills a demo.
+ * exponential backoff on 429/503, all inside one time budget (40 s). Throws when
+ * exhausted or out of time; the grading flow falls back to the mock provider so
+ * a cold or hung model never kills a demo.
  */
 export class HfGradingProvider implements GradingProvider {
   readonly name = 'hf' as const;
 
   constructor(
-    private readonly opts: { model?: string; token?: string; baseUrl?: string; retryDelayMs?: number } = {},
+    private readonly opts: { model?: string; token?: string; baseUrl?: string; retryDelayMs?: number; requestTimeoutMs?: number; budgetMs?: number } = {},
   ) {}
 
   private get url(): string {
@@ -43,18 +44,33 @@ export class HfGradingProvider implements GradingProvider {
     return this.opts.model ?? config.GRADING_MODEL;
   }
 
-  private async chat(messages: ChatMessage[]): Promise<string> {
+  /**
+   * `deadline`: when the whole grading must have answered. The buyer is waiting on one
+   * request, and a serverless host stops a request at 60 s; a model host that hangs must
+   * lose to the fallback grade well before that, not take the request down with it.
+   */
+  private async chat(messages: ChatMessage[], deadline: number): Promise<string> {
     const maxAttempts = 3;
     let lastError = '';
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const res = await fetch(this.url, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ model: this.model, max_tokens: 800, temperature: 0.1, messages }),
-      });
+      const left = deadline - Date.now();
+      if (left < 1000) throw new Error(`Grading model ran out of time${lastError ? `: ${lastError}` : ''}`);
+      let res: Response;
+      try {
+        res = await fetch(this.url, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ model: this.model, max_tokens: 800, temperature: 0.1, messages }),
+          signal: AbortSignal.timeout(Math.min(left, this.opts.requestTimeoutMs ?? 25_000)),
+        });
+      } catch (err) {
+        // Timed out or dropped: worth one more try if there is time.
+        lastError = String(err);
+        continue;
+      }
       if (res.ok) {
         const body = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
         const content = body.choices?.[0]?.message?.content;
@@ -64,7 +80,7 @@ export class HfGradingProvider implements GradingProvider {
       lastError = `${res.status} ${await res.text()}`;
       if (res.status === 429 || res.status === 503 || res.status === 500) {
         // Rate limit / cold model — back off and retry.
-        const delay = (this.opts.retryDelayMs ?? 2000) * 2 ** attempt;
+        const delay = Math.min((this.opts.retryDelayMs ?? 2000) * 2 ** attempt, Math.max(0, deadline - Date.now()));
         await new Promise((r) => setTimeout(r, delay));
         continue;
       }
@@ -121,21 +137,25 @@ export class HfGradingProvider implements GradingProvider {
       { role: 'user', content: userContent },
     ];
 
-    const first = await this.chat(messages);
+    const deadline = Date.now() + (this.opts.budgetMs ?? 40_000);
+    const first = await this.chat(messages, deadline);
     try {
       const parsed = schema.parse(extractJson(first));
       return { ...parsed, provider: 'hf', model: this.model, raw: first };
     } catch {
       // One repair round-trip: show the model its reply and demand valid JSON.
-      const repaired = await this.chat([
-        ...messages,
-        { role: 'assistant', content: first },
-        {
-          role: 'user',
-          content:
-            'Your last reply was not valid JSON for the required schema. Resend ONLY the JSON object — no prose, no code fences.',
-        },
-      ]);
+      const repaired = await this.chat(
+        [
+          ...messages,
+          { role: 'assistant', content: first },
+          {
+            role: 'user',
+            content:
+              'Your last reply was not valid JSON for the required schema. Resend ONLY the JSON object — no prose, no code fences.',
+          },
+        ],
+        deadline,
+      );
       const parsed = schema.parse(extractJson(repaired));
       return { ...parsed, provider: 'hf', model: this.model, raw: repaired };
     }

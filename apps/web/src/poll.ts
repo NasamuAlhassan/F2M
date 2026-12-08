@@ -1,15 +1,26 @@
+import { isLiveUp } from './lib/live';
+
 /**
- * The one knob for every polling cadence. React Query already stops these when
- * the window loses focus; before a data-billed pilot, this file is where the
- * whole app's refresh appetite gets tuned in one place.
+ * The one knob for every polling cadence. React Query already pauses these
+ * while the tab is hidden (refetchIntervalInBackground is off); before a
+ * data-billed pilot, this file is where the whole app's refresh appetite gets
+ * tuned in one place.
+ *
+ * While the live stream is connected (lib/live.ts), it already says the moment
+ * something changes, so active, ambient and slow stop polling (they are
+ * functions React Query re-reads after every fetch). `live` stays a plain
+ * number on purpose: payments and grading in motion keep polling regardless.
+ * Use them as `refetchInterval: POLL.active`.
  */
+const whenStreamDown = (ms: number) => (): number | false => (isLiveUp() ? false : ms);
+
 export const POLL = {
   /** Money in motion — payments and grading during a live contract. */
   live: 4000,
   /** Working surfaces — offers, jobs, dashboards the user is acting on. */
-  active: 5000,
+  active: whenStreamDown(5000),
   /** Ambient lists — market lots, notices, contract ledgers. */
-  ambient: 8000,
-  /** Slow-moving context — the masthead lot count, price matrices. */
-  slow: 15000,
+  ambient: whenStreamDown(8000),
+  /** Slow-moving context — price matrices. */
+  slow: whenStreamDown(15000),
 } as const;

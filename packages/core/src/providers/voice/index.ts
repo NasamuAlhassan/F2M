@@ -31,6 +31,10 @@ export class MockVoiceProvider implements VoiceProvider {
  * Africa's Talking Voice: places the outbound call; AT then POSTs to the voice
  * callback URL configured on the dashboard (our /voice/answer), and we answer
  * with Say/GetDigits XML. Ghanaian-language audio comes from the TTS provider (D-045).
+ *
+ * The API takes no callback URL per call, so that first POST does not carry
+ * our call id. It carries the gateway's `sessionId`, which is what this
+ * returns as `providerRef`: /voice/answer finds the call by it.
  */
 export class AtVoiceProvider implements VoiceProvider {
   readonly name = 'at' as const;
@@ -48,7 +52,11 @@ export class AtVoiceProvider implements VoiceProvider {
         username: config.AT_USERNAME,
         from: config.AT_VOICE_NUMBER ?? '',
         to: p.phone,
+        // Our call id, echoed back in the gateway's notifications: a second way to tell whose call it is.
+        clientRequestId: p.callId,
       }).toString(),
+      // A hung connection must not hold the sweep: the call is retried on the next pass.
+      signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) return { status: 'failed', raw: { httpStatus: res.status, body: await res.text() } };
     const body = (await res.json()) as { entries?: Array<{ status?: string; sessionId?: string }> };

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { runInBackground } from '../../background';
 import { config } from '../../config';
 import { diskStore, getMediaStore, type MediaStore } from '../../storage/index';
 import { LOCALE_TO_SPACE, spaceCall, spaceFileUrl, type SpaceFile } from '../space';
@@ -116,6 +117,9 @@ export class SpaceTtsProvider implements TtsProvider {
       if (!job) {
         job = this.produce(opts.text, lang, file);
         this.inflight.set(file, job);
+        // A clip that misses this call's wait is still worth finishing: it is the next caller's
+        // cache hit. On serverless that needs saying, or the function stops with the response.
+        runInBackground(job);
       }
       let timer: NodeJS.Timeout | undefined;
       const ready = await Promise.race([

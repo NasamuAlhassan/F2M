@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { desc, eq, like } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import { voiceListings, type VoiceListing } from '../db/schema';
@@ -319,4 +319,73 @@ export async function saveVoiceListing(input: {
 
 export async function getVoiceListing(id: string): Promise<VoiceListing | undefined> {
   return (await db.select().from(voiceListings).where(eq(voiceListings.id, id)))[0];
+}
+
+/**
+ * The short listing's voice note (docs/PHASE2.md): after a listing made by key
+ * presses is live, the farmer may say it in their own words. The recording and
+ * what was heard are kept with the listing, and what was heard is compared with
+ * what was typed, field by field.
+ *
+ * The typed, confirmed listing always stands. The speech models are the weaker
+ * witness, so a difference is never "corrected" from the recording: it marks
+ * the listing for a person to listen and, if need be, call the farmer
+ * (`listVoiceNotesToReview`). A field the recording did not mention is not a
+ * difference.
+ */
+export interface VoiceNoteFields {
+  commodityCode?: string;
+  unitQty?: number;
+  /** Pesewas per unit; null = "let buyers offer". */
+  pricePerUnit?: number | null;
+}
+
+export type VoiceNoteVerdict = 'agrees' | 'differs' | 'unclear';
+
+export function compareVoiceNote(typed: Required<VoiceNoteFields>, said: VoiceNoteFields): { verdict: VoiceNoteVerdict; differs: string[]; heard: string[] } {
+  const differs: string[] = [];
+  const heard: string[] = [];
+  const check = (field: string, a: unknown, b: unknown) => {
+    if (b === undefined || b === null) return; // not mentioned
+    heard.push(field);
+    if (a !== b) differs.push(field);
+  };
+  check('commodityCode', typed.commodityCode, said.commodityCode);
+  check('unitQty', typed.unitQty, said.unitQty);
+  check('pricePerUnit', typed.pricePerUnit, said.pricePerUnit);
+  return { verdict: differs.length > 0 ? 'differs' : heard.length > 0 ? 'agrees' : 'unclear', differs, heard };
+}
+
+export async function attachVoiceNote(input: {
+  lotId: string;
+  heard: { transcript: string; english: string; audioRef: string | null };
+  typed: Required<VoiceNoteFields>;
+  said: VoiceNoteFields;
+}): Promise<{ verdict: VoiceNoteVerdict; differs: string[] }> {
+  const result = compareVoiceNote(input.typed, input.said);
+  const row = (await db.select().from(voiceListings).where(eq(voiceListings.lotId, input.lotId)).orderBy(desc(voiceListings.createdAt)).limit(1))[0];
+  if (row) {
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = row.parsed ? (JSON.parse(row.parsed) as Record<string, unknown>) : {};
+    } catch {
+      parsed = {};
+    }
+    (await db.update(voiceListings)
+          .set({
+            audioRef: input.heard.audioRef ?? row.audioRef,
+            transcript: input.heard.transcript,
+            translatedText: input.heard.english,
+            parsed: JSON.stringify({ ...parsed, voiceNote: { ...result, said: input.said } }),
+            // The listing itself is fine ('listed'); `error` is where a reviewer's queue looks.
+            error: result.verdict === 'differs' ? `voice_note_differs:${result.differs.join(',')}` : row.error,
+          })
+          .where(eq(voiceListings.id, row.id)));
+  }
+  return { verdict: result.verdict, differs: result.differs };
+}
+
+/** Listings whose voice note said something different from what was typed: a person should listen. */
+export async function listVoiceNotesToReview(): Promise<VoiceListing[]> {
+  return (await db.select().from(voiceListings).where(like(voiceListings.error, 'voice_note_differs:%')).orderBy(desc(voiceListings.createdAt)));
 }

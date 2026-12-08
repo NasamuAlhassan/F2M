@@ -1,12 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
-import { api, ghs, shortDate, type Registries } from '../api';
-import { CropMark, Glyph } from '../components/engrave';
-import { PriceChart, Sparkline, type SeriesPoint } from '../components/PriceChart';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { api, cropWord, ghs, intlLocale, shortDate, type Registries } from '../api';
+import { cropAccent, CropMark, Glyph } from '../components/engrave';
+import { ListRow, RowIcon } from '../components/list';
+import { PriceChart, type SeriesPoint } from '../components/PriceChart';
 import { PriceHint } from '../components/PriceHint';
+import { pillItemCls, SegmentedControl } from '../components/SlidingPill';
 import { WatchBox } from '../components/WatchBox';
-import { Card, EmptyState, Field, LoadGate, inputCls, tableCls, tdCls, thCls } from '../components/ui';
-import { useT } from '../lib/i18n';
+import { Card, EmptyState, Field, LoadGate, PageHeader, inputCls, textLinkCls } from '../components/ui';
+import { useT, type UiLanguage } from '../lib/i18n';
+import { useOptionalAccount } from '../lib/session';
 import { POLL } from '../poll';
 
 type Confidence = 'high' | 'medium' | 'low' | 'reference';
@@ -23,6 +27,8 @@ interface Trend {
   windowDays: number;
   change: number;
   direction: 'rising' | 'falling' | 'steady';
+  currentPerKg?: number;
+  previousPerKg?: number;
 }
 interface Unit {
   code: string;
@@ -35,6 +41,7 @@ interface CropRow {
   unit: Unit | null;
   estimate: Estimate | null;
   trend: Trend | null;
+  /** Already in the reader's language (the server localises it from ?locale=). */
   trendText: string;
   spark: number[];
   supplyKg: number;
@@ -56,66 +63,128 @@ interface CropDetail {
   recent: SeriesPoint[];
   history: SeriesPoint[];
   markets: Array<{ market: string; regionCode: string | null; pricePerKg: number; observedAt: number; kind: 'report' | 'reference' }>;
+  /** text is localised by the server from ?locale=. */
   outlook: { text: string | null; peakMonth: number; lowMonth: number; years: number } | null;
   whereItIs: Array<{ regionCode: string; regionName: string; supplyKg: number; sellers: number; demandKg: number; buyers: number; balance: number | null }>;
 }
 
 const DAY = 86_400_000;
-const kgFmt = (kg: number) => kg.toLocaleString('en-GH', { maximumFractionDigits: 0 });
-const ageText = (ms: number) => {
+const kgFmt = (kg: number, code: string) => kg.toLocaleString(intlLocale(code), { maximumFractionDigits: 0 });
+/** "today", "yesterday", "3 days ago", in the reader's language. */
+const ageText = ({ t, tn }: Pick<UiLanguage, 't' | 'tn'>, ms: number) => {
   const d = Math.max(0, Math.round((Date.now() - ms) / DAY));
-  return d === 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`;
+  return d === 0
+    ? t('web.prices.ageToday', 'today')
+    : d === 1
+      ? t('web.prices.ageYesterday', 'yesterday')
+      : tn('web.prices.ageDays', d, { one: '{count} day ago', other: '{count} days ago' });
 };
+/** The query string for a price call: the region if one is picked, and the
+ *  reader's language so trendText and the outlook come back in it. */
+const priceQuery = (regionCode: string, locale: string) => {
+  const p = new URLSearchParams();
+  if (regionCode) p.set('regionCode', regionCode);
+  p.set('locale', locale);
+  return `?${p.toString()}`;
+};
+const signedPct = (trend: Trend) =>
+  `${trend.direction === 'rising' ? '+' : trend.direction === 'falling' ? '−' : ''}${Math.round(Math.abs(trend.change) * 100)}%`;
 
 /** Direction as an arrow plus words: never colour alone, and no good/bad colour — rising is good news to a seller and bad news to a buyer. */
 function TrendMark({ trend, text }: { trend: Trend | null; text: string }) {
   if (!trend) return null;
   const arrow = trend.direction === 'rising' ? '↑' : trend.direction === 'falling' ? '↓' : '→';
   return (
-    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ink-7)]">
-      <span aria-hidden="true" className="serial text-sm">{arrow}</span>
+    <span className="inline-flex items-baseline gap-1 text-subhead font-semibold text-[var(--label)]">
+      <span aria-hidden="true" className="serial">
+        {arrow}
+      </span>
       {text}
     </span>
   );
 }
 
+/** A Title 2 header outside a white group of rows (the Card pattern, for lists). */
+function RowGroup({ title, children, label }: { title: string; children: ReactNode; label?: string }) {
+  return (
+    <section className="mb-8" aria-label={label}>
+      <h2 className="mb-2 text-title2 text-[var(--label)]">{title}</h2>
+      <div className="certificate overflow-hidden">{children}</div>
+    </section>
+  );
+}
+
 export function PricesPage() {
-  const { t } = useT();
-  const [regionCode, setRegionCode] = useState('');
-  const [selected, setSelected] = useState<string | null>(null);
+  const i18n = useT();
+  const { t, tn, code } = i18n;
+  // The crop and the region live in the address (?crop=MAIZE&region=UPPER_EAST),
+  // so refresh, Back and a shared link all keep the view.
+  const [params, setParams] = useSearchParams();
+  const regionCode = params.get('region') ?? '';
+  const selected = params.get('crop');
+  const setView = (next: { crop?: string | null; region?: string }) => {
+    setParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        if (next.crop !== undefined) {
+          if (next.crop) p.set('crop', next.crop);
+          else p.delete('crop');
+        }
+        if (next.region !== undefined) {
+          if (next.region) p.set('region', next.region);
+          else p.delete('region');
+        }
+        return p;
+      },
+      { replace: true },
+    );
+  };
+  const setRegionCode = (region: string) => setView({ region });
+  const setSelected = (crop: string) => setView({ crop });
 
   const { data: registries } = useQuery({ queryKey: ['registries'], queryFn: () => api<Registries>('/api/registries'), staleTime: 5 * 60_000 });
-  const { data, isError, isFetching, refetch } = useQuery({
-    queryKey: ['price-overview', regionCode],
-    queryFn: () => api<Overview>(`/api/prices/overview${regionCode ? `?regionCode=${regionCode}` : ''}`),
+  const { data, isError, error, isFetching, refetch } = useQuery({
+    queryKey: ['price-overview', regionCode, code],
+    queryFn: () => api<Overview>(`/api/prices/overview${priceQuery(regionCode, code)}`),
     refetchInterval: POLL.slow,
   });
 
-  // Open on the crop with the most to say.
+  // Open on the crop with the most to say, unless the link named one we know.
   useEffect(() => {
-    if (!selected && data) {
+    if (data && (!selected || !data.crops.some((c) => c.commodityCode === selected))) {
       const first = [...data.crops].sort((a, b) => (b.estimate?.count ?? 0) - (a.estimate?.count ?? 0))[0];
       if (first) setSelected(first.commodityCode);
     }
   }, [data, selected]);
 
-  const heading = (
-    <>
-      <h1 className="headline text-3xl text-[var(--ink)] sm:text-4xl">{t('web.prices.title', 'Market prices')}</h1>
-      <p className="mb-5 mt-1 max-w-2xl text-sm text-[var(--ink-6)]">
-        {t(
-          'web.prices.subtitleLive',
-          'What each crop is fetching now, which way it is moving, and who has it or wants it. Updated as deals and listings happen.',
-        )}
-      </p>
-    </>
+  const header = (
+    <PageHeader
+      title={t('web.tab.prices', 'Prices')}
+      summary={t(
+        'web.prices.subtitleLive',
+        'What each crop is fetching now, which way it is moving, and who has it or wants it. Updated as deals and listings happen.',
+      )}
+    />
   );
 
   if (!data) {
     return (
       <div>
-        {heading}
-        <LoadGate isError={isError} retrying={isFetching} onRetry={() => void refetch()} label={t('web.prices.loadLabel', 'market prices')} />
+        {header}
+        <LoadGate isError={isError} error={error} retrying={isFetching} onRetry={() => void refetch()} label={t('web.prices.loadLabel', 'market prices')} />
+      </div>
+    );
+  }
+
+  if (data.crops.length === 0) {
+    return (
+      <div>
+        {header}
+        <EmptyState
+          icon={<Glyph name="scale" />}
+          title={t('web.prices.emptyTitle', 'No prices yet')}
+          body={t('web.prices.emptyBody', 'Prices show here as soon as the first market reports them.')}
+        />
       </div>
     );
   }
@@ -127,26 +196,23 @@ export function PricesPage() {
   const tightest = wanted && wanted.balance! < 1 ? wanted : undefined;
   const mostWanted = tightest ? undefined : data.crops.filter((c) => c.demandKg > 0).sort((a, b) => b.demandKg - a.demandKg)[0];
   const newest = Math.max(0, ...data.crops.map((c) => c.estimate?.newestAt ?? 0));
-
-  if (data.crops.length === 0) {
-    return (
-      <div>
-        {heading}
-        <EmptyState
-          icon={<Glyph name="scale" className="h-7 w-7" />}
-          title={t('web.prices.emptyTitle', 'No prices yet')}
-          body={t('web.prices.emptyBody', 'Prices show here as soon as the first market reports them.')}
-        />
-      </div>
-    );
-  }
+  const pick = (cropCode: string) => {
+    setSelected(cropCode);
+    // On a phone the detail sits below every crop: bring it into view.
+    requestAnimationFrame(() => {
+      const el = document.getElementById('crop-detail');
+      if (!el || el.getBoundingClientRect().top < window.innerHeight * 0.6) return;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    });
+  };
 
   return (
     <div>
-      {heading}
+      {header}
 
-      <div className="mb-5 flex flex-wrap items-end gap-4">
-        <div className="w-full sm:w-64">
+      <div className="mb-6 flex flex-wrap items-end gap-x-6 gap-y-3">
+        <div className="w-full sm:w-72">
           <Field label={t('web.prices.region', 'Where')}>
             <select className={inputCls} value={regionCode} onChange={(e) => setRegionCode(e.target.value)}>
               <option value="">{t('web.prices.allGhana', 'All of Ghana')}</option>
@@ -158,108 +224,122 @@ export function PricesPage() {
             </select>
           </Field>
         </div>
-        <p className="pb-2 text-xs text-[var(--ink-6)]" aria-live="polite">
-          <span aria-hidden="true" className="mr-1.5 inline-block h-2 w-2 rounded-full bg-[var(--forest)] align-middle" />
+        <p className="flex items-center gap-1.5 pb-3 text-footnote text-[var(--label-secondary)]" aria-live="polite">
+          <Glyph name="clock" className="h-4 w-4 shrink-0" />
           {newest > 0
-            ? t('web.prices.newestReading', 'Newest reading {when}', { when: ageText(newest) })
-            : t('web.prices.noLiveYet', 'No live readings yet — showing reference prices')}
+            ? t('web.prices.newestReading', 'Newest reading {when}', { when: ageText(i18n, newest) })
+            : t('web.prices.noLiveReadings', 'No live readings yet. Showing reference prices.')}
         </p>
       </div>
 
-      <div className="mb-5 grid grid-cols-2 gap-4 md:grid-cols-4">
-        <Kpi label={t('web.prices.kpiLive', 'Crops with live prices')} value={`${withData.length} / ${data.crops.length}`} sub={t('web.prices.kpiLiveSub', 'backed by recent deals or reports')} />
+      <section aria-label={t('web.prices.glance', 'At a glance')} className="certificate mb-8 grid grid-cols-2 gap-x-4 gap-y-5 p-4 sm:p-5 lg:grid-cols-4">
+        <Kpi
+          label={t('web.prices.kpiLive', 'Crops with live prices')}
+          value={`${withData.length} / ${data.crops.length}`}
+          sub={t('web.prices.kpiLiveSub', 'backed by recent deals or reports')}
+        />
         <Kpi
           label={t('web.prices.kpiMover', 'Biggest move')}
-          value={movers[0] ? `${movers[0].trend!.change > 0 ? '+' : '−'}${Math.round(Math.abs(movers[0].trend!.change) * 100)}%` : '—'}
-          sub={movers[0] ? `${movers[0].commodityName}, ${movers[0].trend!.windowDays} days` : t('web.prices.kpiMoverNone', 'needs two months of readings')}
-          accent
+          value={movers[0] ? signedPct(movers[0].trend!) : t('web.prices.kpiNone', 'None yet')}
+          sub={
+            movers[0]
+              ? tn('web.prices.kpiMoverSub', movers[0].trend!.windowDays, { one: '{crop}, {count} day', other: '{crop}, {count} days' }, { crop: movers[0].commodityName })
+              : t('web.prices.kpiMoverNone', 'needs two months of readings')
+          }
         />
         <Kpi
           label={tightest ? t('web.prices.kpiTight', 'Scarcest right now') : t('web.prices.kpiWanted', 'Most wanted')}
-          value={(tightest ?? mostWanted)?.commodityName ?? '—'}
+          value={(tightest ?? mostWanted)?.commodityName ?? t('web.prices.kpiNone', 'None yet')}
           sub={
             tightest || mostWanted
               ? t('web.prices.kpiTightSub', 'buyers want {want} kg, {have} kg listed', {
-                  want: kgFmt((tightest ?? mostWanted)!.demandKg),
-                  have: kgFmt((tightest ?? mostWanted)!.supplyKg),
+                  want: kgFmt((tightest ?? mostWanted)!.demandKg, code),
+                  have: kgFmt((tightest ?? mostWanted)!.supplyKg, code),
                 })
               : t('web.prices.kpiTightNone', 'no open buyer requests')
           }
         />
         <Kpi
           label={t('web.prices.kpiSupply', 'Listed for sale')}
-          value={`${kgFmt(data.crops.reduce((s, c) => s + c.supplyKg, 0))} kg`}
-          sub={t('web.prices.kpiSupplySub', 'from {n} sellers', { n: data.crops.reduce((s, c) => s + c.sellers, 0) })}
+          value={t('web.prices.kgValue', '{kg} kg', { kg: kgFmt(data.crops.reduce((s, c) => s + c.supplyKg, 0), code) })}
+          sub={tn('web.prices.kpiSupplySellers', data.crops.reduce((s, c) => s + c.sellers, 0), { one: 'from {count} seller', other: 'from {count} sellers' })}
         />
-      </div>
+      </section>
 
-      <ul className="mb-6 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 lg:grid-cols-3">
-        {data.crops.map((c) => {
-          const on = c.commodityCode === selected;
-          return (
-            <li key={c.commodityCode}>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelected(c.commodityCode);
-                  // On a phone the detail sits below every crop: bring it into view.
-                  requestAnimationFrame(() => {
-                    const el = document.getElementById('crop-detail');
-                    if (!el || el.getBoundingClientRect().top < window.innerHeight * 0.6) return;
-                    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-                    el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-                  });
-                }}
-                aria-pressed={on}
-                className={`certificate flex min-h-11 w-full flex-col gap-2 bg-[var(--paper-lift)] p-4 text-left transition-[border-color,background-color] hover:bg-[var(--paper)] ${on ? 'ring-2 ring-[var(--forest)]' : ''}`}
-              >
-                <span className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 font-semibold text-[var(--ink)]">
-                    <CropMark code={c.commodityCode} className="h-6 w-6" />
+      <div className="grid gap-x-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+        <RowGroup title={t('web.prices.todayTitle', 'Today’s prices')}>
+          {data.crops.map((c) => {
+            const on = c.commodityCode === selected;
+            const accent = cropAccent(c.commodityCode);
+            return (
+              <ListRow
+                key={c.commodityCode}
+                onClick={() => pick(c.commodityCode)}
+                pressed={on}
+                accessory={on ? 'check' : undefined}
+                leading={
+                  <RowIcon wash={accent.wash} ink={accent.ink}>
+                    <CropMark code={c.commodityCode} />
+                  </RowIcon>
+                }
+                record
+                title={
+                  <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
                     {c.commodityName}
+                    <ConfidenceChip level={c.estimate?.confidence ?? null} />
                   </span>
-                  <Confidence level={c.estimate?.confidence ?? null} />
-                </span>
-                {c.estimate ? (
-                  <span className="flex items-end justify-between gap-3">
-                    <span>
-                      <span className="serial block text-2xl font-bold text-[var(--ink)]">
-                        {ghs(c.estimate.pricePerKg)}
-                        <span className="ml-1 text-xs font-medium text-[var(--ink-6)]">/ kg</span>
+                }
+                subtitle={
+                  <>
+                    {c.trend && (
+                      <span className="block">
+                        <TrendMark trend={c.trend} text={c.trendText} />
                       </span>
-                      {c.unit && (
-                        <span className="text-xs text-[var(--ink-6)]">
-                          {t('web.prices.perUnit', '{price} per {unit}', { price: ghs(Math.round(c.estimate.pricePerKg * c.unit.kgPerUnit)), unit: c.unit.name.toLowerCase() })}
-                        </span>
-                      )}
+                    )}
+                    <span className="block">
+                      {t('web.prices.supplyDemand', '{have} kg listed · {want} kg wanted', { have: kgFmt(c.supplyKg, code), want: kgFmt(c.demandKg, code) })}
                     </span>
-                    <Sparkline values={c.spark} label={t('web.prices.sparkLabel', '{crop} price over the last 12 weeks', { crop: c.commodityName })} />
-                  </span>
-                ) : (
-                  <span className="text-sm text-[var(--ink-6)]">{t('web.prices.noPrice', 'No recent price yet')}</span>
-                )}
-                <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-[var(--ink-6)]">
-                  <TrendMark trend={c.trend} text={c.trendText} />
+                  </>
+                }
+                trailing={
+                  // Not right-aligned inside: with large text the value wraps under the name and reads from the left.
                   <span>
-                    {t('web.prices.supplyDemand', '{have} kg listed · {want} kg wanted', { have: kgFmt(c.supplyKg), want: kgFmt(c.demandKg) })}
+                    {c.estimate ? (
+                      <>
+                        <span className="serial block whitespace-nowrap text-body text-[var(--label)]">
+                          {t('web.prices.perKgValue', '{price} / kg', { price: ghs(c.estimate.pricePerKg, code) })}
+                        </span>
+                        {c.unit && (
+                          <span className="block text-subhead text-[var(--label-secondary)]">
+                            {t('web.prices.perUnit', '{price} per {unit}', {
+                              price: ghs(Math.round(c.estimate.pricePerKg * c.unit.kgPerUnit), code),
+                              unit: cropWord(c.unit.name, code),
+                            })}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-subhead text-[var(--label-secondary)]">{t('web.prices.noPrice', 'No recent price yet')}</span>
+                    )}
                   </span>
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+                }
+              />
+            );
+          })}
+        </RowGroup>
 
-      {selected && (
-        <div id="crop-detail" className="scroll-mt-24">
-          <CropPanel code={selected} regionCode={regionCode} />
-        </div>
-      )}
+        {selected && data.crops.some((c) => c.commodityCode === selected) && (
+          <div id="crop-detail" className="min-w-0 scroll-mt-24">
+            <CropPanel code={selected} regionCode={regionCode} />
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-function Confidence({ level }: { level: Confidence | null }) {
+/** How much to trust a price, as a neutral capsule (--label-secondary-strong on a fill: 5.90). */
+function ConfidenceChip({ level }: { level: Confidence | null }) {
   const { t } = useT();
   const text =
     level === 'high'
@@ -271,21 +351,36 @@ function Confidence({ level }: { level: Confidence | null }) {
           : level === 'reference'
             ? t('web.prices.confReference', 'Reference only')
             : t('web.prices.confNone', 'No data');
-  return <span className="smallcaps rounded-full bg-[var(--paper-deep)] px-2 py-0.5 text-[11px] text-[var(--ink-7)]">{text}</span>;
+  return (
+    <span className="stamp inline-flex min-h-6 items-center whitespace-nowrap bg-[var(--fill)] px-2 py-0.5 text-footnote text-[var(--label-secondary-strong)]">
+      {text}
+    </span>
+  );
 }
 
 function CropPanel({ code, regionCode }: { code: string; regionCode: string }) {
-  const { t } = useT();
-  const { data, isError, isFetching, refetch } = useQuery({
-    queryKey: ['price-crop', code, regionCode],
-    queryFn: () => api<CropDetail>(`/api/prices/crop/${code}${regionCode ? `?regionCode=${regionCode}` : ''}`),
+  const i18n = useT();
+  const { t, tn } = i18n;
+  const account = useOptionalAccount();
+  const { data, isError, error, isFetching, refetch } = useQuery({
+    queryKey: ['price-crop', code, regionCode, i18n.code],
+    queryFn: () => api<CropDetail>(`/api/prices/crop/${encodeURIComponent(code)}${priceQuery(regionCode, i18n.code)}`),
     refetchInterval: POLL.slow,
   });
   const [side, setSide] = useState<'sell' | 'buy'>('sell');
   const [typed, setTyped] = useState('');
+  const [range, setRange] = useState<'recent' | 'history'>('recent');
 
   if (!data) {
-    return <LoadGate isError={isError} retrying={isFetching} onRetry={() => void refetch()} label={t('web.prices.loadLabel', 'market prices')} />;
+    return (
+      <LoadGate
+        isError={isError}
+        error={error}
+        retrying={isFetching}
+        onRetry={() => void refetch()}
+        label={t('web.prices.loadLabel', 'market prices')}
+      />
+    );
   }
   const e = data.estimate;
   const longHasRecent = data.history.some((p) => p.t > Date.now() - 365 * DAY);
@@ -294,195 +389,232 @@ function CropPanel({ code, regionCode }: { code: string; regionCode: string }) {
   const basisText = e
     ? Object.entries(e.basis)
         .filter(([, n]) => n)
-        .map(([k, n]) => BASIS_WORD(t, k, n as number))
+        .map(([k, n]) => BASIS_WORD(tn, k, n as number))
         .join(', ')
     : '';
+  // Two real series: weekly over four months, monthly over six years. Only
+  // the ranges the server keeps are offered; a range with one reading is not.
+  const hasRecent = data.recent.length > 1;
+  const hasHistory = data.history.length > 1;
+  const shown: 'recent' | 'history' | null = hasRecent && hasHistory ? range : hasRecent ? 'recent' : hasHistory ? 'history' : null;
 
   return (
-    <section aria-label={data.commodityName} className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-      <Card title={`${data.commodityName} — ${t('web.prices.detailTitle', 'price and outlook')}`}>
-        <div className="space-y-5 p-4">
-          {e ? (
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <p className="serial text-3xl font-bold text-[var(--ink)]">
-                  {ghs(e.pricePerKg)} <span className="text-sm font-medium text-[var(--ink-6)]">/ kg</span>
-                </p>
-                <p className="text-xs text-[var(--ink-6)]">
-                  {t('web.prices.usually', 'Usually {low} – {high}', { low: ghs(e.lowPerKg), high: ghs(e.highPerKg) })}
-                  {data.unit && ` · ${ghs(Math.round(e.pricePerKg * data.unit.kgPerUnit))} ${t('web.prices.perUnitShort', 'per {unit}', { unit: data.unit.name.toLowerCase() })}`}
-                </p>
-              </div>
-              <div className="text-right text-xs text-[var(--ink-6)]">
-                <TrendMark trend={data.trend30} text={data.trend30 ? `${data.trend30.direction === 'rising' ? '+' : data.trend30.direction === 'falling' ? '−' : ''}${Math.round(Math.abs(data.trend30.change) * 100)}% ${t('web.prices.in30', 'in 30 days')}` : ''} />
-                {data.trend90 && <p>{`${data.trend90.change >= 0 ? '+' : '−'}${Math.round(Math.abs(data.trend90.change) * 100)}% ${t('web.prices.in90', 'in 90 days')}`}</p>}
-              </div>
-            </div>
-          ) : (
-            <p className="text-sm text-[var(--ink-6)]">{t('web.prices.noPriceLong', 'There is no recent price for this crop yet. It appears as soon as someone lists it, bids or reports a market price.')}</p>
-          )}
-
-          {e && (
-            <p className="text-xs leading-relaxed text-[var(--ink-6)]">
-              {t('web.prices.basedOn', 'Based on {basis}. Newest {when}.', { basis: basisText, when: ageText(e.newestAt) })}
-              {e.confidence === 'reference' && ` ${t('web.prices.referenceWarn', 'These are placeholder reference prices, not live ones.')}`}
+    <section aria-label={data.commodityName}>
+      <div className="certificate mb-8 space-y-4 p-4 sm:p-5">
+        {/* The answer first: the price in Title 2, then the trend with its arrow. */}
+        {e ? (
+          <div>
+            <h2 className="text-title2 text-[var(--label)]">
+              {t('web.prices.answerKg', '{crop}: {price} a kg', { crop: data.commodityName, price: ghs(e.pricePerKg, i18n.code) })}
+            </h2>
+            {(data.trend30 || data.trend90) && (
+              <p className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                {data.trend30 && <TrendMark trend={data.trend30} text={`${signedPct(data.trend30)} ${t('web.prices.in30', 'in 30 days')}`} />}
+                {data.trend90 && (
+                  <span className="text-subhead text-[var(--label-secondary)]">{`${signedPct(data.trend90)} ${t('web.prices.in90', 'in 90 days')}`}</span>
+                )}
+              </p>
+            )}
+            <p className="mt-1 text-subhead text-[var(--label-secondary)]">
+              {t('web.prices.usually', 'Usually {low} – {high}', { low: ghs(e.lowPerKg, i18n.code), high: ghs(e.highPerKg, i18n.code) })}
+              {data.unit &&
+                ` · ${t('web.prices.perUnit', '{price} per {unit}', {
+                  price: ghs(Math.round(e.pricePerKg * data.unit.kgPerUnit), i18n.code),
+                  unit: cropWord(data.unit.name, i18n.code),
+                })}`}
             </p>
-          )}
-
-          {data.outlook?.text && (
-            <p className="rounded-xl bg-[var(--gold-wash)] px-3 py-2 text-xs leading-snug text-[var(--gold-ink)]">
-              {data.outlook.text}{' '}
-              {t('web.prices.outlookBasis', 'Based on {years} years of market history; a usual pattern, not a forecast.', { years: data.outlook.years })}
-            </p>
-          )}
-
-          {data.recent.length > 1 ? (
-            <PriceChart points={data.recent} bucketDays={7} label={t('web.prices.chartRecent', 'Last four months, weekly')} />
-          ) : (
-            e && <p className="text-xs text-[var(--ink-6)]">{t('web.prices.chartThin', 'A chart appears once there are readings in two different weeks.')}</p>
-          )}
-
-          {data.history.length > 1 && (
-            <div>
-              <PriceChart points={data.history} bucketDays={30} long label={t('web.prices.chartHistory', 'Six years, monthly')} />
-              {!longHasRecent && lastHistory && (
-                <p className="mt-1 text-xs text-[var(--ink-6)]">
-                  {t('web.prices.historyEnds', 'The official market history ends {date}. Prices then were lower across the board, so use it for the shape of the year, not today’s level.', {
-                    date: new Date(lastHistory.t).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }),
-                  })}
-                </p>
+          </div>
+        ) : (
+          <div>
+            <h2 className="text-title2 text-[var(--label)]">{data.commodityName}</h2>
+            <p className="mt-1 text-subhead text-[var(--label-secondary)]">
+              {t(
+                'web.prices.noPriceLong',
+                'There is no recent price for this crop yet. It appears as soon as someone lists it, bids or reports a market price.',
               )}
-            </div>
-          )}
+            </p>
+          </div>
+        )}
+
+        {e && (
+          <p className="text-footnote leading-relaxed text-[var(--label-secondary)]">
+            {t('web.prices.basedOn', 'Based on {basis}. Newest {when}.', { basis: basisText, when: ageText(i18n, e.newestAt) })}
+            {e.confidence === 'reference' && ` ${t('web.prices.referenceWarn', 'These are placeholder reference prices, not live ones.')}`}
+          </p>
+        )}
+
+        {data.outlook?.text && (
+          <p className="rounded-notice bg-[var(--bg-cell-nested)] px-4 py-3 text-subhead text-[var(--label)]">
+            {data.outlook.text}{' '}
+            <span className="text-[var(--label-secondary)]">
+              {t('web.prices.outlookBasis', 'Based on {years} years of market history; a usual pattern, not a forecast.', { years: data.outlook.years })}
+            </span>
+          </p>
+        )}
+
+        {hasRecent && hasHistory && (
+          <SegmentedControl watch={range} role="group" aria-label={t('web.prices.rangeLabel', 'How far back')} className="w-full sm:w-auto sm:max-w-sm">
+            {(['recent', 'history'] as const).map((r) => (
+              <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)} className={pillItemCls(range === r)}>
+                {r === 'recent' ? t('web.prices.rangeRecent', '4 months') : t('web.prices.rangeHistory', '6 years')}
+              </button>
+            ))}
+          </SegmentedControl>
+        )}
+
+        {shown === 'recent' && <PriceChart points={data.recent} bucketDays={7} label={t('web.prices.chartRecent', 'Last four months, weekly')} />}
+        {shown === 'history' && (
+          <div>
+            <PriceChart points={data.history} bucketDays={30} long label={t('web.prices.chartHistory', 'Six years, monthly')} />
+            {!longHasRecent && lastHistory && (
+              <p className="mt-2 text-footnote leading-relaxed text-[var(--label-secondary)]">
+                {t(
+                  'web.prices.historyEnds',
+                  'The official market history ends {date}. Prices then were lower across the board, so use it for the shape of the year, not today’s level.',
+                  {
+                    date: new Date(lastHistory.t).toLocaleDateString(intlLocale(i18n.code), { month: 'long', year: 'numeric' }),
+                  },
+                )}
+              </p>
+            )}
+          </div>
+        )}
+        {shown === null && e && (
+          <p className="text-footnote text-[var(--label-secondary)]">
+            {t('web.prices.chartThin', 'A chart appears once there are readings in two different weeks.')}
+          </p>
+        )}
+      </div>
+
+      <Card title={t('web.prices.checkTitle', 'Check a price')}>
+        <div className="space-y-4">
+          <SegmentedControl watch={side} role="group" aria-label={t('web.prices.iAm', 'I am')} className="w-full">
+            {(['sell', 'buy'] as const).map((s) => (
+              <button key={s} type="button" aria-pressed={side === s} onClick={() => setSide(s)} className={pillItemCls(side === s)}>
+                {s === 'sell' ? t('web.prices.selling', 'Selling') : t('web.prices.buying', 'Buying')}
+              </button>
+            ))}
+          </SegmentedControl>
+          <Field
+            label={
+              data.unit
+                ? t('web.prices.priceUnitLabel', 'Price per {unit} (GHS)', { unit: cropWord(data.unit.name, i18n.code) })
+                : t('web.prices.priceKgLabel', 'Price per kg (GHS)')
+            }
+          >
+            <input className={`${inputCls} serial`} inputMode="decimal" value={typed} onChange={(ev) => setTyped(ev.target.value)} placeholder="0.00" />
+          </Field>
+          <PriceHint commodityCode={code} unitCode={data.unit?.code ?? null} price={typedPesewas} side={side} />
         </div>
       </Card>
 
-      <div className="space-y-5">
-        <Card title={t('web.prices.checkTitle', 'Check a price')}>
-          <div className="space-y-3 p-4">
-            <div role="group" aria-label={t('web.prices.iAm', 'I am')} className="flex gap-2">
-              {(['sell', 'buy'] as const).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  aria-pressed={side === s}
-                  onClick={() => setSide(s)}
-                  className={`min-h-11 flex-1 rounded-full border px-3 text-sm font-semibold ${side === s ? 'border-[var(--forest)] bg-[var(--forest)] text-[var(--paper-lift)]' : 'border-[var(--ink-4)] text-[var(--ink)]'}`}
-                >
-                  {s === 'sell' ? t('web.prices.selling', 'Selling') : t('web.prices.buying', 'Buying')}
-                </button>
-              ))}
-            </div>
-            <Field label={data.unit ? t('web.prices.priceUnitLabel', 'Price per {unit} (GHS)', { unit: data.unit.name.toLowerCase() }) : t('web.prices.priceKgLabel', 'Price per kg (GHS)')}>
-              <input className={inputCls} inputMode="decimal" value={typed} onChange={(ev) => setTyped(ev.target.value)} placeholder="0.00" />
-            </Field>
-            <PriceHint commodityCode={code} unitCode={data.unit?.code ?? null} price={typedPesewas} side={side} />
-          </div>
-        </Card>
+      <RowGroup title={t('web.prices.whereTitle', 'Where it is, where it is wanted')} label={t('web.prices.whereCaption', 'Kilograms listed and requested, by region')}>
+        {data.whereItIs.length === 0 ? (
+          <ListRow title={<span className="text-[var(--label-secondary)]">{t('web.prices.whereNone', 'Nobody has listed or asked for this crop right now.')}</span>} />
+        ) : (
+          data.whereItIs.map((r) => (
+            <ListRow
+              key={r.regionCode}
+              title={
+                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {r.regionName}
+                  {r.balance !== null && r.balance < 1 && (
+                    <span className="stamp inline-flex min-h-6 items-center bg-[var(--orange-wash)] px-2 py-0.5 text-footnote text-[var(--orange)]">
+                      {t('web.prices.scarce', 'short')}
+                    </span>
+                  )}
+                </span>
+              }
+              subtitle={
+                <>
+                  {tn('web.prices.sellersCount', r.sellers, { one: '{count} seller', other: '{count} sellers' })}
+                  {' · '}
+                  {tn('web.prices.buyersCount', r.buyers, { one: '{count} buyer', other: '{count} buyers' })}
+                </>
+              }
+              trailing={
+                <span>
+                  <span className="serial block whitespace-nowrap text-body text-[var(--label)]">
+                    {t('web.prices.listedKg', '{kg} kg listed', { kg: kgFmt(r.supplyKg, i18n.code) })}
+                  </span>
+                  <span className="serial block whitespace-nowrap text-subhead font-normal text-[var(--label-secondary)]">
+                    {t('web.prices.wantedKg', '{kg} kg wanted', { kg: kgFmt(r.demandKg, i18n.code) })}
+                  </span>
+                </span>
+              }
+            />
+          ))
+        )}
+      </RowGroup>
 
-        <Card title={t('web.prices.whereTitle', 'Where it is, where it is wanted')}>
-          {data.whereItIs.length === 0 ? (
-            <p className="p-4 text-xs text-[var(--ink-6)]">{t('web.prices.whereNone', 'Nobody has listed or asked for this crop right now.')}</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className={tableCls}>
-                <caption className="sr-only">{t('web.prices.whereCaption', 'Kilograms listed and requested, by region')}</caption>
-                <thead>
-                  <tr>
-                    <th scope="col" className={thCls}>{t('web.prices.colRegion', 'Region')}</th>
-                    <th scope="col" className={`${thCls} text-right`}>{t('web.prices.colListed', 'Listed')}</th>
-                    <th scope="col" className={`${thCls} text-right`}>{t('web.prices.colWanted', 'Wanted')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.whereItIs.map((r) => (
-                    <tr key={r.regionCode}>
-                      <td className={tdCls}>
-                        {r.regionName}
-                        {r.balance !== null && r.balance < 1 && (
-                          <span className="ml-1.5 text-[11px] font-semibold text-[var(--gold-ink)]">{t('web.prices.scarce', 'short')}</span>
-                        )}
-                      </td>
-                      <td className={`${tdCls} serial text-right`}>
-                        {kgFmt(r.supplyKg)} kg
-                        <span className="block text-[11px] text-[var(--ink-6)]">{r.sellers === 1 ? t('web.prices.sellerOne', '1 seller') : t('web.prices.sellersN', '{n} sellers', { n: r.sellers })}</span>
-                      </td>
-                      <td className={`${tdCls} serial text-right`}>
-                        {kgFmt(r.demandKg)} kg
-                        <span className="block text-[11px] text-[var(--ink-6)]">{r.buyers === 1 ? t('web.prices.buyerOne', '1 buyer') : t('web.prices.buyersN', '{n} buyers', { n: r.buyers })}</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
-
-        <Card title={t('web.alerts.title', 'Alerts')}>
+      <Card title={t('web.alerts.title', 'Alerts')}>
+        {account ? (
           <WatchBox commodityCode={code} commodityName={data.commodityName} />
-        </Card>
+        ) : (
+          // A visitor: no alert calls at all, just the way in and back here.
+          <p className="text-body text-[var(--label)]">
+            <Link
+              to={`/login?next=${encodeURIComponent(`/prices?crop=${code}${regionCode ? `&region=${regionCode}` : ''}`)}`}
+              className={`${textLinkCls} inline-flex min-h-11 items-center text-[var(--tint)]`}
+            >
+              {t('web.prices.signInAlerts', 'Sign in to get price alerts')}
+            </Link>
+          </p>
+        )}
+      </Card>
 
-        <Card title={t('web.prices.byMarket', 'By market')}>
-          {data.markets.length === 0 ? (
-            <p className="p-4 text-xs text-[var(--ink-6)]">{t('web.prices.noMarkets', 'No market has reported this crop recently.')}</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className={tableCls}>
-                <caption className="sr-only">{t('web.prices.marketCaption', 'Latest price per kg at each market')}</caption>
-                <thead>
-                  <tr>
-                    <th scope="col" className={thCls}>{t('web.prices.colMarket', 'Market')}</th>
-                    <th scope="col" className={`${thCls} text-right`}>{t('web.prices.colPrice', 'Per kg')}</th>
-                    <th scope="col" className={thCls}>{t('web.prices.colSeen', 'Seen')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.markets.map((m) => (
-                    <tr key={m.market}>
-                      <td className={tdCls}>
-                        {m.market}
-                        {m.kind === 'reference' && <span className="ml-1.5 text-[11px] text-[var(--ink-6)]">{t('web.prices.refTag', 'reference')}</span>}
-                      </td>
-                      <td className={`${tdCls} serial text-right`}>{ghs(m.pricePerKg)}</td>
-                      <td className={`${tdCls} text-[var(--ink-6)]`}>{shortDate(m.observedAt)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
-      </div>
+      <RowGroup title={t('web.prices.byMarket', 'By market')} label={t('web.prices.marketCaption', 'Latest price per kg at each market')}>
+        {data.markets.length === 0 ? (
+          <ListRow title={<span className="text-[var(--label-secondary)]">{t('web.prices.noMarkets', 'No market has reported this crop recently.')}</span>} />
+        ) : (
+          data.markets.map((m) => (
+            <ListRow
+              key={m.market}
+              title={m.market}
+              subtitle={
+                <>
+                  {t('web.prices.seenOn', 'Seen {date}', { date: shortDate(m.observedAt, i18n.code) })}
+                  {m.kind === 'reference' && ` · ${t('web.prices.refTag', 'reference')}`}
+                </>
+              }
+              trailing={
+                <span className="serial whitespace-nowrap text-body text-[var(--label)]">
+                  {t('web.prices.perKgValue', '{price} / kg', { price: ghs(m.pricePerKg, i18n.code) })}
+                </span>
+              }
+            />
+          ))
+        )}
+      </RowGroup>
     </section>
   );
 }
 
-function Kpi({ label, value, sub, accent }: { label: string; value: string; sub: string; accent?: boolean }) {
+/** One figure in the "at a glance" group: its name, the value in Title 2, and what it rests on. */
+function Kpi({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
-    <div className="certificate bg-[var(--paper-lift)] p-4">
-      <p className="smallcaps text-[var(--ink-6)]">{label}</p>
-      <p className={`serial mt-1.5 text-2xl font-bold ${accent ? 'text-[var(--gold-deep)]' : 'text-[var(--ink)]'}`}>{value}</p>
-      <p className="mt-0.5 text-[11px] leading-snug text-[var(--ink-6)]">{sub}</p>
+    <div className="min-w-0">
+      <p className="text-footnote font-semibold text-[var(--label-secondary)]">{label}</p>
+      <p className="serial mt-1 break-words text-title2 text-[var(--label)]">{value}</p>
+      <p className="mt-0.5 text-footnote text-[var(--label-secondary)]">{sub}</p>
     </div>
   );
 }
 
-/** "1 deal", "2 deals": each kind of price reading, counted. */
-function BASIS_WORD(t: ReturnType<typeof useT>['t'], kind: string, n: number): string {
-  const one = n === 1;
+/** "1 deal", "2 deals": each kind of price reading, counted in the reader's plural rules. */
+function BASIS_WORD(tn: UiLanguage['tn'], kind: string, n: number): string {
   switch (kind) {
     case 'deal':
-      return one ? t('web.prices.bDeal1', '1 deal') : t('web.prices.bDeals', '{n} deals', { n });
+      return tn('web.prices.basisDeal', n, { one: '{count} deal', other: '{count} deals' });
     case 'market':
-      return one ? t('web.prices.bMarket1', '1 market report') : t('web.prices.bMarkets', '{n} market reports', { n });
+      return tn('web.prices.basisMarket', n, { one: '{count} market report', other: '{count} market reports' });
     case 'ask':
-      return one ? t('web.prices.bAsk1', '1 asking price') : t('web.prices.bAsks', '{n} asking prices', { n });
+      return tn('web.prices.basisAsk', n, { one: '{count} asking price', other: '{count} asking prices' });
     case 'offer':
-      return one ? t('web.prices.bOffer1', '1 offer') : t('web.prices.bOffers', '{n} offers', { n });
+      return tn('web.prices.basisOffer', n, { one: '{count} offer', other: '{count} offers' });
     case 'request':
-      return one ? t('web.prices.bRequest1', '1 buyer request') : t('web.prices.bRequests', '{n} buyer requests', { n });
+      return tn('web.prices.basisRequest', n, { one: '{count} buyer request', other: '{count} buyer requests' });
     default:
-      return one ? t('web.prices.bRef1', '1 reference quote') : t('web.prices.bRefs', '{n} reference quotes', { n });
+      return tn('web.prices.basisRef', n, { one: '{count} reference quote', other: '{count} reference quotes' });
   }
 }

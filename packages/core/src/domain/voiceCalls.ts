@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import { contracts, offers, voiceCalls, type VoiceCall } from '../db/schema';
@@ -55,7 +55,70 @@ export async function getActiveCallForPhone(phone: string): Promise<VoiceCall | 
       .select()
       .from(voiceCalls)
       .where(and(eq(voiceCalls.phone, phone), inArray(voiceCalls.status, ['placing', 'in_progress'])))
-      .orderBy(desc(voiceCalls.createdAt)))[0];
+      .orderBy(desc(voiceCalls.createdAt))
+      .limit(1))[0];
+}
+
+/**
+ * The call F2M placed that a gateway request belongs to, when the request does
+ * not carry our call id. A real gateway's first POST for an outbound call goes
+ * to the one callback URL set on its dashboard, with its own session id and
+ * the two numbers, never our id. Matched by, in order: the session id the
+ * gateway gave back when the call was placed; then a call still ringing one of
+ * the numbers named. Without this an outbound offer call would be answered as
+ * if the farmer had rung the listing line.
+ */
+export async function findOutboundCall(input: { sessionId?: string; phones?: Array<string | null | undefined> }): Promise<VoiceCall | undefined> {
+  const live = inArray(voiceCalls.status, ['placing', 'in_progress']);
+  const outbound = eq(voiceCalls.direction, 'outbound');
+  if (input.sessionId) {
+    const bySession = (await db
+        .select()
+        .from(voiceCalls)
+        .where(and(outbound, live, or(eq(voiceCalls.providerRef, input.sessionId), eq(voiceCalls.sessionRef, input.sessionId))))
+        .orderBy(desc(voiceCalls.createdAt))
+        .limit(1))[0];
+    if (bySession) return bySession;
+  }
+  const phones = [...new Set((input.phones ?? []).filter((p): p is string => Boolean(p)))];
+  if (phones.length === 0) return undefined;
+  // Only a call still ringing: one already answered is driven by its own callback URL.
+  return (await db
+      .select()
+      .from(voiceCalls)
+      .where(and(outbound, eq(voiceCalls.status, 'placing'), inArray(voiceCalls.phone, phones)))
+      .orderBy(desc(voiceCalls.lastAttemptAt))
+      .limit(1))[0];
+}
+
+/** Any live call (placed or received) a gateway session id belongs to: for the gateway's "the call ended" notice. */
+export async function getLiveCallForSession(sessionId: string): Promise<VoiceCall | undefined> {
+  if (!sessionId) return undefined;
+  return (await db
+      .select()
+      .from(voiceCalls)
+      .where(and(inArray(voiceCalls.status, ['placing', 'in_progress']), or(eq(voiceCalls.providerRef, sessionId), eq(voiceCalls.sessionRef, sessionId))))
+      .orderBy(desc(voiceCalls.createdAt))
+      .limit(1))[0];
+}
+
+/**
+ * The gateway says the call is over. One that was answered is complete, however
+ * far the farmer got; one that never was goes back for its second try, or ends
+ * as not answered.
+ */
+export async function endCallFromGateway(call: VoiceCall, now = Date.now()): Promise<void> {
+  if (call.status === 'in_progress') {
+    await finishVoiceCall(call.id, 'completed', { result: 'hung_up', node: call.currentNode });
+  } else if (call.status === 'placing') {
+    if (call.direction === 'outbound' && call.attempts < MAX_CALL_ATTEMPTS) {
+      (await db.update(voiceCalls)
+            .set({ status: 'pending', currentNode: null, sessionRef: null, updatedAt: now })
+            .where(and(eq(voiceCalls.id, call.id), eq(voiceCalls.status, 'placing'))));
+    } else {
+      await finishVoiceCall(call.id, 'no_answer');
+    }
+  }
 }
 
 export async function listVoiceCallsForPhone(phone: string, limit = 10): Promise<VoiceCall[]> {
@@ -63,17 +126,38 @@ export async function listVoiceCallsForPhone(phone: string, limit = 10): Promise
       .select()
       .from(voiceCalls)
       .where(eq(voiceCalls.phone, phone))
-      .orderBy(desc(voiceCalls.createdAt)))
-    .slice(0, limit);
+      .orderBy(desc(voiceCalls.createdAt))
+      .limit(limit));
 }
+
+/** Calls placed in one pass: a pass must end well inside its sweep lease. */
+const PLACE_BATCH = 20;
+/** And how long one pass may spend dialling (each dial is cut off at 10 s). */
+const PLACE_BUDGET_MS = 12_000;
 
 /** Sweep (fast lane): place pending calls via the configured provider. */
 export async function placePendingVoiceCalls(): Promise<number> {
   const provider = getVoiceProvider();
-  const pending = (await db.select().from(voiceCalls).where(eq(voiceCalls.status, 'pending')));
+  const pending = (await db
+      .select()
+      .from(voiceCalls)
+      .where(eq(voiceCalls.status, 'pending'))
+      .orderBy(asc(voiceCalls.createdAt))
+      .limit(PLACE_BATCH));
   let placed = 0;
+  const deadline = Date.now() + PLACE_BUDGET_MS;
   for (const call of pending) {
     const now = Date.now();
+    if (now > deadline) break; // a slow gateway: the rest are placed on the next pass
+    const attempts = call.attempts + 1;
+    // Claimed before dialling: only the server whose update finds it still pending rings the
+    // farmer. And marked 'placing' first, because a gateway's answer callback can arrive
+    // before its own "call queued" reply does, and must find a call to answer.
+    const claimed = (await db.update(voiceCalls)
+          .set({ status: 'placing', attempts, lastAttemptAt: now, updatedAt: now })
+          .where(and(eq(voiceCalls.id, call.id), eq(voiceCalls.status, 'pending')))
+          .returning({ id: voiceCalls.id }));
+    if (claimed.length === 0) continue;
     try {
       const result = await provider.initiateCall({
         callId: call.id,
@@ -81,37 +165,29 @@ export async function placePendingVoiceCalls(): Promise<number> {
         callbackUrl: carrierCallbackUrl(`/voice/answer?callId=${call.id}`),
       });
       if (result.status === 'queued') {
-        (await db.update(voiceCalls)
-                    .set({
-                      status: 'placing',
-                      providerRef: result.providerRef ?? null,
-                      attempts: call.attempts + 1,
-                      lastAttemptAt: now,
-                      updatedAt: now,
-                    })
-                    .where(eq(voiceCalls.id, call.id)));
+        if (result.providerRef) (await db.update(voiceCalls).set({ providerRef: result.providerRef }).where(eq(voiceCalls.id, call.id)));
         placed += 1;
       } else {
-        await failOrRetry(call, now, JSON.stringify(result.raw ?? null));
+        await failOrRetry(call.id, attempts, now, JSON.stringify(result.raw ?? null));
       }
     } catch (err) {
-      await failOrRetry(call, now, String(err));
+      await failOrRetry(call.id, attempts, now, String(err));
     }
   }
   return placed;
 }
 
-async function failOrRetry(call: VoiceCall, now: number, raw: string): Promise<void> {
-  const attempts = call.attempts + 1;
+/** The dial itself failed (the attempt is already counted): back to pending for one more try, or failed. */
+async function failOrRetry(callId: string, attempts: number, now: number, raw: string): Promise<void> {
   (await db.update(voiceCalls)
         .set({
           status: attempts >= MAX_CALL_ATTEMPTS ? 'failed' : 'pending',
-          attempts,
-          outcome: raw,
+          outcome: raw.slice(0, 1000),
           lastAttemptAt: now,
           updatedAt: now,
         })
-        .where(eq(voiceCalls.id, call.id)));
+        // Only while it is still ringing: not if the farmer answered in the meantime.
+        .where(and(eq(voiceCalls.id, callId), eq(voiceCalls.status, 'placing'))));
 }
 
 export async function markCallInProgress(callId: string, sessionRef: string): Promise<void> {

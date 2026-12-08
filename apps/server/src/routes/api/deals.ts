@@ -1,4 +1,5 @@
-import { DomainError, getContract, getDealView, dealRoleOf, listDealsFor } from '@ftm/core';
+import { DomainError, getContract, getDealView, dealRoleOf, listDealsFor, rateOnDeal } from '@ftm/core';
+import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 
 /**
@@ -27,5 +28,15 @@ export async function dealRoutes(app: FastifyInstance): Promise<void> {
     }
     if (!role) throw new DomainError('Deal not found', 'NOT_FOUND', 404);
     return getDealView(id, role);
+  });
+
+  // Rate someone on a deal that has been received. Once per person per deal; it cannot be changed.
+  app.post('/deals/:id/ratings', { preHandler: [app.authAnyRole] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = z
+      .object({ about: z.enum(['farmer', 'buyer', 'driver']), stars: z.number().int().min(1).max(5), comment: z.string().max(300).optional() })
+      .parse(req.body ?? {});
+    await rateOnDeal({ contractId: id, rater: { kind: req.user.kind, id: req.user.sub }, about: body.about, stars: body.stars, comment: body.comment });
+    return reply.code(201).send({ ok: true });
   });
 }

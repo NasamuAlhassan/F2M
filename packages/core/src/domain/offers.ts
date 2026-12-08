@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, notInArray, sql } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import {
@@ -11,6 +11,7 @@ import {
   offerEvents,
   offers,
   units,
+  type Demand,
   type Lot,
   type Offer,
   type OfferEvent,
@@ -24,8 +25,9 @@ import { queueSms } from './notifications';
 import { publishLive } from './events';
 import { observePrice } from './priceIntel';
 import { getCommodityById, getRegion, getUnitById } from './registries';
-import { appendLotEvent } from './trace';
+import { appendLotEvent, type DbLike } from './trace';
 import { formatGhs } from './types';
+import { platformFeeFor } from './settlement';
 import { queueVoiceCall } from './voiceCalls';
 
 /**
@@ -104,6 +106,8 @@ export interface OfferView {
     askingPricePerUnit: number | null;
     unitsAvailable: number;
     declaredBand: string;
+    /** False = the farmer was not asked about quality: show "not yet graded", not the band. */
+    qualityDeclared: boolean;
     community: string | null;
     regionName: string;
   };
@@ -163,6 +167,7 @@ export async function describeOffer(offer: Offer, opts: { photoUrl?: (lotId: str
       askingPricePerUnit: lot.askingPricePerUnit,
       unitsAvailable: ['registered', 'matched'].includes(lot.status) ? await unitsAvailable(lot) : 0,
       declaredBand: lot.declaredBand,
+      qualityDeclared: lot.qualityDeclared,
       community: lot.community,
       regionName: t('en', getRegion(lot.regionCode).nameKey),
       photoUrl: (await opts.photoUrl?.(lot.id)) ?? null,
@@ -237,15 +242,41 @@ async function record(offerId: string, by: OfferEvent['by'], action: OfferEvent[
   }
 }
 
-/** Give back request kilograms a thread was holding (reject, withdraw, expire). */
+/**
+ * Give back request kilograms a thread was holding (reject, withdraw, expire).
+ * One statement, worked out by the database from the row as it is at that
+ * moment: a read-then-write here could put "open" back on a request the buyer
+ * withdrew in between, and a reopened request can be bid on and charged for.
+ */
 async function releaseHeldDemand(offer: Offer): Promise<void> {
   if (!offer.demandId || offer.heldDemandKg <= 0) return;
-  const demand = (await db.select().from(demands).where(eq(demands.id, offer.demandId)))[0];
-  if (!demand || demand.status === 'expired' || demand.status === 'cancelled') return;
-  const remaining = Math.min(demand.quantityKg, demand.remainingKg + offer.heldDemandKg);
+  const freed = sql`least(${demands.quantityKg}, ${demands.remainingKg} + ${offer.heldDemandKg})`;
   (await db.update(demands)
-        .set({ remainingKg: remaining, status: remaining >= demand.quantityKg ? 'open' : 'partially_matched' })
+        .set({ remainingKg: freed, status: sql`case when ${freed} >= ${demands.quantityKg} then 'open' else 'partially_matched' end` })
+        .where(and(eq(demands.id, offer.demandId), notInArray(demands.status, ['expired', 'cancelled']))));
+}
+
+/**
+ * Take kilograms of a request for a new negotiation. The request row is locked
+ * and read afresh inside the caller's transaction: what the caller read earlier
+ * may be minutes old (the matching engine lists requests long before it bids),
+ * and by now the buyer may have withdrawn it or another bid taken the kilos.
+ * Without this a withdrawn request is reopened by the write, or two bids
+ * together promise more than the buyer asked for.
+ */
+async function holdDemandKg(tx: DbLike, demandId: string, kg: number): Promise<Demand> {
+  const demand = (await tx.select().from(demands).where(eq(demands.id, demandId)).for('update'))[0];
+  if (!demand || (demand.status !== 'open' && demand.status !== 'partially_matched')) {
+    throw new DomainError('This request is no longer open', 'REQUEST_CLOSED', 409);
+  }
+  if (kg > demand.remainingKg + 1e-9) {
+    throw new DomainError(`The buyer needs only ${Math.floor(demand.remainingKg)}kg more`, 'MORE_THAN_NEEDED', 409);
+  }
+  const remaining = Math.max(0, demand.remainingKg - kg);
+  (await tx.update(demands)
+        .set({ remainingKg: remaining, status: remaining <= 0 ? 'fulfilled' : 'partially_matched' })
         .where(eq(demands.id, demand.id)));
+  return { ...demand, remainingKg: remaining };
 }
 
 // ── notifications ─────────────────────────────────────────────────────────
@@ -396,6 +427,7 @@ export async function offerOnRequest(input: RequestOfferInput): Promise<Offer> {
 
   const now = Date.now();
   const offer = await db.transaction(async (tx) => {
+      await holdDemandKg(tx, demand.id, kg); // the request as it is now, not as read above
       const row = (await tx
                   .insert(offers)
                   .values({
@@ -412,10 +444,6 @@ export async function offerOnRequest(input: RequestOfferInput): Promise<Offer> {
                     heldDemandKg: kg,
                   })
                   .returning())[0]!;
-      const remaining = Math.max(0, demand.remainingKg - kg);
-      (await tx.update(demands)
-              .set({ remainingKg: remaining, status: remaining <= 0 ? 'fulfilled' : 'partially_matched' })
-              .where(eq(demands.id, demand.id)));
       return row;
     });
   await record(offer.id, 'farmer', 'bid', input.channel ?? 'web', input.units, input.pricePerUnit);
@@ -434,6 +462,8 @@ export async function engineBid(args: { demandId: string; lot: Lot; units: numbe
   const kg = args.units * (await lotUnit(lot)).kgPerUnit;
   const now = Date.now();
   const offer = await db.transaction(async (tx) => {
+      // Throws REQUEST_CLOSED / MORE_THAN_NEEDED when the request moved since the engine listed it.
+      await holdDemandKg(tx, demand.id, kg);
       const row = (await tx
                   .insert(offers)
                   .values({
@@ -450,11 +480,6 @@ export async function engineBid(args: { demandId: string; lot: Lot; units: numbe
                     heldDemandKg: kg,
                   })
                   .returning())[0]!;
-      const remaining = Math.max(0, demand.remainingKg - kg);
-      (await tx.update(demands)
-              .set({ remainingKg: remaining, status: remaining <= 0 ? 'fulfilled' : 'partially_matched' })
-              .where(eq(demands.id, demand.id)));
-      demand.remainingKg = remaining;
       await appendLotEvent(tx, {
               lotId: lot.id,
               type: 'MATCHED',
@@ -522,28 +547,41 @@ export async function counterOffer(
         reminderSentAt: null,
         updatedAt: now,
       })
-      .where(eq(offers.id, offer.id))
-      .returning())[0]!;
+      // Only while it is still open: a counter that lands just after the other side accepted
+      // or withdrew must not rewrite the price on an offer that is already settled.
+      .where(and(eq(offers.id, offer.id), eq(offers.status, 'open')))
+      .returning())[0];
+  if (!updated) throw justChanged();
   await record(offer.id, party, 'counter', channel, unitsNext, input.pricePerUnit);
   if (next === 'farmer') await notifyFarmerTurn(updated, 'sms.counterReceived');
   else await notifyBuyer(updated, 'notif.farmerCountered');
   return updated;
 }
 
-async function close(offer: Offer, status: 'rejected' | 'withdrawn' | 'expired'): Promise<Offer> {
+/**
+ * End a negotiation. Only one that is still open: an offer the other side
+ * accepted a moment ago is an order now, and writing "withdrawn" over it would
+ * leave a buyer charged for something the screen says never happened. Resolves
+ * null when it was no longer open; nothing is released or said then.
+ */
+async function close(offer: Offer, status: 'rejected' | 'withdrawn' | 'expired'): Promise<Offer | null> {
   const updated = (await db
       .update(offers)
       .set({ status, turn: null, updatedAt: Date.now() })
-      .where(eq(offers.id, offer.id))
-      .returning())[0]!;
+      .where(and(eq(offers.id, offer.id), eq(offers.status, 'open')))
+      .returning())[0];
+  if (!updated) return null;
   await releaseHeldDemand(offer);
   return updated;
 }
+
+const justChanged = () => new DomainError('This offer has just changed. Look again before answering.', 'STATE_CHANGED', 409);
 
 export async function rejectOffer(offerId: string, party: Party, actorId: string, channel: Channel = 'web'): Promise<Offer> {
   const offer = await loadForMove(offerId, party, actorId);
   assertTurn(offer, party);
   const closed = await close(offer, 'rejected');
+  if (!closed) throw justChanged();
   await record(offer.id, party, 'reject', channel);
   if (party === 'farmer') await notifyBuyer(closed, 'notif.offerRejected');
   else await notifyFarmerSms(closed, 'sms.offerEnded');
@@ -555,6 +593,7 @@ export async function withdrawOffer(offerId: string, party: Party, actorId: stri
   const offer = await loadForMove(offerId, party, actorId);
   if (offer.turn === party) throw new DomainError('It is your turn — reject the offer instead', 'USE_REJECT', 409);
   const closed = await close(offer, 'withdrawn');
+  if (!closed) throw justChanged();
   await record(offer.id, party, 'withdraw', channel);
   if (party === 'buyer') await notifyFarmerSms(closed, 'sms.offerEnded');
   else await notifyBuyer(closed, 'notif.offerWithdrawn');
@@ -563,6 +602,7 @@ export async function withdrawOffer(offerId: string, party: Party, actorId: stri
 
 async function expireOffer(offer: Offer): Promise<Offer> {
   const closed = await close(offer, 'expired');
+  if (!closed) return getOffer(offer.id); // answered as its clock ran out: not lapsed after all
   await record(offer.id, 'system', 'expire', 'system');
   // Both sides hear about every move (PHASE1.md), and the wording depends on
   // who let the clock run out: the side whose turn it was.
@@ -586,6 +626,22 @@ export async function acceptProposal(offerId: string, party: Party, actorId: str
   const now = Date.now();
 
   const result = await db.transaction(async (tx) => {
+      // The request first, and held: a buyer withdrawing it at this moment and a farmer accepting
+      // must take turns, or an order is made (and the buyer charged) for a request just cancelled.
+      if (offer.demandId) {
+        const request = (await tx.select().from(demands).where(eq(demands.id, offer.demandId)).for('update'))[0];
+        if (!request || request.status === 'cancelled' || request.status === 'expired') {
+          throw new DomainError('The buyer has closed this request', 'REQUEST_CLOSED', 409);
+        }
+      }
+      // The offer is taken only while it is still open: whoever ended it first (withdrew,
+      // rejected, let it lapse) keeps that, and everything below is undone with this throw.
+      const taken = (await tx
+              .update(offers)
+              .set({ status: 'accepted', turn: null, heldDemandKg: 0, updatedAt: now })
+              .where(and(eq(offers.id, offer.id), eq(offers.status, 'open')))
+              .returning({ id: offers.id }));
+      if (taken.length === 0) throw justChanged();
       const lot = (await tx.select().from(lots).where(eq(lots.id, offer.lotId)))[0]!;
       await assertProposal(lot, offer.units, offer.pricePerUnit); // still on the market, still enough left
       const unit = await lotUnit(lot);
@@ -653,6 +709,7 @@ export async function acceptProposal(offerId: string, party: Party, actorId: str
                     quantityKg: kg,
                     priceTerms,
                     holdAmount: total,
+                    platformFee: platformFeeFor(total),
                     agreedTotal: total,
                     state: 'ACCEPTED',
                     acceptedAt: now,
@@ -663,9 +720,7 @@ export async function acceptProposal(offerId: string, party: Party, actorId: str
       (await tx.update(lots)
               .set({ remainingKg, status: remainingKg > 1e-9 ? lot.status : 'contracted' })
               .where(eq(lots.id, lot.id)));
-      (await tx.update(offers)
-              .set({ status: 'accepted', turn: null, contractId: contract.id, heldDemandKg: 0, updatedAt: now })
-              .where(eq(offers.id, offer.id)));
+      (await tx.update(offers).set({ contractId: contract.id }).where(eq(offers.id, offer.id)));
       await appendLotEvent(tx, {
               lotId: lot.id,
               type: 'CONTRACT_ACCEPTED',
@@ -715,6 +770,53 @@ export async function sweepOffers(now = Date.now()): Promise<{ expired: number; 
   return { expired: lapsed.length, reminded: waiting.length };
 }
 
+/** Orders that are over: a request with only these behind it has nothing in motion. */
+const FINISHED_ORDER_STATES = ['DECLINED', 'EXPIRED', 'CANCELLED', 'CANCELLED_REFUNDED', 'SETTLED'];
+
+/**
+ * A buyer takes a request off the market. Only while nothing is in motion on
+ * it: an order still being paid for, collected or delivered must run its
+ * course first (409). Every negotiation the request started or received is
+ * closed, and each farmer is told the buyer closed the offer; the request then
+ * stops matching, and the engine stops bidding for it.
+ */
+export async function withdrawDemand(demandId: string, buyerId: string): Promise<Demand> {
+  const { closed, ended } = await db.transaction(async (tx) => {
+    // Held for the whole of it (acceptProposal takes the same lock first): checked, cancelled and
+    // its negotiations ended as one step. A server that stops half-way leaves nothing half-done.
+    const demand = (await tx.select().from(demands).where(eq(demands.id, demandId)).for('update'))[0];
+    if (!demand || demand.origin !== 'request') throw notFound('request');
+    if (demand.buyerId !== buyerId) throw new DomainError('Not your request', 'FORBIDDEN', 403);
+    if (demand.status === 'expired' || demand.status === 'cancelled') {
+      throw new DomainError('This request is already closed', 'REQUEST_CLOSED', 409);
+    }
+    const live = (await tx.select().from(contracts).where(eq(contracts.demandId, demandId))).filter((c) => !FINISHED_ORDER_STATES.includes(c.state));
+    if (live.length > 0) {
+      throw new DomainError('An order from this request is still in progress. It can be withdrawn once that order is finished.', 'REQUEST_IN_USE', 409);
+    }
+    const open = (await tx.select().from(offers).where(and(eq(offers.demandId, demandId), eq(offers.status, 'open'))));
+    // 'fulfilled' has two meanings: every kilo bought (done: nothing to take back), or kilos
+    // still spoken for by a negotiation that is open (the engine's bid holds them) — that one is live.
+    if (demand.status === 'fulfilled' && !open.some((o) => o.heldDemandKg > 0)) {
+      throw new DomainError('This request is already complete', 'REQUEST_CLOSED', 409);
+    }
+    // Cancelled before its threads are ended, so the kilos they give back do not reopen it.
+    const cancelled = (await tx.update(demands).set({ status: 'cancelled' }).where(eq(demands.id, demandId)).returning())[0]!;
+    const done: Offer[] = [];
+    for (const offer of open) {
+      const was = await close(offer, 'withdrawn');
+      if (!was) continue;
+      await record(offer.id, 'buyer', 'withdraw', 'web');
+      done.push(was);
+    }
+    return { closed: cancelled, ended: done };
+  });
+  // Said only once it is true.
+  for (const offer of ended) await notifyFarmerSms(offer, 'sms.offerEnded');
+  publishLive({ topic: 'demands', audience: [`buyer:${buyerId}`, 'role:farmer'] });
+  return closed;
+}
+
 /** Open threads on a listing that is leaving the market are closed with it. */
 export async function closeOffersForLot(lotId: string, reason: 'withdrawn' | 'expired'): Promise<number> {
   const open = (await db
@@ -723,6 +825,7 @@ export async function closeOffersForLot(lotId: string, reason: 'withdrawn' | 'ex
       .where(and(eq(offers.lotId, lotId), inArray(offers.status, ['open']))));
   for (const offer of open) {
     const closed = await close(offer, reason);
+    if (!closed) continue;
     await record(offer.id, 'system', reason === 'withdrawn' ? 'withdraw' : 'expire', 'system');
     await notifyBuyer(closed, 'notif.listingClosed');
   }

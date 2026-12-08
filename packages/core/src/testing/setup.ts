@@ -17,8 +17,11 @@ Object.assign(process.env, {
   ASR_PROVIDER: 'mock',
   MT_PROVIDER: 'mock',
   TTS_PROVIDER: 'mock',
+  VOICE_LISTING_MODE: 'speech', // the guided-speech suites; the short listing's own suite switches it
   I18N_DRAFT_LOCALES_LIVE: 'false',
   SIMULATOR_ENABLED: 'true',
+  MANUAL_PAY_TO_NUMBER: '0200000900', // for the manual-rail tests, which install that provider themselves
+  ADMIN_USER_IDS: 'auth-admin-1, auth-admin-2', // the reviewer tests sign in as the first
   PUBLIC_BASE_URL: 'http://localhost:3000',
 });
 

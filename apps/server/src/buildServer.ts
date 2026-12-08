@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +7,8 @@ import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import { accountRoleId, config, DomainError, getAccountByAuthUser, verifyAccessToken,
   getMediaStore,
+  type Account,
+  inspectorForLogin,
 } from '@ftm/core';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
@@ -16,7 +19,11 @@ import { demandRoutes } from './routes/api/demands';
 import { lotRoutes } from './routes/api/lots';
 import { contractRoutes } from './routes/api/contracts';
 import { dealRoutes } from './routes/api/deals';
+import { adminRoutes } from './routes/api/admin';
+import { caseRoutes } from './routes/api/cases';
 import { devRoutes } from './routes/api/dev';
+import { privacyRoutes } from './routes/api/privacy';
+import { inspectionRoutes } from './routes/api/inspections';
 import { engineRoutes } from './routes/api/engine';
 import { logisticsRoutes } from './routes/api/logistics';
 import { marketRoutes } from './routes/api/market';
@@ -57,7 +64,20 @@ export async function buildServer(opts: { logger?: boolean } = {}): Promise<Fast
       }
     });
   }
-  await app.register(fastifyStatic, { root: path.join(SERVER_ROOT, 'public') });
+  await app.register(fastifyStatic, {
+    root: path.join(SERVER_ROOT, 'public'),
+    // The built portal's scripts and styles carry a hash of their contents in the file name
+    // (Vite's /assets/), so a browser may keep them for good; fonts and pictures change rarely.
+    // Everything else (index.html, the tester pages) is checked each time, so a deploy shows at once.
+    setHeaders: (res, filePath) => {
+      // The path inside public/, never the whole path on disk: a server installed under a
+      // folder that happens to be called "assets" must not make index.html immutable for a year.
+      const file = path.relative(path.join(SERVER_ROOT, 'public'), filePath).split(path.sep).join('/');
+      if (file.startsWith('assets/')) res.header('Cache-Control', 'public, max-age=31536000, immutable');
+      else if (file.startsWith('fonts/')) res.header('Cache-Control', 'public, max-age=31536000');
+      else if (file.startsWith('images/')) res.header('Cache-Control', 'public, max-age=604800');
+    },
+  });
   // Media is served from disk only when it lives on disk (local dev, tests). On Vercel it is in
   // Supabase Storage, with its own public URLs, and the function's disk is read-only.
   if (getMediaStore().name === 'disk') {
@@ -107,9 +127,25 @@ export async function buildServer(opts: { logger?: boolean } = {}): Promise<Fast
   }
   const unauthorized = (reply: FastifyReply, message: string) =>
     reply.code(401).send({ error: { code: 'UNAUTHORIZED', message } });
+  // Which F2M profile a login is: asked on every signed-in request, and it never changes once
+  // made (one role per phone, D-021). Remembered for a short while, so a page that refreshes
+  // every few seconds does not pay a database round trip each time just to be recognised.
+  // "No profile yet" is never remembered: the next request after signing up must see the new one.
+  const ACCOUNT_TTL_MS = 60_000;
+  const accountCache = new Map<string, { account: Account; at: number }>();
+  async function accountFor(authUserId: string): Promise<Account | undefined> {
+    const hit = accountCache.get(authUserId);
+    if (hit && Date.now() - hit.at < ACCOUNT_TTL_MS) return hit.account;
+    const account = await getAccountByAuthUser(authUserId);
+    if (account) {
+      if (accountCache.size >= 1000) accountCache.clear();
+      accountCache.set(authUserId, { account, at: Date.now() });
+    }
+    return account;
+  }
   const roleGuard = (roles: Role[], message: string) => async (req: FastifyRequest, reply: FastifyReply) => {
     if (!(await readLogin(req))) return unauthorized(reply, message);
-    const account = await getAccountByAuthUser(req.login.authUserId);
+    const account = await accountFor(req.login.authUserId);
     if (!account || !roles.includes(account.role)) return unauthorized(reply, message);
     req.user = { sub: accountRoleId(account), kind: account.role, authUserId: account.authUserId };
   };
@@ -117,6 +153,23 @@ export async function buildServer(opts: { logger?: boolean } = {}): Promise<Fast
   app.decorateRequest('login', null as unknown as FastifyRequest['login']);
   app.decorate('authLogin', async (req: FastifyRequest, reply: FastifyReply) => {
     if (!(await readLogin(req))) return unauthorized(reply, 'Sign in required');
+  });
+  // F2M's own reviewers (ADMIN_USER_IDS): a verified login whose Supabase user id is on the list.
+  // The id comes from the signed token and cannot be changed by its owner (a phone number can,
+  // while "Confirm phone" is off). No farmer/buyer/driver profile is needed or consulted.
+  app.decorate('authAdmin', async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!(await readLogin(req))) return unauthorized(reply, 'Reviewer login required');
+    if (!config.adminUserIds.includes(req.login.authUserId)) {
+      return reply.code(403).send({ error: { code: 'FORBIDDEN', message: 'Reviewer login required' } });
+    }
+  });
+  // Independent inspectors: a login a reviewer appointed. Like reviewers, they are known by user id.
+  app.decorateRequest('inspector', null as unknown as FastifyRequest['inspector']);
+  app.decorate('authInspector', async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!(await readLogin(req))) return unauthorized(reply, 'Inspector login required');
+    const inspector = await inspectorForLogin(req.login.authUserId);
+    if (!inspector) return reply.code(403).send({ error: { code: 'FORBIDDEN', message: 'Inspector login required' } });
+    req.inspector = inspector;
   });
   app.decorate('authBuyer', roleGuard(['buyer'], 'Buyer login required'));
   app.decorate('authDriver', roleGuard(['driver'], 'Driver login required'));
@@ -137,6 +190,27 @@ export async function buildServer(opts: { logger?: boolean } = {}): Promise<Fast
     }
     req.log.error(err);
     return reply.code(500).send({ error: { code: 'INTERNAL', message: 'Internal server error' } });
+  });
+
+  // The web re-reads its lists every few seconds, and most of the time nothing has changed.
+  // Each JSON answer carries a fingerprint of its contents; the browser sends it back, and an
+  // unchanged answer goes out as a bare 304 instead of the whole list again. On a phone's
+  // data bundle that is most of the traffic saved. `private`: one person's data, never a
+  // shared cache's; `no-cache`: always asked, never assumed.
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (req.method !== 'GET' || reply.statusCode !== 200 || typeof payload !== 'string') return payload;
+    if (!req.url.startsWith('/api/') || req.url.startsWith('/api/cron') || req.url.startsWith('/api/dev')) return payload;
+    const type = String(reply.getHeader('content-type') ?? '');
+    if (!type.includes('application/json')) return payload;
+    const etag = `W/"${createHash('sha1').update(payload).digest('base64url')}"`;
+    reply.header('ETag', etag);
+    if (!reply.hasHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-cache');
+    if (req.headers['if-none-match'] === etag) {
+      reply.code(304);
+      reply.removeHeader('content-length');
+      return '';
+    }
+    return payload;
   });
 
   app.get('/health', async () => ({ ok: true }));
@@ -162,6 +236,10 @@ export async function buildServer(opts: { logger?: boolean } = {}): Promise<Fast
   await app.register(aiRoutes, { prefix: '/api' });
   await app.register(farmerPortalRoutes, { prefix: '/api' });
   await app.register(publicRoutes, { prefix: '/api' });
+  await app.register(adminRoutes, { prefix: '/api' });
+  await app.register(caseRoutes, { prefix: '/api' });
+  await app.register(privacyRoutes, { prefix: '/api' });
+  await app.register(inspectionRoutes, { prefix: '/api' });
   await app.register(cronRoutes, { prefix: '/api' }); // pg_cron's sweep (docs/HOSTING.md); closed without CRON_SECRET
   // Simulator surfaces (D-047): the handset's SMS/call inboxes and the test clock.
   if (config.simulatorEnabled) await app.register(devRoutes, { prefix: '/api' });
