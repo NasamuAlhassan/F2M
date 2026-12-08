@@ -1204,6 +1204,41 @@ export function PhonePage() {
             <span className="font-semibold text-[var(--label-secondary-strong)]">{t('web.phone.simChip', 'SIM')}</span>
             <span className="serial">{formatMsisdn(msisdn)}</span>
           </p>
+          {/* Above the handset: below the keypad is off the bottom of a real phone's screen. */}
+          {needsTap && (
+            <button type="button" onClick={hearAgain} className={`mb-3 w-full max-w-[330px] ${btnCls}`}>
+              {t('web.phone.tapToHear', 'Tap to hear the voice')}
+            </button>
+          )}
+          {idle && (
+            <>
+              <button
+                type="button"
+                onClick={() => void openListingLine({})}
+                disabled={busy || recording || offline}
+                className={`w-full max-w-[330px] ${btnCls}`}
+              >
+                {t('web.phone.callVoice', 'Call the voice line')}
+              </button>
+              <p className="mb-3 mt-2 w-full max-w-[330px] text-center text-footnote text-[var(--label-secondary)]">
+                {t('web.phone.dialSilent', 'The call speaks and listens. Dial opens the text menu, which is silent on any phone.')}
+              </p>
+            </>
+          )}
+          {mode === 'ussd' && (
+            <button
+              type="button"
+              onClick={() => {
+                // Both inside this tap: the sound has to be unlocked by it.
+                void hangUp();
+                void openListingLine({});
+              }}
+              disabled={offline}
+              className={`mb-3 w-full max-w-[330px] ${btnCls}`}
+            >
+              {t('web.phone.ussdSilent', 'No sound in this menu. Call to hear it')}
+            </button>
+          )}
           <Handset
             statusRight={clock.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
             ringing={mode === 'ringing'}
@@ -1219,26 +1254,6 @@ export function PhonePage() {
           >
             {screenBody}
           </Handset>
-          {needsTap && (
-            <button type="button" onClick={hearAgain} className={`mt-3 w-full max-w-[330px] ${btnCls}`}>
-              {t('web.phone.tapToHear', 'Tap to hear the voice')}
-            </button>
-          )}
-          {idle && (
-            <>
-              <button
-                type="button"
-                onClick={() => void openListingLine({})}
-                disabled={busy || recording || offline}
-                className={`mt-4 w-full max-w-[330px] ${btnCls}`}
-              >
-                {t('web.phone.callVoice', 'Call the voice line')}
-              </button>
-              <p className={handsetHintCls}>
-                {t('web.phone.dialSilent', 'The call speaks and listens. Dial opens the text menu, which is silent on any phone.')}
-              </p>
-            </>
-          )}
           {oneKey ? null : numberEntry ? (
             <p className={handsetHintCls}>
               {t('web.phone.numberHint', 'Type the number, then press # to send it. * on its own hears the question again.')}
