@@ -663,3 +663,11 @@ The owner asked that farm landmarks go to drivers only, and that the buyer and f
 - The buyer and farmer get how far (straight line), which end the driver is heading for, and how old the reading is. Not the coordinates. No map: showing one would send the position to a map company, which is the owner's call.
 - A distance needs a pinned place. Few farms or buyers have a GPS point, so each can tap "I am here" to pin their own end. A job already agreed keeps its fee. A place is saved once, and quotes round the farm to about a kilometre, so nobody can work out a position by moving their own point and reading distances.
 - The privacy notice says all of this. It is a draft and needs the legal review with the rest.
+
+## D-067 · 2026-12-08 · A map for deliveries, and a local simulation (changes D-066)
+
+The owner asked for the driver to be followed on a map, for safety, and for whole trips to be tried locally with made-up people (they will not hand out real logins).
+
+- The buyer and farmer now get the driver's coordinates; reviewers get every live trip. Each side sees only its own saved place, never the other's, so a buyer still cannot read the farm's point (though a driver loading at the farm is, naturally, at the farm).
+- The map comes from OpenFreeMap (OpenStreetMap data), so that service sees the viewed area. The privacy notice says so (version 2026-12.3). Sharing starts on its own when the driver loads, can be turned off, and the others are told when it is.
+- `npm run sim` runs a second copy of the app on its own database and ports with made-up users and no passwords. The user list exists only in that process.

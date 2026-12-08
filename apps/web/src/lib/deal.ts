@@ -121,9 +121,11 @@ export interface DealView {
   inspections?: Inspection[];
   canRequestInspection?: boolean;
   /** The driver's shared position, for the buyer and the farmer; null when not sharing. */
-  tracking?: { at: number; towards: 'pickup' | 'dropoff'; distanceKm: number | null } | null;
+  tracking?: { at: number; towards: 'pickup' | 'dropoff'; distanceKm: number | null; lat?: number; lng?: number } | null;
+  /** When the driver switched sharing off during this trip; for the buyer and the farmer. */
+  sharingStoppedAt?: number | null;
   /** Whether this person has saved their end of the trip, which distances need; null for the driver. */
-  spot?: { pinned: boolean } | null;
+  spot?: { pinned: boolean; lat?: number | null; lng?: number | null } | null;
   deal: {
     id: string;
     state: string;

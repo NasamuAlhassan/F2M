@@ -33,7 +33,7 @@ import { reputationOf, ratingsForDeal } from './ratings';
 import { verificationOf } from './verification';
 import { getTrace } from './trace';
 import { mediaUrl } from '../storage/index';
-import { driverTracking, pinnedSpot } from './tracking';
+import { driverTracking, ownSpot, TRACKED_STATES } from './tracking';
 
 /**
  * One page per sale — "the deal" — for its buyer, farmer and driver alike
@@ -359,8 +359,9 @@ export async function getDealView(contractId: string, viewer: DealRole) {
       : null,
     // Where the driver is, if they are sharing it: for the two waiting on the truck, not for the driver.
     tracking: job && !isDriver ? await driverTracking(job) : null,
-    // Whether this person has pinned their end of the trip, so distances can be given.
-    spot: isDriver ? null : { pinned: (await pinnedSpot(contract.id, viewer as 'buyer' | 'farmer')) !== null },
+    sharingStoppedAt: job && !isDriver && TRACKED_STATES.includes(job.state) ? job.driverStoppedAt : null,
+    // The viewer's own end of the trip, once pinned. Never the other side's: the farm's point is finer than its landmark.
+    spot: isDriver ? null : await ownSpot(contract.id, viewer as 'buyer' | 'farmer'),
     claims: isDriver ? [] : (await db.select().from(orderClaims).where(eq(orderClaims.contractId, contract.id))).map(claimForParty),
     photos: (await db.select({ id: photos.id, path: photos.path }).from(photos).where(eq(photos.contractId, contract.id))).map((p) => ({ id: p.id, url: mediaUrl(p.path) })),
     // What this person has rated here, and who they can still rate (only once the produce is received).

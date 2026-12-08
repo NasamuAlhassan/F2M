@@ -237,7 +237,8 @@ export function gradeWord(grade: string, t: Translate): string {
  * A/B/C/REJECT as a 28px filled circle with white 13/700 text. Every fill
  * holds white text above 5:1 in any theme (they are fixed, not tokens), and C
  * is a neutral grey, so a fair grade never reads as a rejection. The word
- * (gradeWord) goes to screen readers.
+ * (gradeWord) goes to screen readers, unless `decorative`: use that where the
+ * same words are written beside it, or they are read out twice.
  */
 const GRADE_FILL: Record<string, string> = {
   A: 'bg-[#0F6D3A]', // 6.42
@@ -245,16 +246,17 @@ const GRADE_FILL: Record<string, string> = {
   C: 'bg-[#6C6C70]', // 5.23
   REJECT: 'bg-[#C4001A]', // 6.25
 };
-export function GradeBadge({ grade }: { grade: string }) {
+export function GradeBadge({ grade, decorative = false }: { grade: string; decorative?: boolean }) {
   const { t } = useT();
   return (
     <span
+      aria-hidden={decorative || undefined}
       className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[13px] font-bold leading-none text-white ${
         GRADE_FILL[grade] ?? GRADE_FILL.REJECT
       }`}
     >
       <span aria-hidden="true">{grade === 'REJECT' ? 'R' : grade}</span>
-      <span className="sr-only">{gradeWord(grade, t)}</span>
+      {!decorative && <span className="sr-only">{gradeWord(grade, t)}</span>}
     </span>
   );
 }

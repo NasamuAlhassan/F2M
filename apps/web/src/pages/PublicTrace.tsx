@@ -7,6 +7,7 @@ import { LangSwitch } from '../components/LangSwitch';
 import { OfflineBar } from '../components/OfflineBar';
 import { SkipLink } from '../components/SkipLink';
 import { btnGhostCls, btnTintedCls, BusyLabel, Card, EmptyState, errorText, GradeBadge, PageHeader, Skeleton, toast } from '../components/ui';
+import { usePublicConfig } from '../components/publicConfig';
 import { useT } from '../lib/i18n';
 import { useScrolled } from '../lib/useScrolled';
 import { TraceEventLog } from './Trace';
@@ -57,6 +58,7 @@ function PassField({ label, children, wide }: { label: string; children: ReactNo
  */
 export function PublicTracePage() {
   const { t, tn, code } = useT();
+  const payments = usePublicConfig()?.payments;
   const { lotId } = useParams<{ lotId: string }>();
   const scrolled = useScrolled();
   const { data, error, refetch, isFetching } = useQuery({
@@ -340,8 +342,8 @@ export function PublicTracePage() {
           </span>
           <p className="text-footnote text-[var(--label-secondary)]">
             {t('web.publicTrace.taglinePlain', 'Produce record from Ghana')}
-            {' · '}
-            {t('web.trace.prototype', 'Prototype. Payments are simulated and no real money moves.')}
+            {payments === 'mock' && ` · ${t('web.trace.prototype', 'Prototype. Payments are simulated and no real money moves.')}`}
+            {payments === 'manual' && ` · ${t('web.landing.pilot', 'Pilot. Payments are made by mobile money and checked by hand.')}`}
           </p>
         </footer>
       </main>
@@ -377,6 +379,7 @@ function Journey({
   closed: boolean;
 }) {
   const { t, code } = useT();
+  const simulated = usePublicConfig()?.payments === 'mock';
   const first = (types: string[]): TraceEvent | undefined =>
     trace.events.filter((e) => types.includes(e.type)).sort((a, b) => a.createdAt - b.createdAt)[0];
   const grade = trace.certification?.gradeBand;
@@ -393,7 +396,9 @@ function Journey({
       key: 'sold',
       title: t('web.publicTrace.jSold', 'Sold to a buyer'),
       detail: first(['FUNDS_HELD'])
-        ? t('web.publicTrace.jSoldHeldSim', 'The buyer’s payment was held before pickup (simulated).')
+        ? simulated
+          ? t('web.publicTrace.jSoldHeldSim', 'The buyer’s payment was held before pickup (simulated).')
+          : t('web.publicTrace.jSoldHeld', 'The buyer’s payment was held before pickup.')
         : undefined,
       at: first(['CONTRACT_ACCEPTED', 'LOT_SOLD'])?.createdAt,
     },
@@ -410,7 +415,11 @@ function Journey({
     },
     { key: 'road', title: t('web.publicTrace.jRoad', 'On the road to market'), at: first(['DRIVER_DEPARTED'])?.createdAt },
     { key: 'delivered', title: t('web.publicTrace.jDelivered', 'Delivered'), at: first(['DRIVER_ARRIVED', 'DELIVERED', 'TRANSPORT_DELIVERED', 'RECEIPT_CONFIRMED'])?.createdAt },
-    { key: 'paid', title: t('web.publicTrace.jPaidSim', 'Payment released to the farmer (simulated)'), at: first(['SETTLED'])?.createdAt },
+    {
+      key: 'paid',
+      title: simulated ? t('web.publicTrace.jPaidSim', 'Payment released to the farmer (simulated)') : t('web.publicTrace.jPaid', 'Payment released to the farmer'),
+      at: first(['SETTLED'])?.createdAt,
+    },
   ];
   // Reached stops, plus the one that comes next unless the lot has closed. A
   // stop the sale skipped (the buyer collected it, so no road) is not shown.

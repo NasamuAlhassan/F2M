@@ -47,13 +47,14 @@ import type { SubjectKind } from './verification';
  * and Ghana's Data Protection Act, 2012 (Act 843) also has registration duties that
  * are the owner's to meet.
  */
-export const PRIVACY_VERSION = '2026-12.2';
+export const PRIVACY_VERSION = '2026-12.3';
 
 export const PRIVACY_NOTICE: string[] = [
   'Farm to Market keeps your name, phone number, region and mobile-money number, and what you list, buy, carry and are paid.',
   'It uses them to match and complete sales, to send you messages about them, and to settle problems.',
   'People you trade with see your name and, once a sale is paid for, your phone number. F2M staff see what they need to help you, and an inspector sent to check produce sees the names, phone numbers and pickup place.',
-  'A driver can choose to share their location during a delivery. F2M keeps only the latest position, and tells the buyer and farmer of that delivery how far away the driver is. It is deleted when the driver arrives, gives up the job or turns sharing off, or after six hours with no update.',
+  'A driver can share their location during a delivery, and on the driver page sharing starts when the produce is loaded. The driver can turn it off, and the buyer and farmer are then told it is off. F2M keeps only the latest position. The buyer and farmer of that delivery, and F2M staff, can see it on a map. It is deleted when the driver arrives, gives up the job or turns sharing off, or after six hours with no update.',
+  'The map comes from OpenFreeMap (using OpenStreetMap data), so OpenFreeMap learns which area you are looking at and your internet address.',
   'Photos of produce may be graded by an AI service, and voice notes may be turned into text by a speech service.',
   'You can ask for a copy of your data, or ask for your account to be deleted. Records of sales and money, including the mobile-money numbers payments went to, are kept after deletion.',
   'F2M never asks for your mobile-money PIN.',

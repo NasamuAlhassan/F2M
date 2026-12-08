@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import {
   api,
@@ -24,7 +24,8 @@ import {
   type VerificationLevel,
 } from '../api';
 import { VerificationBadge } from '../components/VerificationBadge';
-import { AppIcon } from '../components/engrave';
+import { LazyMap, type MapPoint } from '../components/LazyMap';
+import { AppIcon, Glyph } from '../components/engrave';
 import { ListCell, ListRow, ListSection, ListValueRow } from '../components/list';
 import { OfflineBar } from '../components/OfflineBar';
 import { SegmentedControl, pillItemCls } from '../components/SlidingPill';
@@ -42,6 +43,7 @@ import {
   useErrorText,
 } from '../components/ui';
 import { signOut, useAccount } from '../lib/session';
+import { useNowClock } from '../lib/time';
 import { useScrolled } from '../lib/useScrolled';
 
 /**
@@ -113,7 +115,7 @@ export function AdminPage() {
   );
 }
 
-type Tab = 'claims' | 'payments' | 'people' | 'inspections' | 'reports' | 'numbers';
+type Tab = 'claims' | 'payments' | 'people' | 'inspections' | 'reports' | 'trips' | 'numbers';
 
 function AdminDesk() {
   const [tab, setTab] = useState<Tab>('claims');
@@ -175,9 +177,9 @@ function AdminDesk() {
   return (
     <>
       <PageHeader title="Reviewer" summary="Claims, manual MoMo payments, who is verified, inspections, and reported problems." />
-      {/* Five labels with counts do not share a phone's width: there they keep their own size and the row scrolls. */}
-      <div className="-mx-[var(--gutter)] mb-6 overflow-x-auto px-[var(--gutter)] [scrollbar-width:none] md:mx-0 md:overflow-visible md:px-0">
-        <SegmentedControl watch={tab} className="max-md:w-max max-md:min-w-full max-md:auto-cols-auto" role="tablist" aria-label="Reviewer sections">
+      {/* Six labels with counts do not share a phone's width: there they stand in two rows, all in sight. */}
+      <div className="mb-6">
+        <SegmentedControl watch={tab} className="max-md:grid-flow-row max-md:grid-cols-3 max-md:rounded-[26px] max-md:[&>button]:px-1" role="tablist" aria-label="Reviewer sections">
           <button type="button" role="tab" aria-selected={tab === 'claims'} className={pillItemCls(tab === 'claims')} onClick={() => setTab('claims')}>
             Claims{nClaims ? ` (${nClaims})` : ''}
           </button>
@@ -193,7 +195,10 @@ function AdminDesk() {
           <button type="button" role="tab" aria-selected={tab === 'reports'} className={pillItemCls(tab === 'reports')} onClick={() => setTab('reports')}>
             Reports
           </button>
-          <button type="button" role="tab" aria-selected={tab === 'numbers'} className={pillItemCls(tab === 'numbers')} onClick={() => setTab('numbers')}>
+          <button type="button" role="tab" aria-selected={tab === 'trips'} className={pillItemCls(tab === 'trips')} onClick={() => setTab('trips')}>
+            Trips
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'numbers'} className={`${pillItemCls(tab === 'numbers')} max-md:col-span-full`} onClick={() => setTab('numbers')}>
             Numbers
           </button>
         </SegmentedControl>
@@ -209,11 +214,82 @@ function AdminDesk() {
         </>
       ) : tab === 'inspections' ? (
         <InspectionsTab query={inspections} />
+      ) : tab === 'trips' ? (
+        <TripsTab />
       ) : tab === 'numbers' ? (
         <NumbersTab />
       ) : (
         <ReportsTab />
       )}
+    </>
+  );
+}
+
+/* ── Trips ──────────────────────────────────────────────────────────────── */
+
+interface LiveTrip {
+  jobId: string;
+  jobCode: string;
+  contractId: string;
+  state: string;
+  towards: 'pickup' | 'dropoff';
+  crop: string;
+  quantityKg: number;
+  driver: { name: string; phone: string } | null;
+  position: { lat: number; lng: number; at: number } | null;
+  sharingStoppedAt: number | null;
+  distanceKm: number | null;
+}
+
+/** Past this with no new position, say so: the phone may be off, out of signal, or worse. */
+const QUIET_MIN = 5;
+
+/** Every delivery under way, and where each driver last was. */
+function TripsTab() {
+  const query = useQuery({ queryKey: ['admin', 'trips'], queryFn: () => api<{ trips: LiveTrip[] }>('/api/admin/trips'), refetchInterval: 15_000 });
+  const now = useNowClock();
+  const trips = query.data?.trips;
+  const points = useMemo<MapPoint[]>(
+    () => (trips ?? []).flatMap((x) => (x.position ? [{ id: x.jobId, kind: 'driver' as const, lat: x.position.lat, lng: x.position.lng, label: x.driver?.name ?? x.jobCode }] : [])),
+    [trips],
+  );
+  if (!trips) {
+    return <LoadGate isError={query.isError} error={query.error} retrying={query.isFetching} onRetry={() => void query.refetch()} label="the trips" />;
+  }
+  if (trips.length === 0) return <EmptyState icon={<Glyph name="route" />} title="No deliveries under way" body="A trip shows here once a driver has taken it." />;
+
+  const where = (x: LiveTrip) => {
+    if (!x.position) return x.sharingStoppedAt ? 'The driver switched location sharing off' : 'No position shared yet';
+    const mins = Math.max(0, Math.floor((now - x.position.at) / 60_000));
+    const far = x.distanceKm === null ? '' : `about ${Math.round(x.distanceKm)} km from the ${x.towards === 'pickup' ? 'farm' : 'buyer'}, `;
+    const age = mins < 1 ? 'just now' : `${mins} min ago`;
+    return `${far}seen ${age}${mins >= QUIET_MIN ? ' (gone quiet)' : ''}`;
+  };
+
+  return (
+    <>
+      {points.length > 0 && (
+        <div className="certificate mb-4 overflow-hidden p-2">
+          <LazyMap points={points} loading="Loading the map" label="Map of drivers on the road" failed="The map could not be drawn just now." twoFingers="Use two fingers to move the map" />
+        </div>
+      )}
+      <ListSection header="Deliveries under way">
+        {trips.map((x) => (
+          <ListCell key={x.jobId}>
+            <p className="text-body font-semibold text-[var(--label)]">
+              {x.driver?.name ?? 'No driver named'} · {x.quantityKg.toLocaleString('en-GH')} kg {x.crop.toLowerCase().replace(/_/g, ' ')}
+            </p>
+            <p className="text-footnote text-[var(--label-secondary)]">
+              {x.jobCode} · {x.towards === 'pickup' ? 'going to collect' : 'delivering'} · {where(x)}
+            </p>
+            {x.driver && (
+              <a className="inline-flex min-h-11 items-center text-subhead font-semibold text-[var(--tint)] underline underline-offset-4" href={`tel:${x.driver.phone}`}>
+                Call {x.driver.phone}
+              </a>
+            )}
+          </ListCell>
+        ))}
+      </ListSection>
     </>
   );
 }

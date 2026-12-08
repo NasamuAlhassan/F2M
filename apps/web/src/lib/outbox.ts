@@ -1,3 +1,4 @@
+import { finishSharing, startSharing } from './locationShare';
 import type { QueryClient } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 import { api, ApiError } from '../api';
@@ -141,6 +142,14 @@ onBeforeSignOut(() => Promise.race([flushOutbox(), new Promise((resolve) => setT
 export class NeedsSignal extends Error {}
 
 export async function sendDriverStep(jobId: string, contractId: string, step: DriverStep): Promise<'sent' | 'queued'> {
+  const outcome = await deliver(jobId, contractId, step);
+  // The trip is shared from loading to arrival; the driver can switch it off in between.
+  if (step === 'loaded') startSharing(jobId);
+  else if (step === 'arrived') finishSharing(jobId);
+  return outcome;
+}
+
+async function deliver(jobId: string, contractId: string, step: DriverStep): Promise<'sent' | 'queued'> {
   const path = `/api/jobs/${jobId}/${DRIVER_PATH[step]}`;
   const later = () => {
     if (step === 'loaded') throw new NeedsSignal();

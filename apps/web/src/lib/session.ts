@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { timeoutSignal, type Role } from '../api';
 import { normalizeGh } from './phone';
+import { keepSimSession, simSession } from './sim';
 import { getSupabase, hasStoredSession, onAuthChange, requireSupabase } from './supabase';
 
 /**
@@ -63,6 +64,8 @@ export function toE164(raw: string): string {
 }
 
 export async function accessToken(): Promise<string | null> {
+  const sim = simSession();
+  if (sim) return sim.token;
   // No saved login: nothing to load, and the visitor never downloads the library.
   if (!hasStoredSession()) return null;
   const supabase = await getSupabase();
@@ -260,5 +263,6 @@ export async function signOut(): Promise<void> {
   if (!hasStoredSession()) return;
   // A task that fails (no signal) must not keep the person signed in.
   await Promise.allSettled([...beforeSignOut].map((task) => task()));
+  if (simSession()) return keepSimSession(null);
   await (await getSupabase())?.auth.signOut();
 }

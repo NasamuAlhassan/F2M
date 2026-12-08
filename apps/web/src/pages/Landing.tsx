@@ -484,6 +484,7 @@ function WhoItIsFor() {
 
 function Why() {
   const { t } = useT();
+  const payments = usePublicConfig()?.payments;
   return (
     <Reveal className="bg-[var(--landing-dark)]">
       <div className={`${sectionPad} max-w-[820px]`}>
@@ -495,10 +496,17 @@ function Why() {
           )}
         </p>
         <p className={`mt-5 text-[var(--landing-dark-secondary)] ${introCls}`}>
-          {t(
-            'web.landing.why2',
-            'F2M lets them see it. It is an early prototype: we are testing it with a small group of farmers, buyers and drivers, and payments are simulated for now.',
-          )}
+          {payments === 'mock'
+            ? t(
+                'web.landing.why2',
+                'F2M lets them see it. It is an early prototype: we are testing it with a small group of farmers, buyers and drivers, and payments are simulated for now.',
+              )
+            : payments === 'manual'
+              ? t(
+                  'web.landing.why2Pilot',
+                  'F2M lets them see it. It is an early pilot: we are testing it with a small group of farmers, buyers and drivers, and payments are made by mobile money and checked by hand.',
+                )
+              : t('web.landing.why2Plain', 'F2M lets them see it. We are testing it with a small group of farmers, buyers and drivers.')}
         </p>
       </div>
     </Reveal>
@@ -583,6 +591,7 @@ function Languages() {
 
 function Footer() {
   const { t } = useT();
+  const payments = usePublicConfig()?.payments;
   const { role, pending } = useVisitor();
   const phoneOn = usePhoneOn();
   // 12px #6E6E73 text (4.66) and #1D1D1F links (15.46) on #F5F5F7, as apple.com's footer.
@@ -647,7 +656,8 @@ function Footer() {
         </div>
         {/* The honest note stays visible (PRODUCT.md). */}
         <p className="mt-3">
-          {t('web.landing.prototype', 'Prototype. Payments are simulated and no real money moves.')} © {new Date().getFullYear()} Farm to Market
+          {payments === 'mock' && t('web.landing.prototype', 'Prototype. Payments are simulated and no real money moves.')}
+          {payments === 'manual' && t('web.landing.pilot', 'Pilot. Payments are made by mobile money and checked by hand.')} © {new Date().getFullYear()} Farm to Market
         </p>
       </div>
     </footer>

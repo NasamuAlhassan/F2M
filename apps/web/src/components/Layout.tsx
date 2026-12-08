@@ -17,11 +17,11 @@ import { ListCell, ListRow, ListSection, ListValueRow, PageChromeContext, Switch
 import { OfferAgreedHost } from './OfferThread';
 import { OfflineBar } from './OfflineBar';
 import { OutboxBar } from './OutboxBar';
+import { useMoneyLine } from './publicConfig';
 import { SheetFrame } from './Sheets';
 import { SkipLink } from './SkipLink';
 import { pillItemCls, SlidingPillGroup } from './SlidingPill';
 import { ThemeChooser } from './ThemeSwitch';
-import { SharingBar } from './Tracking';
 import { BusyLabel, btnGhostCls, EmptyState, iconBtnCls, quietBtnCls, searchInputCls, Skeleton } from './ui';
 
 /* ── The app chrome (D-060, DESIGN.md "App chrome") ─────────────
@@ -646,6 +646,7 @@ function ShellNotes({
   className?: string;
 }) {
   const { t, tn } = useT();
+  const moneyLine = useMoneyLine();
   const bits: ReactNode[] = [];
   if (live)
     bits.push(
@@ -659,7 +660,7 @@ function ShellNotes({
   return (
     <div className={`text-footnote text-[var(--label-secondary)] ${center ? 'text-center' : ''} ${className}`}>
       {bits.length > 0 && <p className={`flex flex-wrap items-center gap-x-3 gap-y-1 ${center ? 'justify-center' : ''}`}>{bits}</p>}
-      <p className="mt-1">{t('web.footer.prototype', 'Prototype · all payments are simulated')}</p>
+      {moneyLine && <p className="mt-1">{moneyLine}</p>}
     </div>
   );
 }
@@ -909,7 +910,6 @@ export function Layout({ role: routeRole }: { role?: Role }) {
       </header>
 
       <OfflineBar />
-      <SharingBar />
       <OutboxBar />
 
       <main

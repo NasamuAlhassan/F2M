@@ -5,6 +5,7 @@ import { useScrolled } from '../lib/useScrolled';
 import { AppIcon } from './engrave';
 import { LangSwitch } from './LangSwitch';
 import { OfflineBar } from './OfflineBar';
+import { useMoneyLine } from './publicConfig';
 import { SkipLink } from './SkipLink';
 import { ThemeToggle } from './ThemeSwitch';
 import { pillSolidCls } from './ui';
@@ -18,6 +19,7 @@ import { pillSolidCls } from './ui';
  */
 export function PublicShell() {
   const { t } = useT();
+  const moneyLine = useMoneyLine();
   const { pathname, search } = useLocation();
   const scrolled = useScrolled();
   // Name the browser tab for this page, as Layout does for signed-in pages.
@@ -58,7 +60,7 @@ export function PublicShell() {
       </main>
       {/* The honest note stays on every page (PRODUCT.md): a footnote block, not a bar. */}
       <footer className="px-gutter pb-[max(2rem,env(safe-area-inset-bottom))] pt-4 text-center text-footnote text-[var(--label-secondary)]">
-        {t('web.footer.prototype', 'Prototype · all payments are simulated')}
+        {moneyLine}
       </footer>
     </div>
   );

@@ -659,6 +659,8 @@ export const deliveryJobs = f2m.table(
     driverLat: doublePrecision('driver_lat'),
     driverLng: doublePrecision('driver_lng'),
     driverSeenAt: bigint('driver_seen_at', { mode: 'number' }),
+    // Set when the driver turns sharing off mid-trip, so the others can be told.
+    driverStoppedAt: bigint('driver_stopped_at', { mode: 'number' }),
     state: text('state', { enum: DELIVERY_JOB_STATES }).notNull().default('REQUESTED'),
     fundingAttempts: bigint('funding_attempts', { mode: 'number' }).notNull().default(0),
     assignedAt: bigint('assigned_at', { mode: 'number' }),
