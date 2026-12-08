@@ -58,8 +58,11 @@ delivered, other), a note, and a proposed deduction (≤ what is still held).
 - **Refused:** the undisputed part is paid now. The disputed part waits for an
   F2M reviewer, who decides the deduction (from 0 up to the buyer's proposal).
 - **Every claim is listed for F2M review**, including accepted ones (an audit).
-  The reviewer screen is Phase 4's admin. Until then the decision is made
-  through a simulator-only route (`POST /api/dev/claims/:id/resolve`).
+  F2M's reviewers (the logins in `ADMIN_USER_IDS`) work the queue at
+  `GET /api/admin/claims` and decide with `POST /api/admin/claims/:id/resolve`
+  `{deduction, note}`; the note is required and the decision is signed with the
+  reviewer's phone. A screen for it is still to build. On the simulator,
+  `POST /api/dev/claims/:id/resolve` does the same without a login.
 
 ## Quality, four kinds (vision §12)
 
@@ -67,7 +70,7 @@ The order record keeps them apart:
 
 - **declared:** the listing's declared grade, from the farmer;
 - **AI-assessed:** the grading at pickup, with confidence and reasons;
-- **inspected:** an independent inspector, Phase 4;
+- **inspected:** an independent inspector (`docs/PILOT.md`, Independent inspectors);
 - **buyer-confirmed:** received with no claim, or a claim about quality.
 
 ## Driver milestones (vision §10.4)

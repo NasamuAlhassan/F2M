@@ -51,7 +51,7 @@ seconds, and pages refresh on their own, so allow a moment between steps.
 **Shortcuts only the simulator has** (no button yet; ask Claude to run them):
 skipping ahead in time, for example past the 24-hour receipt window
 (`POST /api/dev/sweep` with a later `now`), and settling a claim, which is the
-reviewer's job in Phase 4 (`POST /api/dev/claims/:id/resolve`).
+reviewer's job (`POST /api/dev/claims/:id/resolve` here; `/api/admin/claims` for a real reviewer).
 
 ## What is real and what is simulated
 

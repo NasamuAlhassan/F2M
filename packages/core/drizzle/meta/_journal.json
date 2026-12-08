@@ -8,6 +8,90 @@
       "when": 1794683379064,
       "tag": "0000_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796088647061,
+      "tag": "0001_quality_declared",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796653527200,
+      "tag": "0002_platform_fee",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796654066726,
+      "tag": "0003_verifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796654900972,
+      "tag": "0004_ratings",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796721496086,
+      "tag": "0005_support_cases",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796721914308,
+      "tag": "0006_privacy",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796722775643,
+      "tag": "0007_refund_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796723678144,
+      "tag": "0008_inspections",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796725718602,
+      "tag": "0009_inspection_appeals",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796731139332,
+      "tag": "0010_driver_strikes",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796734235326,
+      "tag": "0011_driver_location",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796739156573,
+      "tag": "0012_sharing_stopped",
+      "breakpoints": true
     }
   ]
 }

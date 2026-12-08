@@ -1,14 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, dateTime, ghs } from '../api';
+import { api, cropWord, dateTime, ghs, sellerName } from '../api';
+import { useT, type Translate } from '../lib/i18n';
+import { formatMsisdn } from '../lib/phone';
 import { Glyph } from './engrave';
-import { useDialog } from './Modal';
-import { btnCls, btnGhostCls, BusyLabel, hitAreaCls, plateBtnCls, Stat, StateBadge, textLinkCls } from './ui';
+import { MoneyState, type MoneyStateKind } from './MoneyState';
+import { SheetFrame } from './Sheets';
+import { btnGhostCls, btnTintedCls, BusyLabel, pillCls, pushNav, Skeleton, StateBadge } from './ui';
 
-// The AI Intent & Auto-Matching Engine's shared pieces, in the Trade
-// Instrument world: a match arrives as an advice note under a gold plate.
+// The matching pieces on the buyer's Orders page: a match arrives as a status
+// card, and a sheet shows what the farmer's phone gets.
 
 export interface FeedLot {
   lotCode: string;
@@ -19,6 +21,8 @@ export interface FeedLot {
   readyDate: number;
   farmerName: string | null;
   createdAt: number;
+  /** False for a lot listed without a grade (a short voice listing): show "Not yet graded". */
+  qualityDeclared?: boolean;
 }
 export interface FeedDemand {
   commodityName: string;
@@ -63,37 +67,88 @@ export interface AlertPreview {
   callStatus: string | null;
 }
 
-/** Engraved score gauge — ink track, gold arc, engraved figure. */
+/**
+ * Where a match's money is, by the deal's state. Nothing is taken while the
+ * farmer has not answered, so an offered match shows no money state at all.
+ */
+function moneyOf(state: string): MoneyStateKind | null {
+  switch (state) {
+    case 'FUNDS_HELD':
+    case 'PICKUP_CONFIRMED':
+    case 'GRADED':
+    case 'CLAIMED':
+    case 'RECEIVED':
+    case 'DISPUTED':
+      return 'held';
+    case 'SETTLED':
+      return 'paid';
+    case 'CANCELLED_REFUNDED':
+      return 'refunded';
+    case 'DECLINED':
+    case 'EXPIRED':
+    case 'CANCELLED':
+    case 'FUNDING_FAILED':
+      return 'cancelled';
+    default:
+      return null;
+  }
+}
+
+function TermLine({ label, value, money }: { label: string; value: string; money?: boolean }) {
+  return (
+    <span className="text-subhead">
+      <span className="mr-1.5 text-[var(--label-secondary)]">{label}</span>
+      <span className={`serial text-[var(--label)] ${money ? '' : 'font-normal'}`}>{value}</span>
+    </span>
+  );
+}
+
+/** "Held only if they accept: GHS 900", or the money's real state once the deal moves. */
+function HoldLine({ match, t, code }: { match: FeedMatch; t: Translate; code: string }) {
+  const kind = moneyOf(match.state);
+  if (kind) {
+    return (
+      <MoneyState
+        state={kind}
+        amount={match.holdAmount}
+        label={kind === 'held' ? t('web.engine.heldForFarmer', 'Held for the farmer') : undefined}
+      />
+    );
+  }
+  return <TermLine label={t('web.engine.heldIf', 'held only if they accept')} value={ghs(match.holdAmount, code)} money />;
+}
+
+/** The fit gauge: a neutral ring with the figure in the middle (the words carry it; the ring only shows it). */
 export function ScoreRing({ pct }: { pct: number }) {
+  const { t } = useT();
   const r = 30;
   const c = 2 * Math.PI * r;
   return (
-    <div className="relative h-20 w-20 flex-shrink-0">
-      <svg viewBox="0 0 72 72" className="h-full w-full -rotate-90">
-        <circle cx="36" cy="36" r={r} fill="none" stroke="var(--ink-2)" strokeWidth="2" />
-        <circle cx="36" cy="36" r={r - 4.5} fill="none" stroke="var(--ink-2)" strokeWidth="0.75" />
+    <div className="relative h-[72px] w-[72px] flex-shrink-0">
+      <svg viewBox="0 0 72 72" className="h-full w-full -rotate-90" aria-hidden="true">
+        <circle cx="36" cy="36" r={r} fill="none" stroke="var(--fill-strong)" strokeWidth="5" />
         <circle
           cx="36"
           cy="36"
           r={r}
           fill="none"
-          stroke="var(--gold-deep)"
-          strokeWidth="3.5"
-          strokeLinecap="butt"
+          stroke="var(--label)"
+          strokeWidth="5"
+          strokeLinecap="round"
           strokeDasharray={c}
           strokeDashoffset={c * (1 - pct / 100)}
           className="transition-[stroke-dashoffset] duration-[var(--dur-slow)] motion-reduce:transition-none"
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="display text-lg font-semibold leading-none text-[var(--ink)]">{pct}%</span>
-        <span className="smallcaps text-[11px] text-[var(--ink-6)]">match</span>
+        <span className="serial text-headline leading-none text-[var(--label)]">{pct}%</span>
+        <span className="text-caption1 text-[var(--label-secondary)]">{t('web.engine.fit', 'fit')}</span>
       </div>
     </div>
   );
 }
 
-/** The advice of match — the engine's find, presented as a sealed notice. */
+/** A match on one of the buyer's orders: a status card near the top of Orders. */
 export function MatchBanner({
   match,
   simulateEnabled,
@@ -107,68 +162,83 @@ export function MatchBanner({
   onSimulate: () => void;
   simulating: boolean;
 }) {
+  const { t, code } = useT();
+  const farmer = sellerName(match.farmerName, t);
+  const headingId = `match-${match.contractId}`;
   return (
-    <div className="certificate seal-land mb-4 overflow-hidden bg-[var(--gold-wash)]">
-      <div className="flex items-center gap-2 bg-[var(--gold)] px-5 py-2 text-[var(--ink)]">
-        <span className="ember inline-block h-2 w-2 rounded-full bg-[var(--ink)]" />
-        <span className="display text-xs font-semibold tracking-[0.18em]">ADVICE OF MATCH</span>
-        <span className="serial ml-auto text-[11px]">{dateTime(match.createdAt)}</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-5 px-5 py-4">
+    <section aria-labelledby={headingId} className="certificate mb-8 p-4 sm:p-5">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-footnote text-[var(--label-secondary)]">
+        <span aria-hidden className="ember inline-block h-1.5 w-1.5 rounded-full bg-[var(--orange)]" />
+        <span className="font-semibold text-[var(--label)]">{t('web.engine.bannerTitle', 'A farmer’s lot fits your order')}</span>
+        <span className="serial ml-auto font-normal">{dateTime(match.createdAt, code)}</span>
+      </p>
+      <div className="mt-3 flex flex-wrap items-start gap-4">
         {match.scorePct !== null && <ScoreRing pct={match.scorePct} />}
-        <div className="min-w-52 flex-1">
-          <p className="text-lg font-bold leading-tight text-[var(--ink)]">
-            {match.quantityKg}kg {match.commodityName}
-          </p>
-          <p className="text-sm text-[var(--ink-6)]">
-            from {match.farmerName ?? 'farmer'} <span className="serial text-xs">({match.lotCode})</span>
-          </p>
-          <div className="mt-2.5 flex flex-wrap gap-x-6 gap-y-1.5">
-            <TermLine label="up to" value={`${ghs(match.bestPricePerKg)}/kg`} />
-            <TermLine label="escrow hold" value={ghs(match.holdAmount)} />
-            {match.distanceKm !== null && <TermLine label="route" value={`≈ ${match.distanceKm} km`} />}
-            {match.logisticsEstimate !== null && <TermLine label="logistics est." value={ghs(match.logisticsEstimate)} />}
+        <div className="min-w-0 flex-1 basis-56">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h2 id={headingId} className="text-title2 text-[var(--label)]">
+                {t('web.engine.qtyCrop', '{kg} kg {crop}', { kg: match.quantityKg, crop: cropWord(match.commodityName, code) })}
+              </h2>
+              <p className="text-subhead text-[var(--label-secondary)]">{t('web.engine.from', 'from {farmer}', { farmer })}</p>
+            </div>
+            <StateBadge state={match.state} />
           </div>
-        </div>
-        <div className="flex flex-col items-end gap-2">
-          <StateBadge state={match.state} />
-          <div className="flex flex-wrap justify-end gap-2">
-            {match.state === 'OFFERED' && simulateEnabled && (
-              <button type="button" className={btnCls} onClick={onSimulate} disabled={simulating} aria-busy={simulating || undefined}>
-                <BusyLabel busy={simulating} label="Accept Contract" busyLabel="Accepting…" />
-              </button>
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5">
+            <TermLine
+              label={t('web.engine.upTo', 'up to')}
+              value={t('web.engine.perKg', '{price} per kg', { price: ghs(match.bestPricePerKg, code) })}
+              money
+            />
+            <HoldLine match={match} t={t} code={code} />
+            {match.distanceKm !== null && (
+              <TermLine label={t('web.engine.distance', 'distance')} value={t('web.engine.km', 'about {km} km', { km: match.distanceKm })} />
             )}
-            <button type="button" className={btnGhostCls} onClick={onPreview}>
-              Voice & SMS
-            </button>
+            {match.logisticsEstimate !== null && (
+              <TermLine label={t('web.engine.transport', 'transport, about')} value={ghs(match.logisticsEstimate, code)} money />
+            )}
           </div>
-          {match.state === 'OFFERED' && (
-            <p className="text-right text-[11px] text-[var(--ink-6)]">
-              {simulateEnabled ? 'demo: plays the farmer pressing 1 on the IVR call' : 'awaiting farmer acceptance (SMS + voice sent)'}
-            </p>
-          )}
-          <Link
-            viewTransition to={`/deals/${match.contractId}`}
-            className={`${textLinkCls} ${hitAreaCls} text-xs font-semibold text-[var(--ink)] hover:text-[var(--gold-deep)]`}
-          >
-            View Contract
-          </Link>
         </div>
       </div>
-    </div>
+      {match.state === 'OFFERED' && (
+        <p className="mt-3 text-body leading-relaxed text-[var(--label)]">
+          {simulateEnabled
+            ? t('web.engine.demoNote', 'Demo: plays the farmer pressing 1 on the call.')
+            : t('web.engine.waitingNote', 'Waiting for the farmer. They got a text and a call.')}
+        </p>
+      )}
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        {match.state === 'OFFERED' && simulateEnabled && (
+          <button
+            type="button"
+            className={btnTintedCls}
+            onClick={() => {
+              if (!simulating) onSimulate();
+            }}
+            aria-disabled={simulating || undefined}
+            aria-busy={simulating || undefined}
+          >
+            <BusyLabel busy={simulating} label={t('web.engine.demoYes', 'Play the farmer’s yes')} busyLabel={t('web.engine.demoYesBusy', 'Answering…')} />
+          </button>
+        )}
+        <button type="button" className={btnGhostCls} onClick={onPreview} aria-haspopup="dialog">
+          {t('web.engine.whatTheyGet', 'What the farmer hears')}
+        </button>
+        <Link
+          viewTransition
+          onClick={pushNav}
+          to={`/deals/${match.contractId}`}
+          className="inline-flex min-h-11 items-center gap-0.5 px-1 text-body text-[var(--tint)] transition-opacity active:opacity-50"
+        >
+          {t('web.engine.openSale', 'Open the sale')}
+          <Glyph name="chevronRight" strokeWidth={2} className="h-3.5 w-3.5" />
+        </Link>
+      </div>
+    </section>
   );
 }
 
-function TermLine({ label, value }: { label: string; value: string }) {
-  return (
-    <span className="text-sm">
-      <span className="smallcaps mr-1.5 text-[var(--ink-6)]">{label}</span>
-      <span className="serial font-bold text-[var(--ink)]">{value}</span>
-    </span>
-  );
-}
-
-/** Quieter ledger row for earlier matches below the notice. */
+/** Quieter row for earlier matches below the card. */
 export function MatchRow({
   match,
   simulateEnabled,
@@ -182,128 +252,161 @@ export function MatchRow({
   onSimulate: () => void;
   simulating: boolean;
 }) {
+  const { t, code } = useT();
+  const farmer = sellerName(match.farmerName, t);
   return (
-    <div className="mb-0 flex flex-wrap items-center gap-4 border-b border-[var(--ink-2)] py-3 last:border-b-0">
-      {match.scorePct !== null && <Stat value={`${match.scorePct}%`} caption="match" accent />}
-      <div className="min-w-48 flex-1">
-        <p className="text-sm font-bold text-[var(--ink)]">
-          {match.quantityKg}kg {match.commodityName}
-          <span className="serial ml-2 text-[11px] font-normal text-[var(--ink-6)]">{match.lotCode}</span>
-        </p>
-        <p className="text-xs text-[var(--ink-6)]">
-          {match.farmerName ?? 'farmer'} · up to <span className="serial font-bold">{ghs(match.bestPricePerKg)}/kg</span> ·
-          hold <span className="serial font-bold">{ghs(match.holdAmount)}</span>
-          {match.distanceKm !== null && <> · ≈ {match.distanceKm} km</>}
-          {match.logisticsEstimate !== null && <> · logistics {ghs(match.logisticsEstimate)}</>}
-        </p>
+    <div className="relative py-3 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-px after:bg-[var(--separator)] last:after:hidden">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 basis-48">
+          <p className="text-headline text-[var(--label)]">
+            {t('web.engine.qtyCrop', '{kg} kg {crop}', { kg: match.quantityKg, crop: cropWord(match.commodityName, code) })}
+            {match.scorePct !== null && (
+              <span className="ml-2 text-subhead font-normal text-[var(--label-secondary)]">
+                {t('web.engine.fitPct', '{pct}% fit', { pct: match.scorePct })}
+              </span>
+            )}
+          </p>
+          <p className="text-subhead text-[var(--label-secondary)]">
+            {farmer} · {t('web.engine.upToLine', 'up to {price} per kg', { price: ghs(match.bestPricePerKg, code) })}
+            {match.distanceKm !== null && <> · {t('web.engine.km', 'about {km} km', { km: match.distanceKm })}</>}
+            {match.logisticsEstimate !== null && (
+              <> · {t('web.engine.transportLine', 'transport about {price}', { price: ghs(match.logisticsEstimate, code) })}</>
+            )}
+          </p>
+        </div>
+        <StateBadge state={match.state} />
       </div>
-      <StateBadge state={match.state} />
-      {match.state === 'OFFERED' && simulateEnabled && (
-        <button type="button" className={btnCls} onClick={onSimulate} disabled={simulating} aria-busy={simulating || undefined}>
-          <BusyLabel busy={simulating} label="Accept Contract" busyLabel="Accepting…" />
+      <div className="mt-1.5">
+        <HoldLine match={match} t={t} code={code} />
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {match.state === 'OFFERED' && simulateEnabled && (
+          <button
+            type="button"
+            className={pillCls}
+            onClick={() => {
+              if (!simulating) onSimulate();
+            }}
+            aria-disabled={simulating || undefined}
+            aria-busy={simulating || undefined}
+          >
+            <BusyLabel busy={simulating} label={t('web.engine.demoYes', 'Play the farmer’s yes')} busyLabel={t('web.engine.demoYesBusy', 'Answering…')} />
+          </button>
+        )}
+        <button type="button" className={pillCls} onClick={onPreview} aria-haspopup="dialog">
+          {t('web.engine.whatTheyGet', 'What the farmer hears')}
         </button>
-      )}
-      <button type="button" className={btnGhostCls} onClick={onPreview}>
-        Voice & SMS
-      </button>
-      <Link viewTransition to={`/deals/${match.contractId}`} className={`${textLinkCls} ${hitAreaCls} text-sm font-semibold text-[var(--gold-deep)]`}>
-        Contract
-      </Link>
+        <Link
+          viewTransition
+          onClick={pushNav}
+          to={`/deals/${match.contractId}`}
+          className="inline-flex min-h-11 items-center gap-0.5 px-1 text-subhead text-[var(--tint)] transition-opacity active:opacity-50"
+        >
+          {t('web.engine.openSaleShort', 'Open the sale')}
+          <Glyph name="chevronRight" strokeWidth={2} className="h-3 w-3" />
+        </Link>
+      </div>
     </div>
   );
 }
 
+const langChipCls =
+  'inline-flex min-h-11 items-center rounded-full bg-[var(--fill)] px-3.5 text-subhead font-medium text-[var(--label)] transition-[background-color,scale] hover:bg-[var(--fill-strong)] active:bg-[var(--fill-strong)] motion-safe:active:scale-[0.97] lg:pointer-fine:min-h-[34px]';
+const langChipOnCls =
+  'inline-flex min-h-11 items-center rounded-full bg-[var(--tint-wash)] px-3.5 text-subhead font-semibold text-[var(--tint-strong)] transition-[background-color,scale] motion-safe:active:scale-[0.97] lg:pointer-fine:min-h-[34px]';
+const keyCapCls = 'stamp inline-flex min-w-6 items-center justify-center bg-[var(--fill)] px-2 py-0.5 text-[var(--label)]';
+
+/** What the farmer's phone gets for a match: the text message and the call, in their language (simulated). */
 export function SimulationDrawer({ contractId, onClose }: { contractId: string; onClose: () => void }) {
+  const { t } = useT();
   const [locale, setLocale] = useState('tw');
-  const { panelRef, trapTab } = useDialog<HTMLElement>(onClose);
-  const titleId = useId();
-  const { data } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: ['alert-preview', contractId, locale],
     queryFn: () => api<AlertPreview>(`/api/engine/alert-preview?contractId=${contractId}&locale=${locale}`),
   });
+  const farmer = data ? sellerName(data.farmerName, t) : t('web.engine.theFarmer', 'The farmer');
 
-  // Portalled to document.body: useDialog makes #root inert while open.
-  return createPortal(
-    <div className="fixed inset-0 z-30" onClick={onClose}>
-      <div className="scrim-in absolute inset-0 bg-[var(--ink)]/70" />
-      <aside
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        className="drawer-in absolute right-0 top-0 h-full w-full max-w-md overflow-y-auto overscroll-contain border-l border-[var(--ink-7)] bg-[var(--paper)] outline-none"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={trapTab}
-      >
-        <div className="plate on-dark flex items-center justify-between gap-4 px-5 py-5">
-          <div>
-            <h2 id={titleId} className="headline text-2xl">
-              What the farmer's phone receives
-            </h2>
-            <p className="mt-1 text-sm text-[var(--ink-2)]">Calls and text messages, simulated</p>
-          </div>
-          <button type="button" className={plateBtnCls} onClick={onClose}>
-            Close
+  return (
+    <SheetFrame title={t('web.engine.drawerTitle', 'What the farmer’s phone gets')} onClose={onClose} surface="grouped" swipeToDismiss>
+      <p className="mb-1 px-1 text-footnote text-[var(--label-secondary)]">{t('web.engine.drawerSub', 'Calls and text messages, simulated')}</p>
+      <p className="mb-4 px-1 text-body leading-relaxed text-[var(--label)]">
+        {data?.farmerPhone
+          ? t('web.engine.drawerLead', 'When we find this match, {farmer} on {phone} hears about it at once:', {
+              farmer,
+              phone: formatMsisdn(data.farmerPhone),
+            })
+          : t('web.engine.drawerLeadNoPhone', 'When we find this match, {farmer} hears about it at once:', { farmer })}
+      </p>
+
+      <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label={t('web.engine.language', 'Language')}>
+        {(data?.locales ?? [{ code: 'tw', label: 'Twi' }]).map((l) => (
+          <button
+            key={l.code}
+            type="button"
+            aria-pressed={locale === l.code}
+            className={locale === l.code ? langChipOnCls : langChipCls}
+            onClick={() => setLocale(l.code)}
+          >
+            {l.label}
           </button>
+        ))}
+      </div>
+
+      {data?.reviewNote && (
+        <p className="mb-4 flex items-start gap-2.5 rounded-notice bg-[var(--orange-wash)] px-4 py-3 text-subhead text-[var(--label)]">
+          <span
+            aria-hidden
+            className="mt-0.5 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--orange)] text-[12px] font-bold leading-none text-[var(--on-hue)]"
+          >
+            !
+          </span>
+          {t('web.engine.machineNote', 'Machine translation. Native speakers are still checking it.')}
+        </p>
+      )}
+
+      {!data && !isError ? (
+        <div className="certificate p-4">
+          <Skeleton lines={4} label={t('web.engine.loadingPreview', 'Loading what the farmer gets')} />
         </div>
+      ) : !data ? (
+        <p role="status" className="px-1 text-subhead text-[var(--label)]">
+          {t('web.engine.previewFailed', 'We could not load the messages. Close this and try again.')}
+        </p>
+      ) : (
+        <>
+          <section className="mb-6">
+            <h3 className="flex flex-wrap items-center gap-2 px-4 pb-2 text-footnote text-[var(--label-secondary)]">
+              <Glyph name="sms" className="h-4 w-4" /> {t('web.engine.sms', 'Text message')}
+              {data.smsStatus && <StateBadge state={data.smsStatus} />}
+            </h3>
+            <div className="certificate p-4 text-callout leading-relaxed text-[var(--label)]">{data.sms}</div>
+          </section>
 
-        <div className="p-5">
-          <p className="mb-4 text-sm text-[var(--ink-6)]">
-            When the engine finds this match, {data?.farmerName ?? 'the farmer'}{' '}
-            <span className="serial text-xs text-[var(--ink-6)]">{data?.farmerPhone}</span> is alerted instantly:
-          </p>
-
-          <div className="mb-4 flex flex-wrap border border-[var(--ink-3)]">
-            {(data?.locales ?? [{ code: 'tw', label: 'Twi' }]).map((l) => (
-              <button
-                key={l.code}
-                type="button"
-                aria-pressed={locale === l.code}
-                className={`smallcaps min-h-11 min-w-[72px] flex-1 py-1.5 transition-colors lg:min-h-9 ${
-                  locale === l.code
-                    ? 'bg-[var(--forest)] text-[var(--paper)]'
-                    : 'bg-[var(--paper-lift)] text-[var(--ink-6)] hover:bg-[var(--paper)] hover:text-[var(--ink)] active:bg-[var(--paper-deep)]'
-                }`}
-                onClick={() => setLocale(l.code)}
-              >
-                {l.label}
-              </button>
-            ))}
-          </div>
-
-          {data?.reviewNote && (
-            <p className="stamp mb-4 px-3 py-2 text-[11px] normal-case tracking-normal text-[var(--gold-deep)]">
-              Machine translation. Native speakers are still checking it.
+          <section>
+            <h3 className="flex flex-wrap items-center gap-2 px-4 pb-2 text-footnote text-[var(--label-secondary)]">
+              <Glyph name="phone" className="h-4 w-4" /> {t('web.engine.call', 'Automatic phone call')}
+              {data.callStatus && <StateBadge state={data.callStatus} />}
+            </h3>
+            <ol className="certificate overflow-hidden">
+              {data.voice.map((line, i) => (
+                <li
+                  key={i}
+                  className="relative flex items-start gap-3 px-4 py-3 text-callout text-[var(--label)] after:absolute after:bottom-0 after:left-[52px] after:right-0 after:h-px after:bg-[var(--separator)] last:after:hidden"
+                >
+                  <Glyph name="speak" className="mt-0.5 h-5 w-5 flex-shrink-0 text-[var(--label-secondary)]" />
+                  {line}
+                </li>
+              ))}
+            </ol>
+            <p className="flex flex-wrap items-center gap-2 px-4 pt-2 text-footnote text-[var(--label-secondary)]">
+              <span className={keyCapCls}>1</span>
+              {t('web.engine.press1', 'accept')}
+              <span className={`${keyCapCls} ml-2`}>2</span>
+              {t('web.engine.press2', 'decline')}
             </p>
-          )}
-
-          <p className="smallcaps mb-1.5 flex items-center gap-2 text-[var(--ink-6)]">
-            <Glyph name="sms" className="h-3.5 w-3.5" /> SMS {data?.smsStatus && <StateBadge state={data.smsStatus} />}
-          </p>
-          <div className="certificate mb-5 bg-[var(--paper-lift)] p-3.5 text-sm leading-relaxed text-[var(--ink)]">
-            {data?.sms ?? '…'}
-          </div>
-
-          <p className="smallcaps mb-1.5 flex items-center gap-2 text-[var(--ink-6)]">
-            <Glyph name="phone" className="h-3.5 w-3.5" /> Automated IVR call{' '}
-            {data?.callStatus && <StateBadge state={data.callStatus} />}
-          </p>
-          <div className="space-y-2">
-            {(data?.voice ?? []).map((line, i) => (
-              <div key={i} className="flex items-start gap-2.5 border border-[var(--gold)] bg-[var(--gold-wash)] px-3.5 py-3 text-sm text-[var(--ink)]">
-                <Glyph name="speak" className="mt-0.5 h-4 w-4 flex-shrink-0 text-[var(--gold-deep)]" />
-                {line}
-              </div>
-            ))}
-            <div className="flex items-center gap-2 pl-1 text-xs text-[var(--ink-6)]">
-              <span className="stamp px-1.5 py-0.5 text-[11px] text-[var(--ink)]">1</span> accept
-              <span className="stamp ml-2 px-1.5 py-0.5 text-[11px] text-[var(--ink)]">2</span> decline
-            </div>
-          </div>
-        </div>
-      </aside>
-    </div>,
-    document.body,
+          </section>
+        </>
+      )}
+    </SheetFrame>
   );
 }

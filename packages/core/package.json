@@ -14,9 +14,16 @@
     "db:inspect": "tsx src/db/inspect.ts",
     "i18n:draft": "tsx src/i18n/draft.ts",
     "i18n:extract": "tsx src/i18n/extract.ts",
+    "i18n:check": "tsx src/i18n/check.ts",
     "prices:import": "tsx src/db/import-prices.ts",
+    "prices:check": "tsx src/db/check-prices.ts",
+    "voice:check": "tsx src/db/check-voice.ts",
+    "voice:clips": "tsx src/db/voice-clips.ts",
+    "voice:script": "tsx src/db/voice-script.ts",
+    "voice:import": "tsx src/db/voice-import.ts",
     "ai:triage": "tsx src/db/ai-triage.ts",
-    "db:setup": "tsx src/db/run-setup.ts"
+    "db:setup": "tsx src/db/run-setup.ts",
+    "doctor": "tsx src/db/doctor.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.16",

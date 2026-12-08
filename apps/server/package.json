@@ -10,6 +10,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "demo": "tsx scripts/demo-run.ts",
+    "sim": "tsx scripts/sim-run.ts",
     "vercel-build": "node scripts/bundle.mjs && tsx ../../packages/core/src/db/run-setup.ts"
   },
   "dependencies": {

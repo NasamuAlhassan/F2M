@@ -1,0 +1,1 @@
+ALTER TABLE "f2m"."contracts" ADD COLUMN "platform_fee" bigint DEFAULT 0 NOT NULL;

@@ -8,6 +8,7 @@ import { queueBuyerNotification } from './buyerNotifications';
 import { contractPriceTerms, getContract } from './contracts';
 import { DomainError } from './errors';
 import { getFarmerById } from './farmers';
+import { assertNoInspectionAhead, openInspection, startAppeal } from './inspectionHold';
 import { queueSms } from './notifications';
 import { getJobForContract } from './logistics';
 import { refundHold } from './paymentFlow';
@@ -30,6 +31,16 @@ export async function listGradingsForContract(contractId: string): Promise<Gradi
 }
 
 /**
+ * The gradings that count: ones that produced a grade. An attempt that failed, or was cut
+ * off before it answered (a model host that hung until the request was stopped), leaves a
+ * row behind; counting it would use up the farmer's one re-grade and leave a disputed
+ * order with no way forward.
+ */
+export async function finishedGradings(contractId: string): Promise<Grading[]> {
+  return (await listGradingsForContract(contractId)).filter((g) => g.status !== 'failed' && g.status !== 'pending');
+}
+
+/**
  * Photograph-and-grade: reads the contract's pickup photos, grades them
  * against the commodity's PINNED rubric version, freezes grade + final amount
  * onto the contract, and refunds outright on REJECT.
@@ -39,14 +50,14 @@ export async function runGrading(contractId: string): Promise<Grading> {
   if (contract.state !== 'PICKUP_CONFIRMED' && contract.state !== 'DISPUTED') {
     throw new DomainError(`Cannot grade a contract in ${contract.state}`, 'INVALID_STATE', 409);
   }
+  await assertNoInspectionAhead(contract); // an independent inspector's finding comes first
   const photos = await listPhotosForContract(contractId);
   if (photos.length === 0) {
     throw new DomainError('Grading requires at least one pickup photo', 'NO_PHOTOS', 409);
   }
 
-  const previous = await listGradingsForContract(contractId);
-  const attempt = previous.length + 1;
-  if (attempt > MAX_GRADING_ATTEMPTS) {
+  const previous = await finishedGradings(contractId);
+  if (previous.length + 1 > MAX_GRADING_ATTEMPTS) {
     throw new DomainError('Re-grade already performed — the second grade is final', 'GRADING_EXHAUSTED', 409);
   }
 
@@ -55,6 +66,8 @@ export async function runGrading(contractId: string): Promise<Grading> {
   const { rubric, doc } =
     previous.length > 0 ? getRubricById(previous[previous.length - 1]!.rubricId) : getActiveRubric(commodity.id);
   rubricDocSchema.parse(doc); // belt and braces — the rubric drives money
+  // The row's own number counts every try, so two rows never share one.
+  const attempt = (await listGradingsForContract(contractId)).length + 1;
 
   const pending = (await db
         .insert(gradings)
@@ -80,15 +93,11 @@ export async function runGrading(contractId: string): Promise<Grading> {
     throw err;
   }
 
-  const terms = contractPriceTerms(contract);
-  // A negotiated deal pays the exact agreed total whatever the grade until Phase 3
-  // reworks quality (docs/PHASE1.md); REJECT still refunds the buyer in full.
-  const finalAmount =
-    result.gradeBand === 'REJECT'
-      ? 0
-      : (contract.agreedTotal ?? Math.round(contract.quantityKg * (terms[result.gradeBand as GradeBand] ?? 0)));
-
-  const completed = (await db
+  // One step with the order's move: if someone else graded it while the model was thinking,
+  // all of this rolls back and the row is left unfinished, which counts for nothing.
+  const completed = await db.transaction(async () => {
+    const current = await finishedGradings(contractId);
+    const row = (await db
       .update(gradings)
       .set({
         status: 'completed',
@@ -101,7 +110,40 @@ export async function runGrading(contractId: string): Promise<Grading> {
       })
       .where(eq(gradings.id, pending.id))
       .returning())[0]!;
+    await commitGrade(contract, row, current);
+    return row;
+  });
+  await afterGrade(contract, completed);
+  return completed;
+}
 
+const parsed = (grading: Grading) => ({
+  gradeBand: grading.gradeBand!,
+  confidence: grading.confidence,
+  provider: grading.provider,
+  reasons: JSON.parse(grading.reasons ?? '[]') as Array<{ observation: string }>,
+});
+
+/** The pesewas a grade is worth: an agreed total whatever the grade, nothing for a REJECT. */
+function amountFor(contract: Contract, gradeBand: string): number {
+  const terms = contractPriceTerms(contract);
+  // A negotiated deal pays the exact agreed total whatever the grade until Phase 3
+  // reworks quality (docs/PHASE1.md); REJECT still refunds the buyer in full.
+  return gradeBand === 'REJECT'
+      ? 0
+      : (contract.agreedTotal ?? Math.round(contract.quantityKg * (terms[gradeBand as GradeBand] ?? 0)));
+}
+
+/**
+ * The part of a grade that must happen whole or not at all: the order moves to GRADED, an
+ * earlier disputed grade is closed, and a REJECT is refunded. Call it inside a transaction
+ * with the row that records the grade. It talks to no provider.
+ */
+export async function commitGrade(contract: Contract, grading: Grading, previous: Grading[]): Promise<void> {
+  const contractId = contract.id;
+  const attempt = grading.attempt;
+  const result = parsed(grading);
+  const finalAmount = amountFor(contract, result.gradeBand);
   await transitionContract(contract.id, 'GRADED', { type: 'system' }, {
         finalGrade: result.gradeBand,
         finalAmount,
@@ -123,10 +165,19 @@ export async function runGrading(contractId: string): Promise<Grading> {
             payload: { attempt, finalGrade: result.gradeBand },
           });
   }
+  // Never left graded REJECT with the money still held: that would travel on and be paid out.
+  if (result.gradeBand === 'REJECT') await refundHold(contractId, { reason: 'grade_reject', attempt });
+}
 
-  if (result.gradeBand === 'REJECT') {
-    await refundHold(contractId, { reason: 'grade_reject', attempt });
-  } else {
+/** What follows a committed grade: the farmer's advance, delivery steps that were waiting, and the messages. */
+export async function afterGrade(contract: Contract, grading: Grading): Promise<void> {
+  const contractId = contract.id;
+  const byInspector = grading.provider === 'inspector';
+  const commodity = getCommodityById(contract.commodityId);
+  const result = parsed(grading);
+  const finalAmount = amountFor(contract, result.gradeBand);
+
+  if (result.gradeBand !== 'REJECT') {
     // Phase 3 (the owner's rule): the farmer's advance goes out at pickup.
     // Idempotent, so a re-grade after a dispute never sends it twice.
     await payAdvance(contractId);
@@ -173,7 +224,7 @@ export async function runGrading(contractId: string): Promise<Grading> {
               : {
                   phone: farmer.phone,
                   locale: farmer.locale,
-                  templateKey: 'sms.graded',
+                  templateKey: byInspector ? 'sms.gradedByInspector' : 'sms.graded',
                   params: {
                     commodity: commodityName,
                     band: t(farmer.locale, `band.${result.gradeBand}`),
@@ -187,12 +238,12 @@ export async function runGrading(contractId: string): Promise<Grading> {
                   lotId: contract.lotId,
                 },
           );
-    if (result.gradeBand !== 'REJECT') {
+    // An inspector's grade is final: no call offering a dispute.
+    if (result.gradeBand !== 'REJECT' && !byInspector) {
       // She can hear the grade and press 1 to agree / 2 to dispute.
       await queueVoiceCall({ phone: farmer.phone, locale: farmer.locale, flow: 'grade', contractId });
     }
   }
-  return completed;
 }
 
 /** Farmer contests the grade within the dispute window. The re-grade is final. */
@@ -205,11 +256,16 @@ export async function disputeGrading(contractId: string, farmerId: string, note?
   if (contract.gradedAt && Date.now() - contract.gradedAt > windowMs) {
     throw new DomainError('The dispute window has closed', 'DISPUTE_WINDOW_CLOSED', 409);
   }
-  if ((await listGradingsForContract(contractId)).length >= MAX_GRADING_ATTEMPTS) {
+  if ((await finishedGradings(contractId))[0]?.provider === 'inspector') {
+    throw new DomainError('An independent inspector graded this, so the grade is final. Report a problem to F2M if you disagree.', 'INSPECTOR_FINAL', 409);
+  }
+  if ((await finishedGradings(contractId)).length >= MAX_GRADING_ATTEMPTS) {
     throw new DomainError('The re-grade is final and cannot be disputed again', 'GRADING_EXHAUSTED', 409);
   }
   const updated = await transitionContract(contractId, 'DISPUTED', { type: 'farmer', id: farmerId }, { disputeNote: note });
-  const latest = (await listGradingsForContract(contractId))[0];
+  const asked = await openInspection(contractId);
+  if (asked?.requestedByKind === 'farmer') await startAppeal(asked);
+  const latest = (await finishedGradings(contractId))[0];
   if (latest) (await db.update(gradings).set({ status: 'disputed' }).where(eq(gradings.id, latest.id)));
   return updated;
 }

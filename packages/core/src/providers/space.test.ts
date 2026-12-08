@@ -6,6 +6,7 @@ import { SpaceAsrProvider } from './asr/index';
 import { SpaceMtProvider } from './mt/index';
 import { spaceCall, spaceLang } from './space';
 import { SpaceTtsProvider } from './tts/index';
+import { config } from '../config';
 
 const BASE = 'https://space.test';
 
@@ -98,6 +99,20 @@ describe('SpaceAsrProvider (D-045)', () => {
     const body = JSON.parse(fetchMock.mock.calls[1]![1].body as string) as { data: [string, string] };
     expect(Buffer.from(body.data[0], 'base64')).toEqual(Buffer.from(wav));
     expect(body.data[1]).toBe('twi');
+  });
+
+  it('takes typed words instead of a recording only while the simulator is on', async () => {
+    const asr = new SpaceAsrProvider(BASE);
+    const fetchMock = stubFetch();
+    await expect(asr.transcribe({ audioRef: null, hint: ' Kojo Mensah ', locale: 'tw' })).resolves.toBe('Kojo Mensah');
+    const was = config.simulatorEnabled;
+    config.simulatorEnabled = false;
+    try {
+      await expect(asr.transcribe({ audioRef: null, hint: 'Kojo Mensah', locale: 'tw' })).rejects.toThrow(/No recording/);
+    } finally {
+      config.simulatorEnabled = was;
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('refuses a missing recording, an unsupported locale and a WebM clip before calling the Space', async () => {

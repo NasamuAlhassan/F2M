@@ -10,6 +10,8 @@ import type { GradingImage } from '../providers/grading/index';
 import { getMediaStore } from '../storage/index';
 
 const PHOTO_STATES = ['FUNDS_HELD', 'PICKUP_CONFIRMED', 'DISPUTED'] as const;
+/** An inspector's photos are evidence for a later claim too. */
+const INSPECTOR_PHOTO_STATES = [...PHOTO_STATES, 'GRADED', 'DELIVERED', 'CLAIMED'] as const;
 
 /**
  * Attach a pickup photo to a contract's lot. Resized to ≤1024px JPEG — this is
@@ -18,10 +20,11 @@ const PHOTO_STATES = ['FUNDS_HELD', 'PICKUP_CONFIRMED', 'DISPUTED'] as const;
 export async function addPhoto(opts: {
   contractId: string;
   buffer: Buffer;
-  actor: { type: 'farmer' | 'buyer'; id: string };
+  actor: { type: 'farmer' | 'buyer' | 'inspector'; id: string };
 }): Promise<Photo> {
   const contract = await getContract(opts.contractId);
-  if (!(PHOTO_STATES as readonly string[]).includes(contract.state)) {
+  const allowed: readonly string[] = opts.actor.type === 'inspector' ? INSPECTOR_PHOTO_STATES : PHOTO_STATES;
+  if (!allowed.includes(contract.state)) {
     throw new DomainError(`Cannot add photos to a contract in ${contract.state}`, 'INVALID_STATE', 409);
   }
 

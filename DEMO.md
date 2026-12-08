@@ -32,7 +32,7 @@ npm run dev              # server on :3000, buyer portal on :5173
 
 **Tab 2 — the same phone, ringing:** `http://localhost:3000/ivr-tester.html` (set the same phone number). When the platform queues a voice call, this handset rings; **Answer** speaks the exact AT Voice callback format, and the keypad drives the flow.
 
-**Tab 3 — the buyer portal:** `http://localhost:5173/login` — sign in with a buyer phone number on your Supabase invite list (create the account the first time). Watch the **ALERTS** bell as the engine works. One browser holds one login, so use a second browser or a private window to be the farmer or driver on the web at the same time.
+**Tab 3 — the buyer portal:** `http://localhost:5173/login` — sign in with a buyer phone number (create the account the first time). Watch the **ALERTS** bell as the engine works. One browser holds one login, so use a second browser or a private window to be the farmer or driver on the web at the same time.
 
 Then walk the spine:
 

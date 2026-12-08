@@ -8,19 +8,23 @@
       name="description"
       content="Farm to Market connects farmers in Ghana to buyers and drivers. List produce by voice on any phone, in your own language."
     />
-    <!-- The browser bar matches the cream masthead (D-048). -->
-    <meta name="theme-color" content="#efe9df" />
+    <!-- The browser bar matches the page in each mode (D-061). -->
+    <meta name="theme-color" content="#efe9df" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1712" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- Before the first paint: the Light or Dark choice, if one was made
+         (lib/theme.ts). If a CSP is ever added, hash this script. -->
+    <script>(function(){try{var t=localStorage.getItem('f2m.theme');if(t!=='light'&&t!=='dark')return;document.documentElement.dataset.theme=t;var m=document.querySelectorAll('meta[name="theme-color"]');for(var i=0;i<m.length;i++)m[i].setAttribute('content',t==='dark'?'#0f1712':'#efe9df')}catch(e){}})()</script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <!-- Both voices of the first viewport, fetched before the CSS asks:
-         Hanken Grotesk for text, Newsreader for the headlines. -->
+    <!-- Only the text face is fetched before the CSS asks. Newsreader waits for
+         the stylesheet: its metric-matched fallbacks keep the layout still. -->
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/HankenGrotesk-variable.woff2" />
-    <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/Newsreader-latin.woff2" />
   </head>
   <body>
-    <!-- The Harvest Journal (D-048): cream ground, plain serif headlines,
-         deep-green feature sections. See apps/web/DESIGN.md. -->
+    <!-- The Harvest Journal (D-048, D-061): cream and forest green, serif
+         headlines, light and dark. See apps/web/DESIGN.md. -->
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

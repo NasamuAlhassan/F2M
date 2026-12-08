@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '../db/client';
 import { deliveryJobs, type DeliveryJob, type DeliveryJobState, type LotEventType } from '../db/schema';
 import { DomainError, notFound } from '../domain/errors';
@@ -18,6 +18,12 @@ const TRANSITIONS: Record<string, { actors: Array<JobActor['type']> }> = {
   'NO_DRIVER>CANCELLED': { actors: ['buyer', 'system'] },
   'ASSIGNED>FUNDS_HELD': { actors: ['system'] }, // fee collection confirmed
   'ASSIGNED>FUNDING_FAILED': { actors: ['system'] },
+  'ASSIGNED>CANCELLED': { actors: ['system'] }, // the order died while the fee was still coming
+  // The driver gave the job back, or never came: it goes out again, the fee still held for it.
+  'FUNDS_HELD>REQUESTED': { actors: ['driver', 'system'] },
+  // A fee held for a job that found no replacement driver goes back.
+  'REQUESTED>CANCELLED_REFUNDED': { actors: ['system'] },
+  'NO_DRIVER>CANCELLED_REFUNDED': { actors: ['system'] },
   'FUNDING_FAILED>ASSIGNED': { actors: ['system'] }, // one retry, fresh reference
   'FUNDING_FAILED>CANCELLED': { actors: ['system'] },
   'FUNDS_HELD>PICKED_UP': { actors: ['driver'] },
@@ -50,6 +56,8 @@ export interface JobTransitionExtra {
   /** Set on REQUESTED>ASSIGNED — the accepting driver. */
   driverId?: string;
   payload?: Record<string, unknown>;
+  /** Move only if the job is still like this: for sweeps and refunds acting on a row read earlier. */
+  only?: { state: DeliveryJobState; driverId?: string | null };
   /** Extra work (offer rows, ledger postings) that must commit atomically. */
   also?: (tx: DbLike, job: DeliveryJob) => void | Promise<void>;
 }
@@ -67,6 +75,9 @@ export async function transitionJob(
   return db.transaction(async (tx) => {
     const job = (await tx.select().from(deliveryJobs).where(eq(deliveryJobs.id, jobId)))[0];
     if (!job) throw notFound('delivery job');
+    if (extra.only && (job.state !== extra.only.state || (extra.only.driverId !== undefined && job.driverId !== extra.only.driverId))) {
+      throw new DomainError(`Cannot move job to ${to}: it has just changed`, 'STATE_CHANGED', 409);
+    }
 
     const rule = TRANSITIONS[`${job.state}>${to}`];
     if (!rule) {
@@ -85,6 +96,11 @@ export async function transitionJob(
 
     const now = Date.now();
     const updates: Partial<typeof deliveryJobs.$inferInsert> = { state: to };
+    if (to === 'REQUESTED') {
+      updates.driverId = null;
+      updates.assignedAt = null;
+      updates.closedAt = null; // a search that had given up is open again
+    }
     if (to === 'ASSIGNED') {
       updates.assignedAt = now;
       if (extra.driverId) updates.driverId = extra.driverId;
@@ -97,8 +113,13 @@ export async function transitionJob(
       updates.closedAt = now;
     }
     if (TERMINAL_STATES.includes(to) && to !== 'PAID') updates.closedAt = now;
+    // The driver's position is for the road only; it goes when the job arrives, ends or changes hands.
+    if (to !== 'FUNDS_HELD' && to !== 'PICKED_UP') Object.assign(updates, { driverLat: null, driverLng: null, driverSeenAt: null, driverStoppedAt: null });
 
-    const updated = (await tx.update(deliveryJobs).set(updates).where(eq(deliveryJobs.id, jobId)).returning())[0]!;
+    // Moved only from the state we just checked: of two drivers accepting at the same
+    // moment, or two servers settling the same fee, the second matches no row and stops.
+    const updated = (await tx.update(deliveryJobs).set(updates).where(and(eq(deliveryJobs.id, jobId), eq(deliveryJobs.state, job.state))).returning())[0];
+    if (!updated) throw new DomainError(`Cannot move job to ${to}: it has just changed`, 'STATE_CHANGED', 409);
     // Awaited inside the transaction: the ledger lines commit with the state change, or neither does.
     await extra.also?.(tx, updated);
 

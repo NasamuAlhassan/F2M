@@ -1,12 +1,15 @@
 import { config } from '../../config';
+import { ManualPaymentProvider } from './manualProvider';
 import { MockPaymentProvider } from './mockProvider';
 import type { PaymentProvider } from './types';
 
 let provider: PaymentProvider | null = null;
 
-/** Payments are simulated until Phase 3 adds a licensed payment provider beside the mock. */
+/** Simulated by default; PAYMENT_PROVIDER=manual is the pilot rail where people move the money and a reviewer records it. */
 export function getPaymentProvider(): PaymentProvider {
-  if (!provider) provider = new MockPaymentProvider(config.MOCK_PAYMENT_DELAY_MS);
+  if (!provider) {
+    provider = config.PAYMENT_PROVIDER === 'manual' ? new ManualPaymentProvider() : new MockPaymentProvider(config.MOCK_PAYMENT_DELAY_MS);
+  }
   return provider;
 }
 
@@ -17,3 +20,4 @@ export function setPaymentProvider(p: PaymentProvider | null): void {
 
 export type { PaymentParams, PaymentProvider, PaymentStatus, PaymentStatusResult } from './types';
 export { MockPaymentProvider } from './mockProvider';
+export { ManualPaymentProvider } from './manualProvider';

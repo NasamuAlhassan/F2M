@@ -45,12 +45,12 @@ The claim a neighboring marketplace cannot truthfully copy: **a farmer with a ba
 - Voice listing pipeline: open IVR call → ASR → MT → registry-driven parser → live lot. The owner's Tɛkyerɛma language Space hears, translates and speaks it (`*_PROVIDER=space`, D-045).
 - **Terminology:** lot, demand, match, offer, contract, band/grade (A/B/C/REJECT), hold, payout, spine, channel, pool bid.
 - **i18n rule:** every farmer-facing string lives behind catalog keys. Twi, Ewe, Dagbani, Hausa and Kusaal are machine-translated by the owner's language Space and switched live on SMS, USSD and voice by the owner's choice (D-049) — not yet native-reviewed, and never described as reviewed.
-- Undecided (do not invent): real-provider go-live timing; final language rollout scope; pricing/fees for the platform itself (no platform fee exists today — never render one as if it did).
+- Undecided (do not invent): real-provider go-live timing; final language rollout scope; the platform's own fee amount (the mechanism exists: `PLATFORM_FEE_PERCENT`, buyer-paid on top of the goods, default 0 — never render a fee unless an order actually carries one).
 
 ## Brand Commitments
 
 - Name: **Farm to Market**; mark: the **F2M** seal. Sub-line in use: "Agritech Marketplace · Ghana".
-- The visual world is **The Trade Instrument** (D-039, owner-approved 2026-08-24, superseding the Figma system of D-030 at the owner's explicit request): cedi banknote / security-print grammar — intaglio green `#14322B` ink on tinted banknote paper `#EFEBDD`, bronze-gold `#A87B23` value figures, oxide-red `#9E3B2C` stamps, engraved guilloché at frames, Cinzel engraved capitals, Public Sans document text, Courier Prime serials and money. DESIGN.md (written from the built world) is the visual authority; the Nokia-LCD simulator pages are unaffected props.
+- The visual world is **The Harvest Journal, light and dark** (D-061, owner-directed 2026-12-08, superseding D-060 Apple-style and restoring D-048): a cream page with warm white cards, Newsreader headlines over Hanken Grotesk (self-hosted), deep forest green with a gold accent, solid bars, and larger type for farmers and drivers. `apps/web/DESIGN.md` is the visual authority; the Nokia-LCD simulator pages are unaffected props.
 - Voice: plain, honest, consent-literate microcopy. The product never overstates — no fabricated blockchain language (the append-only trace is described as exactly that), machine translation is visibly flagged, demo-only actions are labeled as demo.
 
 ## Evidence on Hand

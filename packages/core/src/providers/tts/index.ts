@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { runInBackground } from '../../background';
 import { config } from '../../config';
 import { diskStore, getMediaStore, type MediaStore } from '../../storage/index';
 import { LOCALE_TO_SPACE, spaceCall, spaceFileUrl, type SpaceFile } from '../space';
@@ -20,6 +21,8 @@ export interface TtsProvider {
    * to the gateway voice. False for anything that will never arrive.
    */
   isPending?(opts: { text: string; locale: string }): boolean;
+  /** Where the clip for this text is kept in the media store, so lines can be joined (prompt.ts). */
+  clipKey?(opts: { text: string; locale: string }): string | null;
 }
 
 export class MockTtsProvider implements TtsProvider {
@@ -97,6 +100,11 @@ export class SpaceTtsProvider implements TtsProvider {
     };
   }
 
+  clipKey(opts: { text: string; locale: string }): string | null {
+    // Only the shared store's clips can be read back and joined; a test's own folder cannot.
+    return this.keyPrefix ? (this.clip(opts)?.file ?? null) : null;
+  }
+
   isPending(opts: { text: string; locale: string }): boolean {
     const clip = this.clip(opts);
     return clip !== null && this.inflight.has(clip.file);
@@ -116,6 +124,9 @@ export class SpaceTtsProvider implements TtsProvider {
       if (!job) {
         job = this.produce(opts.text, lang, file);
         this.inflight.set(file, job);
+        // A clip that misses this call's wait is still worth finishing: it is the next caller's
+        // cache hit. On serverless that needs saying, or the function stops with the response.
+        runInBackground(job);
       }
       let timer: NodeJS.Timeout | undefined;
       const ready = await Promise.race([

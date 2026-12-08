@@ -398,3 +398,125 @@ Chronological record of what was built, changed, or edited, and why. One section
 - **Deploy:** `apps/server/vercel.json` (`vercel-build`), `apps/web/vercel.json` rewrites to the server project, and `docs/HOSTING.md` with the step-by-step.
 - **Tests:** PGlite in memory, one migrated and seeded snapshot per run (setup time halved). One new test covers a hearing picked up by another instance.
 - **Verified:** typecheck clean (core, server); promise lint clean; 403 tests green on Postgres; `npm run demo` exit 0.
+
+## 2026-12-01 · Web: F2M, Apple-style, the system stream (D-060)
+
+- **Design authority:** `apps/web/DESIGN.md` is now the D-060 system (from `data/DESIGN-apple.md`), with the type section rewritten for the owner's system-font override. `PRODUCT.md`'s brand line and `docs/DECISIONS.md` (D-060) point to it.
+- **Tokens and type (`index.css`):** Apple's grouped surfaces, solid-hex labels, F2M green as the one tint, status hues with washes, two identical more-contrast blocks (the system setting and the Outdoor contrast switch), a dark preview for S6, and the Dynamic Type ramp at Large and xLarge with the D-048 names repointed. System font stack only (0 KB); SF tracking only on `html.sf`. The unused Hanken Grotesk and Newsreader files are deleted from `public/fonts/`.
+- **Primitives and chrome:** buttons, fields, `StateBadge` (now a check on green and a cross on red, refunded in grey), `PageHeader` (the bar title appears once the large title passes under the measured bar height), grouped lists (`list.tsx`), sheets (8px inset, 48px clear at the top, the primary action pinned in the footer, the sheet behind a "Discard changes" question made inert), the sidebar, nav bar and floating tab bar, and the farmer and driver inbox on `/api/messages`.
+- **Fixed from review:** the global focus ring moved into `@layer base`, so grouped rows draw it inside themselves and affix inputs hand it to their wrapper; the desk 44px row override now beats the xLarge block; printing keeps a page's own `PageHeader`; one `markNav` (lib/nav.ts); segmented-control segments are 44px.
+- **Tests:** `apps/web/src/lib/tokens.test.ts` recomputes every contrast pair DESIGN.md lists from `index.css` (198 checks across light, more contrast and the dark preview, alpha composited and rounded to 8 bits as painted) and scans the source for the known traps. The root vitest config now includes `apps/web/src/**/*.test.ts`.
+- **Verified:** `npx tsc --noEmit -p apps/web` clean; `npx vitest run apps/web/src/lib/tokens.test.ts` 198 passed; `npm run build -w @ftm/web` green.
+
+## 2026-12-01 · Web: the Apple restyle lands, clean-up and dark mode (D-060)
+
+The whole web app now follows `apps/web/DESIGN.md` (D-060, which supersedes D-048's visual sections): a grouped grey page, white inset groups, the system font on Apple's Dynamic Type ramp (xLarge in the farmer and driver shells), F2M green as the only tint, and a material only on the bars. No font downloads and no new dependencies. The handset (`components/handset.tsx`) is a frozen prop and is not restyled.
+
+- **Page streams (wave 2):** buyer market, buyer records, deal and driver, farmer and login, and public pages moved to `PageHeader`, grouped lists, status cards in place of the dark plates, money in `--label` `.serial`, and sentence-case section labels. They also wired the server follow-ups that already existed: the farmer and driver inbox on `/api/messages`, `qualityDeclared` shown as "Not yet graded", `late_payment_owed` on the deal timeline, contracts grouped by `nextActor`, the farmer's `paidSoFar`, `transportSuggested`, the demand match's `farmerDistrict`, localised price trends (`?locale=`), and the offer's `REQUEST_CLOSED` / `STATE_CHANGED` answers. Behaviour from the previous pass is kept: the error boundary, the `?next` return path, `ConfirmSheet` on money steps, `MoneyState`, `OfferThread`, i18n, the "payments are simulated" note and the machine-translation flag.
+- **Clean-up (S5):**
+  - Deleted the D-048 alias tokens (`--paper*`, `--ink*`, `--forest*`, `--gold*`, `--stamp*`, `--info*`, `--transit*`, `--success*`, `--field-border`), the `.plate`, `.plate-inset`, `.on-dark` and `.smallcaps` classes, and the `plateBtnCls` alias. A grep over `apps/web/src` showed no users left.
+  - The handset was the last user. Its keys now carry the same colours as literals (`#efe9df`, `#d97a1f`, `#bcbdb1`) and the tracked capitals as utilities, so it looks exactly as before and dark mode can never reach it. The `[class*='#0a1c17']` selector hack is gone.
+  - The design-detector rules in `apps/web/.impeccable/design.json` now name `--label-secondary` instead of `--ink-6`.
+  - `manifest.webmanifest` still carried the cream `#efe9df`. It is now `#F2F2F7`.
+- **Dark mode (S6):**
+  - The dark set moved from the `dark-preview` attribute to `@media screen and (prefers-color-scheme: dark)` on `:root:not([data-theme="light"])`, with dark more contrast for both the system setting and the Outdoor contrast switch.
+  - `color-scheme: light dark` in the CSS and the meta, plus two `theme-color` metas (`#F2F2F7` / `#000000`).
+  - Print is always light: the media query is `screen` only and print sets `color-scheme: light`. Before this, a contract printed from a dark-mode phone would have come out as white text.
+  - Three new tokens carry text on fills, because the dark hues are light:
+    - `--red-fill`, `#C4001A` / `#D70015`: the badges, the danger button, the record button and the photo-remove hover. White text on the dark `--red` would be 2.67.
+    - `--on-hue`, white / black: the glyph on the timeline, price-hint and machine-translation marks.
+    - `--tint-fill-hover`: filled buttons used to hover on `--tint-strong`, which is light green in dark mode.
+  - The dark `--tint-pressed` is `#0E5C31`, not the spec's `#2BAA68` (white text 2.98).
+  - The crop accents became `--crop-<code>-wash` / `--crop-<code>-ink` tokens with dark pairs. The ink holds 3:1 or more on its wash in both modes.
+  - The landing's apple.com colours became `--landing-*` tokens with dark pairs.
+  - The printed QR label gets an explicit white background.
+  - Kept fixed on purpose: the QR tile (white), photos (never dimmed), the handset and the landing's USSD card (device props), the `GradeBadge` fills, the photo capsules (`rgba(0,0,0,.6)`) and the HUD's fixed hues.
+- **Tests:** `tokens.test.ts` now runs 384 checks.
+  - Every contrast pair in light, light with more contrast, dark, and dark with more contrast; shared pairs cover the new fills, every crop tile and the landing.
+  - Structure checks: no dark-only token, a dark pair for every crop and landing colour, shadows off in dark except the tab bar, `color-scheme` and the metas, and light print.
+  - Source scans: no alias token or legacy class anywhere in `apps/web/src`, and no white text on a status hue that turns light in dark mode.
+- **Verified:** `npx tsc --noEmit -p apps/web` clean; `npx vitest run apps/web/src/lib/tokens.test.ts` 384 passed; `npm run build -w @ftm/web` green.
+
+## 2026-12-08 · Web: back to the Harvest Journal, in light and dark (D-061)
+
+- New values for the same tokens in `index.css`, the two faces restored, the glass removed, a second dark block for the chosen "Dark" (`lib/theme.ts`, `ThemeSwitch.tsx`).
+- Shell: top header and pill nav on desk, docked tab bar on phones, the rosette seal.
+- Fixed from review: the reviewer desk read "1,250" as 1.25 and an empty box as 0; buyers were shown the amount without the fee, and told to enter a PIN on the manual rail; a cancelled sale's refund left out the fee.
+- Verified: `tsc` clean, `tokens.test.ts` 374 passed, web build green, browser check in both modes at desk and 360px.
+
+## 2026-12-08 · Web: privacy screens, refunds and deletion desks
+
+- `/privacy` (public): the notice, and for a signed-in person agreeing to it, downloading their data, and asking for or cancelling deletion. A quiet reminder shows in the app until they agree.
+- Reviewer desk: refunds to send (under Payments) and deletion requests (under People); a repeated MoMo reference needs a second, explicit tap.
+- Follows the new payment fields (`dueBy`, `overdue`).
+- Verified: `tsc`, `tokens.test.ts` 374 passed, build; the privacy page against the dev server, the reviewer screens against stubbed responses (the desk answers 403 until `ADMIN_USER_IDS` is set).
+
+## 2026-12-08 · Web: fixes from the money and privacy review
+
+The refund sheet keeps the amount it opened with and refuses to record it if the sum owed has changed. The claims desk shows accepted claims by default and says when marking one reviewed releases a driver fee. On the manual rail, a sale record says money is owed back until the refund is recorded as sent. Still saying "refunded" too early: the orders list and the sale page, which need a server field (asked for). Open on the server: deleting an account can remove the number an unsent refund is due to.
+
+## 2026-12-08 · Web: independent inspection screens, unsent refunds
+
+The sale page can ask for an inspector and shows the finding, with the inspector judgement and the measured values in separate blocks. Inspectors have their own page at /inspector, reachable by a login with no farmer, buyer or driver profile. The reviewer desk gained an Inspections tab (send, cancel, add inspectors) and findings in the claim sheet. Orders, sales and lot records say money is owed back, not returned, while a manual-rail refund is unsent. Checked in the browser at 360px with stubbed data; not yet run against a real appointed inspector.
+
+## 2026-12-08 · Web: market search on the server, a page for each listing
+
+The marketplace searches every open lot on the server (24 at a time, "Show more lots"), with new filters for region, ready date, smallest lot, highest price per kg and verified sellers, all kept in the URL. Each lot has its own page at /lots/:id: photos, price against recent sales, the seller record, a one-trip transport estimate and similar lots. Also fixed: fast typing in the search box dropped letters, and the phone back label was cut to "M…". Checked in the browser at desk and 360px; "load more", several photos, similar lots and the sold-lot state used stubbed data (the dev market has 4 lots). Pool small lots still reads only the newest 60.
+
+## 2026-12-08 · Web: drivers giving jobs back, return loads, strikes
+
+A driver can give back a funded job before loading ("I cannot make it", with a confirmation that states the cost), sees when new jobs are paused, and sees return loads marked. Buyers read "finding another driver" with the fee still held, not a new payment. Lot histories name the event; the reviewer can see and forgive strikes under People, Drivers. Also fixed from review of the market screens: wrong empty message while a search loads, a failed transport estimate blanking a listing, Back from a lot history, a stale offer sheet, and the smallest-lot box rounding. The public record no longer reads "collected" when a driver only reached the farm. Checked with stubbed data, no real driver; the buyer full-record card was not seen in the browser.
+
+## 2026-12-08 · Web: a buyer can stop a driver search
+
+"Stop looking for a driver", with a confirmation, on the sale page and the full record while no driver has the job. It says whether a held fee is refunded; afterwards the buyer can ask again or collect. A job nobody took is now badged "No driver yet" instead of "Looking for a driver". Checked in the browser with stubbed data, including the buyer full-record card.
+
+## 2026-12-08 · Web: driver location sharing, buyer and farmer distance
+
+A driver can switch "Share my location" on for a funded or on-road job: a fresh position every 30 seconds while F2M stays open, a stop bar on every screen, and off on sign-out, reload or when the server refuses. Buyer and farmer see "about N km from ...", with an old position called out after 3 minutes. No map, so no location goes to a map company. The farm landmark is no longer shown to buyers. Checked with stubbed position and server, not against the real endpoints or a real phone.
+
+## 2026-12-08 · Web: terms draft, and working on a weak signal
+
+- /terms: a draft that only states what the product does, marked as not reviewed by a lawyer, with the unwritten parts listed.
+- A service worker (built copies only) keeps the app's own files, never API answers. A driver or inspector also keeps their jobs on the phone, wiped on sign-out.
+- With no signal, "at the farm", "set off", "arrived" are saved and sent later, in order, after checking the server does not already have them. "Goods loaded" and the inspector report are not: both can release money. The server records the time it receives a step, not the time it was tapped.
+- A login that cannot be renewed offline is no longer treated as signed out.
+- Checked: app opens with its server stopped; a saved tap sends when the network returns (stubbed job). Not tried on a real phone.
+- First-run help: three steps on the buyer, farmer and driver home pages, put away with "Got it" and remembered on that phone.
+
+## 2026-12-08 · Web: saving the pickup and delivery spots, pilot numbers, review fixes
+
+- "I am at the pickup/delivery place now: save it", with a confirmation; a position rougher than 500 m is refused. A distance can be unknown, and the card then says only that the driver is sharing.
+- Reviewer desk, Numbers: orders, claims, deliveries, people and listings from /api/admin/summary.
+- From an independent review: reports are never queued (they can move money); sign-out keeps unsent steps for the same login instead of deleting them; a sale taken away from a driver no longer shows from the saved copy; saved copies are tied to the login that made them.
+
+## 2026-12-08 · Following the driver, call recordings, the price check
+
+- Buyers and farmers see how far away the driver is (D-066); farm landmarks go to drivers only. Migration 0011.
+- Call prompts are spoken line by line, with recording sheets and import (D-065).
+- `GET /api/admin/summary`; repeated driver steps are harmless; the privacy notice is version 2026-12.2.
+- Price check on WFP's file: no better than "last month", seasonal line no better than chance, data ends July 2023 (docs/PILOT.md).
+- Web: terms draft, offline shell and queued driver steps, first-run help, pilot numbers, location screens.
+
+## 2026-12-08 · Web: honest money line, phone-width pass
+
+- Footers and the public record follow the payment mode (`payments` in /api/public/config): "simulated" only for mock.
+- Listing, inspection and grading screens no longer have the grade read out twice.
+- At 360px: reviewer tabs stand in two rows; the language row on public pages is one dropdown; the location-sharing pill no longer hides the end of a page or keyboard focus.
+- An old driver position no longer says the driver "is sharing".
+- Checked headless with made-up data, dark and keyboard. Not yet on a real phone.
+
+## 2026-12-08 · Web: simulation sign-in, driver map, day-by-day prices
+
+- In `npm run sim` the sign-in page lists the made-up people; the choice is kept per tab, with no Supabase and no passwords.
+- Driver map with MapLibre on OpenFreeMap tiles (the approach CampusLink uses), repainted light and dark. Loaded only when asked; a map that cannot load never takes the page down.
+- Location sharing switches on at "Goods loaded", survives a reload, and ends at arrival; the driver can switch it off and the others are told.
+- Reviewer Trips tab: every delivery under way, on one map, with a call link.
+- Prices: a day-by-day board with the change since the previous recorded day.
+- Looked at in the simulation: sign-in list, buyer map, Trips, price board. A whole trip tapped through by hand is still to do.
+
+## 2026-12-08 · Web: the practice phone speaks and listens
+
+- A call now has sound from the first line: text the server sends is read by the browser, recordings play through one element unlocked by the tap (mobile browsers refuse it otherwise).
+- After a spoken question the microphone opens by itself and closes when the speaker stops. A one-key answer is sent as it is pressed. "Call the voice line" sits under the handset.
+- Tried in desktop Chrome with a stand-in microphone: join and list maize in Twi, start to finish. Not yet on a real phone.

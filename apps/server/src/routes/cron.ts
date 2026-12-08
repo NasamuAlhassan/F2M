@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
-import { config } from '@ftm/core';
+import { config, runDiagnostics } from '@ftm/core';
 import type { FastifyInstance } from 'fastify';
-import { fastLaneOnce, sweepOnce } from '../jobs/sweep';
+import { sweepTick } from '../jobs/sweep';
 
 /**
  * The sweep as an endpoint (docs/HOSTING.md). On Vercel nothing runs between
@@ -21,13 +21,18 @@ function authorised(header: string | undefined): boolean {
 export async function cronRoutes(app: FastifyInstance): Promise<void> {
   app.post('/cron/sweep', async (req, reply) => {
     if (!authorised(req.headers.authorization)) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Not found' } });
-    const lane = (req.body as { lane?: string } | null)?.lane;
-    if (lane === 'fast') {
-      await fastLaneOnce();
-      return { ok: true, lane: 'fast' };
-    }
-    const result = await sweepOnce();
-    await fastLaneOnce();
-    return { ok: true, lane: 'slow', result };
+    const lane = (req.body as { lane?: string } | null)?.lane === 'fast' ? 'fast' : 'slow';
+    // `ran: false` = another sweep is already going (jobs/sweep.ts); this one skipped its turn.
+    return { ok: true, ...(await sweepTick(lane)), lane };
+  });
+
+  // "What is actually working?" (core/diagnostics.ts): the database, logins, file storage, the
+  // sweep, the carrier, the model hosts, each asked for real. Behind the same secret, since the
+  // answer describes the deployment. 503 when a check fails, so a monitor can watch it:
+  //   curl -H "Authorization: Bearer $CRON_SECRET" https://<server>/api/cron/diagnostics
+  app.get('/cron/diagnostics', async (req, reply) => {
+    if (!authorised(req.headers.authorization)) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Not found' } });
+    const report = await runDiagnostics();
+    return reply.code(report.ok ? 200 : 503).send(report);
   });
 }
