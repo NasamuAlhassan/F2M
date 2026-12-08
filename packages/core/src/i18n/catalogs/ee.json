@@ -3009,5 +3009,14 @@
   "web.track.mapFailed": "Womate ŋu awɔ anyigbatata la le kaƒomɔ sia dzi fifia o.",
   "web.track.twoFingers": "Zã asibidɛ eve nàʋu anyigbatata la",
   "web.track.showMap": "Fia le anyigbatata dzi",
-  "web.track.mapNoteFree": "Anyigbadzraɖoƒea tso OpenFreeMap eye ezã mɔ̃ƒomɔ ƒe nyatakaka aɖewo."
+  "web.track.mapNoteFree": "Anyigbadzraɖoƒea tso OpenFreeMap eye ezã mɔ̃ƒomɔ ƒe nyatakaka aɖewo.",
+  "web.phone.heardNothing": "Womese naneke o. Tɔ ɖe edzi nàgate kpɔ ake, alo ŋlɔ nu si nàgblɔ la.",
+  "web.phone.speakNow": "Ƒo nu azɔ",
+  "web.phone.turnKey": "Wò ɣeyiɣia: zi xexlẽdzesi aɖe dzi",
+  "web.phone.turnNumber": "Wò tɔtrɔ: ŋlɔ xexlẽdzesi la, emegbe #",
+  "web.phone.tapToHear": "Tɔ ɖe eŋu nàse gbea",
+  "web.phone.callVoice": "yɔ gbeŋkɔa",
+  "web.phone.dialSilent": "Kaƒomɔa ƒoa nu eye wòɖoa to. Ŋlɔ nuŋɔŋlɔ ƒe nuŋɔŋlɔa, si le ɖoɖoezizi le kaƒomɔ ɖesiaɖe dzi.",
+  "web.phone.stopsItself": "Dze egɔme le gbeɖiɖi megbe eye wòdzudzɔ ne èdzudzɔ nuƒoƒo.",
+  "web.phone.ussdSilent": "Gbeɖiɖi aɖeke mele menu sia me o. yɔe nàse"
 }

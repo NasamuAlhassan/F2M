@@ -3012,5 +3012,14 @@
   "web.track.mapFailed": "Map no antumi anwene wɔ phone yi so mprempren ara.",
   "web.track.twoFingers": "Fa nsateaa mmienu kɔ map no so",
   "web.track.showMap": "Kyerɛ wɔ map so",
-  "web.track.mapNoteFree": "Map no firi OpenFreeMap na ɛfa mobile data bi."
+  "web.track.mapNoteFree": "Map no firi OpenFreeMap na ɛfa mobile data bi.",
+  "web.phone.heardNothing": "Biribiara nni hɔ a wɔtee. Tap to try again, or type what you would say.",
+  "web.phone.speakNow": "Ka seesei",
+  "web.phone.turnKey": "W'akyi: di number bi so",
+  "web.phone.turnNumber": "Wo turn no: type number no, then #",
+  "web.phone.tapToHear": "Kɔ so te nne no",
+  "web.phone.callVoice": "Kɔfrɛ voice line no",
+  "web.phone.dialSilent": "Call no kasa na ɔteɛ. Dial bue text menu no, a ɛyɛ dinn wɔ fon biara so.",
+  "web.phone.stopsItself": "Ɛhyɛ aseɛ wɔ beep no akyi na ɛgyae bere a wogyae kasa.",
+  "web.phone.ussdSilent": "Saa menu yi mu nnyigyei nni hɔ. Kɔfrɛ na woate"
 }

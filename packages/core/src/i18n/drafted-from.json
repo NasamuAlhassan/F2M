@@ -3010,7 +3010,16 @@
     "web.track.mapFailed": "4e30aae6",
     "web.track.twoFingers": "74fc60c2",
     "web.track.showMap": "73392a76",
-    "web.track.mapNoteFree": "012bf859"
+    "web.track.mapNoteFree": "012bf859",
+    "web.phone.heardNothing": "a00a04b5",
+    "web.phone.speakNow": "050c909e",
+    "web.phone.turnKey": "3834bcd8",
+    "web.phone.turnNumber": "68abd74a",
+    "web.phone.tapToHear": "9a15c67c",
+    "web.phone.callVoice": "f86b35ec",
+    "web.phone.dialSilent": "8ac909d9",
+    "web.phone.stopsItself": "f7d69ef9",
+    "web.phone.ussdSilent": "693da4ba"
   },
   "ee": {
     "band.A": "72fc7ef1",
@@ -6020,7 +6029,16 @@
     "web.track.mapFailed": "4e30aae6",
     "web.track.twoFingers": "74fc60c2",
     "web.track.showMap": "73392a76",
-    "web.track.mapNoteFree": "012bf859"
+    "web.track.mapNoteFree": "012bf859",
+    "web.phone.heardNothing": "a00a04b5",
+    "web.phone.speakNow": "050c909e",
+    "web.phone.turnKey": "3834bcd8",
+    "web.phone.turnNumber": "68abd74a",
+    "web.phone.tapToHear": "9a15c67c",
+    "web.phone.callVoice": "f86b35ec",
+    "web.phone.dialSilent": "8ac909d9",
+    "web.phone.stopsItself": "f7d69ef9",
+    "web.phone.ussdSilent": "693da4ba"
   },
   "dag": {
     "band.A": "72fc7ef1",
@@ -9028,7 +9046,16 @@
     "web.track.mapFailed": "4e30aae6",
     "web.track.twoFingers": "74fc60c2",
     "web.track.showMap": "73392a76",
-    "web.track.mapNoteFree": "012bf859"
+    "web.track.mapNoteFree": "012bf859",
+    "web.phone.heardNothing": "a00a04b5",
+    "web.phone.speakNow": "050c909e",
+    "web.phone.turnKey": "3834bcd8",
+    "web.phone.turnNumber": "68abd74a",
+    "web.phone.tapToHear": "9a15c67c",
+    "web.phone.callVoice": "f86b35ec",
+    "web.phone.dialSilent": "8ac909d9",
+    "web.phone.stopsItself": "f7d69ef9",
+    "web.phone.ussdSilent": "693da4ba"
   },
   "ha": {
     "band.A": "72fc7ef1",
@@ -12040,7 +12067,16 @@
     "web.track.mapFailed": "4e30aae6",
     "web.track.twoFingers": "74fc60c2",
     "web.track.showMap": "73392a76",
-    "web.track.mapNoteFree": "012bf859"
+    "web.track.mapNoteFree": "012bf859",
+    "web.phone.heardNothing": "a00a04b5",
+    "web.phone.speakNow": "050c909e",
+    "web.phone.turnKey": "3834bcd8",
+    "web.phone.turnNumber": "68abd74a",
+    "web.phone.tapToHear": "9a15c67c",
+    "web.phone.callVoice": "f86b35ec",
+    "web.phone.dialSilent": "8ac909d9",
+    "web.phone.stopsItself": "f7d69ef9",
+    "web.phone.ussdSilent": "693da4ba"
   },
   "kus": {
     "band.A": "72fc7ef1",
@@ -15041,6 +15077,15 @@
     "web.track.mapFailed": "4e30aae6",
     "web.track.twoFingers": "74fc60c2",
     "web.track.showMap": "73392a76",
-    "web.track.mapNoteFree": "012bf859"
+    "web.track.mapNoteFree": "012bf859",
+    "web.phone.heardNothing": "a00a04b5",
+    "web.phone.speakNow": "050c909e",
+    "web.phone.turnKey": "3834bcd8",
+    "web.phone.turnNumber": "68abd74a",
+    "web.phone.tapToHear": "9a15c67c",
+    "web.phone.callVoice": "f86b35ec",
+    "web.phone.dialSilent": "8ac909d9",
+    "web.phone.stopsItself": "f7d69ef9",
+    "web.phone.ussdSilent": "693da4ba"
   }
 }
