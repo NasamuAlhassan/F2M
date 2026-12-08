@@ -1,5 +1,4 @@
 import {
-  config,
   DomainError,
   getCommodityById,
   getLot,
@@ -17,11 +16,12 @@ import {
 } from '@ftm/core';
 import { eq } from 'drizzle-orm';
 import type { IvrCtx, IvrFlow, IvrNode, IvrResult } from '../machine';
+import { canJoin } from './join';
 import { cropSay, DAY_MS, farmerOf, flash, HINT_KEY, HINT_NUMBER, priceSay, takeFlash, typedCount, typedPrice, unitSay } from './common';
 
 /**
  * The listing line (Phase 2, vision §5.5): a registered farmer who calls hears
- * 1 sell, 2 my listings, 3 offers waiting. Listings can be heard one by one
+ * 1 sell, 2 my listings, 3 offers waiting (a new number joins first, join.ts). Listings can be heard one by one
  * and changed — quantity, price, ready date, sold elsewhere, removed — the
  * same moves as the USSD "My lots" screen.
  */
@@ -43,7 +43,9 @@ const unitCodeOf = async (lot: Lot) => (await db.select().from(schema.units).whe
 // ── the menu ─────────────────────────────────────────────────────────────
 const menu: IvrNode = {
   key: 'line_menu',
-  guard: async (ctx) => (await farmerOf(ctx) ? null : [{ key: 'voice.list.notRegistered', params: { code: config.USSD_SHORTCODE } }]),
+  // A new number registers on this call; a driver's or buyer's number cannot sell.
+  redirect: async (ctx) => ((await canJoin(ctx)) ? 'join_lang' : null),
+  guard: async (ctx) => (await farmerOf(ctx) ? null : [{ key: 'voice.join.otherRole' }]),
   say: async (ctx) => {
     const waiting = (await waitingOffers(ctx)).length;
     return [

@@ -36,6 +36,16 @@ export function restorePlaceholders(translated: string, tokens: MaskedTemplate['
   return out;
 }
 
+/**
+ * "2. Cancel" → the menu number, and the words. The number is never sent to the
+ * translator: it can read a leading "2." as part of the sentence and answer with
+ * a doubled number and words that were never there.
+ */
+export function splitMenuNumber(template: string): { number: string; body: string } {
+  const number = /^\d{1,2}\. /.exec(template)?.[0] ?? '';
+  return { number, body: template.slice(number.length) };
+}
+
 /** A template that is nothing but placeholders and punctuation ("{n}. {label}") — copy, never translate. */
 export function isPurePlaceholder(template: string): boolean {
   return !/[a-zA-Z]/.test(template.replace(/\{\w+\}/g, ''));

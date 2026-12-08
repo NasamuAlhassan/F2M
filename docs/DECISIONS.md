@@ -565,3 +565,109 @@ The order gains three states: `DELIVERED` (the receipt clock runs), `CLAIMED` an
 **Notes:** JSON mode with the schema in the instructions is used rather than a host's strict structured-output mode, because not every host or open model supports the latter; the Zod check enforces the shape either way. Groq listed no production model that reads images (2026-11-15), so the listing-photo check needs `LLM_VISION_MODEL` set and is skipped otherwise. Photo grading (D-006) can run on any OpenAI-compatible host too (`GRADING_BASE_URL`): on 2026-11-15 the owner's Hugging Face free allowance was spent (402), so the live server grades on Groq with `qwen/qwen3.8-27b`, a preview model that reads photos, reusing the assist's key. Checked live: a good maize photo graded A (0.85), a mouldy one C (0.45).
 
 **Rejected:** Anthropic (cost); Hugging Face's router as the default (the free allowance is small and shared with photo grading); OpenRouter's free models as the default (busier and slower at times; still one setting away).
+
+## D-060 · 2026-12-01 · F2M, Apple-style: the web app takes Apple's design language (supersedes D-048's visual sections)
+
+**Decision:** At the owner's request the whole web UI should look and feel like an app Apple shipped. `apps/web/DESIGN.md` (from the approved spec, `data/DESIGN-apple.md`) is the visual authority. The look:
+
+- a grouped grey page (`#F2F2F7`) with white inset groups, no shadow on lists;
+- one system sans on Apple's Dynamic Type ramp (Large for buyers and public pages, Apple's own xLarge step for the farmer and driver shells);
+- F2M green `#147F44` as the only tint, wherever an Apple app uses its tint; `#0F6D3A` (`--tint-strong`) for green text on a wash, a fill or a bar;
+- material (glass) only on the bars, and only on capable devices; cards, lists, sheets, the scrim and charts are always solid;
+- large titles that hand the title to the bar on scroll (`PageHeader`), a floating tab bar on phones, a sidebar on desk, sheets that rise from the bottom (inset 8px, squircle corners), grouped lists (`components/list.tsx`).
+
+D-048's plain-words, greeting, empty-state, skeleton, toast and not-found work stays; only its visual world (cream, Newsreader, gold, deep-green plates, tracked uppercase labels, engraved ornament) is retired. All behaviour from the previous pass stays: the error boundary, the `?next` return path, `errorText`, `ConfirmSheet` on money actions, `MoneyState`, `OfferThread`, honest copy, `t()`/`tn()`, the data diet. "Payments are simulated" stays visible; machine translation stays flagged. The Nokia handset is a frozen prop and is not restyled.
+
+**Where F2M departs from Apple** (each forced by a floor; the full table is in DESIGN.md):
+
+| Apple default | F2M | Why |
+| --- | --- | --- |
+| secondaryLabel at 60% (about 3.4:1) | Solid `#6C6C70`: 5.23 on white, 4.69 on grey | AA, sunlight |
+| Inactive tab items `#8E8E93` (3.26) | `#545458`: 7.16 opaque bar, 5.98 worst-case glass | AA |
+| Tab labels at 10–11pt | 12px / 600 | Sunlight; 11px only for badge counts |
+| Tint text on bars | `--tint-strong` (6.10 / 5.10) | `#147F44` falls to 4.02 under glass |
+| Switch off-track a bare fill (1.15:1) | Fill plus a 1.5px `#8A8A8E` ring (3.44) | WCAG 1.4.11 |
+| Borderless text fields | 1px `#8A8A8E` border (3.44 / 3.08) | 1.4.11 |
+| Glass bars everywhere | Opaque `#F9F9F9` by default; glass only on capable devices | Budget GPUs, sun |
+| Chevron-only back | Chevron plus the parent's name | Wayfinding for second-language readers |
+| System green `#34C759` (2.22 as text) | `#147F44` (5.06) | Brand, AA |
+| Body 17pt for everyone | xLarge (body 19px) for farmers and drivers | Low literacy, glances outdoors |
+| Rows of at least 44pt | 52px (56px at xl) on touch | Thumbs, gloves, sun |
+| "Done" at the top of form sheets | The primary action pinned at the bottom of the sheet | One-handed reach |
+| No app setting repeats a system setting | One "Outdoor contrast" switch | Android Chrome rarely reports `prefers-contrast` |
+| Title-case buttons; "GH₵" | Sentence case; "GHS" | Translation; what MoMo messages show |
+
+**Owner overrides to the approved plan:**
+- **The system font stack only** (`system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif`): SF on Apple devices, Roboto on Android, Segoe UI on Windows, 0 KB everywhere. SF's tracking table applies only when `html.sf` is set (an inline head script detects Apple platforms); other faces keep their own spacing. Inter, `build-font.sh`, `OFL-Inter.txt`, the metric-fallback faces and the conditional font preload were dropped. Hanken Grotesk, Newsreader, Cinzel, Courier Prime and Public Sans are deleted from `public/fonts/`.
+- No new npm dependencies; work lands in the working tree in parallel streams that own disjoint files.
+
+**Implementation decisions:**
+- The floating tab bar keeps `--shadow-tabbar` at rest, not only once scrolled: a solid `#F9F9F9` capsule on `#F2F2F7` has almost no edge without it.
+- The global `:focus-visible` ring lives in `@layer base`, so a grouped row can draw it inside itself (`-outline-offset-2`) and an affix input can hand it to its wrapper. Unlayered, it beat every utility and was clipped by the group.
+- Dark mode shipped in migration S6 (2026-12-01): the app follows `prefers-color-scheme` (screen only, so print stays light), with `html[data-theme="light"]` as the opt-out and no in-app toggle. Three tokens carry text on fills where the dark hues are too light for white: `--red-fill`, `--on-hue` and `--tint-fill-hover`. The dark `--tint-pressed` is `#0E5C31`, not `#2BAA68` (white text 2.98). The D-048 alias tokens and legacy classes were deleted in S5.
+- The D-048 token names (`--paper`, `--ink-*`, `--forest`, `--gold`, …) stay as aliases onto the new tokens until a grep shows no users (migration S5).
+- `src/lib/tokens.test.ts` recomputes every contrast pair DESIGN.md lists from `index.css` (light, more contrast, dark, dark with more contrast), with alpha tokens composited over their surfaces, and fails if a className puts `#147F44` or `#6C6C70` text on a wash or a fill. The root vitest config now includes `apps/web/src/**/*.test.ts`.
+
+**Why:** The owner asked for Apple's look. Apple's grouped-list grammar also suits the product: one tint makes "what can I press" obvious to a first-time, second-language user, and a neutral page lets produce photos and money carry the colour.
+
+**Rejected:** a UI kit (Ionic, Framework7, Konsta), vaul or Radix (weight, and none meet the contrast floors as shipped); shipping SF Pro or SF Symbols (the licence forbids web and non-Apple use); blur on cards, sheets or the scrim (budget GPUs, and small text behind translucency fails in sun); an unconditional font preload; Inter as a downloaded face (dropped by the owner's system-stack override).
+
+## D-061 · 2026-12-08 · The Harvest Journal returns, with light and dark (supersedes D-060)
+
+The owner found the Apple-style restyle (D-060, glass bars) worse than the look before it, and asked for the old one or a redesign to match, in light and dark.
+
+- A straight revert would have thrown away screens and fixes built since, so the code and features stay and only the dress changes: the D-048 colours, Newsreader and Hanken Grotesk, the rosette seal, the top header with a pill nav, and a docked bottom tab bar. All blur is gone.
+- Dark mode is new for this look: a forest-black ground with raised green cards.
+- People can choose Automatic, Light or Dark.
+
+## D-062 · 2026-12-08 · Signup is open to any number, with no guard (changes D-047)
+
+The owner asked for any number to be able to sign up. The Before User Created hook (`hook_invite_only_signup`) is disabled in the Supabase project; "Confirm phone" stays off because no SMS can be sent yet.
+
+- The owner was told what this exposes and chose it without a stand-in guard: anyone who knows a number can sign up with it and get the F2M records it holds, including payments, accepting offers and asking for deletion.
+- The function and invite list are kept, so enabling the hook restores invite-only.
+- Revisit before real users or real money: SMS confirmation, the invite list, or reviewer approval before a login is linked to an existing record.
+
+## D-063 · 2026-12-08 · A new caller joins by voice on the listing line
+
+Registering needed the text menu or the website, so a farmer who cannot read was stopped at "dial the code first".
+
+- A number with no profile now registers on the call: language (when more than English is live), agreement (recorded as consent), region by key, name by voice, then a read-back that must be confirmed. The mobile-money number is the caller's.
+- The name is taken from what was said, not its English translation. After three unclear tries the call points to the text menu rather than guess.
+- A driver's or buyer's number is refused (one phone, one role).
+- The new prompts are English until the other languages are drafted and checked.
+
+## D-064 · 2026-12-08 · Drivers who leave a job, and return loads
+
+A driver could accept a job and then neither come nor give it up, leaving the produce and the buyer's fee waiting.
+
+- A funded job can be given back before loading, and is taken back after `DRIVER_PICKUP_DUE_HOURS` with no pickup, only after a text warning. It goes out again (including to drivers who passed the first time) with the same fee still held, so the buyer is not asked to pay twice. A job whose produce has already gone cannot be accepted.
+- The penalty is lost work, not money: points (given back 1, no-show 2), two within 30 days pause new offers for a week. Reviewers can forgive one. A driver who reported being at the farm, or is waiting on an inspector, is not a no-show.
+- A driver who has arrived is free for the next offer, and for a day dispatch ranks them from where they dropped their load, which is how return loads reach them.
+
+## D-065 · 2026-12-08 · Calls speak line by line, so people's recordings can take over
+
+A call's prompt was one piece of text sent to the machine voice, so it could not be made in advance and a person could not replace part of it.
+
+- A prompt is a list of lines. Each line is a person's recording where there is one, else the machine voice from the owner's language Space; the clips are joined into one file on the server (it is not known whether the voice gateway accepts several `<Play>`s).
+- `npm run voice:clips` makes every fixed line in advance. `npm run voice:script` writes the sheets in `docs/recording/` that native speakers record from, and `npm run voice:import` puts their files in place.
+- The English wording is part of a recording's file name, so rewording a line drops the old recording instead of playing the wrong words.
+- The machine voice reads unreviewed machine translations while `I18N_DRAFT_LOCALES_LIVE` is on. This is for building and testing; the recordings and a native speaker's check come before real callers.
+
+## D-066 · 2026-12-08 · The buyer and farmer can follow the driver; only the driver sees the landmark
+
+The owner asked that farm landmarks go to drivers only, and that the buyer and farmer be able to track the driver.
+
+- The landmark is no longer in anything a buyer receives. The assigned driver sees it, and so does an inspector sent to the farm.
+- The driver turns sharing on, from the web page, between the fee being held and arriving. Only the latest position is kept, and it is deleted on arrival, release, cancellation, switching off, or six hours without an update. A basic phone cannot share a position.
+- The buyer and farmer get how far (straight line), which end the driver is heading for, and how old the reading is. Not the coordinates. No map: showing one would send the position to a map company, which is the owner's call.
+- A distance needs a pinned place. Few farms or buyers have a GPS point, so each can tap "I am here" to pin their own end. A job already agreed keeps its fee. A place is saved once, and quotes round the farm to about a kilometre, so nobody can work out a position by moving their own point and reading distances.
+- The privacy notice says all of this. It is a draft and needs the legal review with the rest.
+
+## D-067 · 2026-12-08 · A map for deliveries, and a local simulation (changes D-066)
+
+The owner asked for the driver to be followed on a map, for safety, and for whole trips to be tried locally with made-up people (they will not hand out real logins).
+
+- The buyer and farmer now get the driver's coordinates; reviewers get every live trip. Each side sees only its own saved place, never the other's, so a buyer still cannot read the farm's point (though a driver loading at the farm is, naturally, at the farm).
+- The map comes from OpenFreeMap (OpenStreetMap data), so that service sees the viewed area. The privacy notice says so (version 2026-12.3). Sharing starts on its own when the driver loads, can be turned off, and the others are told when it is.
+- `npm run sim` runs a second copy of the app on its own database and ports with made-up users and no passwords. The user list exists only in that process.

@@ -86,283 +86,828 @@
 }
 
 /* ============================================================
-   THE HARVEST JOURNAL (D-048, replaces D-042's Market World).
-   An editorial world: a warm cream ground, serif headlines with
-   one italic word, deep-green feature sections, pill controls.
-   F2M green stays the brand and every primary action; gold is
-   the italic accent and the money colour.
+   THE HARVEST JOURNAL, light and dark (D-061).
+   A warm cream page with warm white cards, serif headlines
+   (Newsreader), Hanken Grotesk for everything else, deep forest
+   green as the tint and gold as the accent. Dark mode is the same
+   journal at night: a forest-black ground with raised green cards.
+   Bars are solid; nothing is blurred. apps/web/DESIGN.md is the
+   authority; src/lib/tokens.test.ts re-computes every contrast
+   pair from this file.
    ============================================================ */
 
+/* Type ramp in rem on a 100% root so browser and Android text scaling work.
+   `static` emits every variable whether or not a utility uses it: the xLarge
+   block and components read them at runtime. Tracking stays 0 (--track-scale). */
+@theme static {
+  --font-sans: 'Hanken Grotesk', 'Hanken Fallback Segoe', 'Hanken Fallback Arial', system-ui, sans-serif;
+  --font-serif: 'Newsreader', 'Newsreader Fallback Georgia', 'Newsreader Fallback Times', Georgia, serif;
+
+  /* Semantic styles (size, line-height, tracking, weight). */
+  --text-large-title: 2.125rem; /* 34 */
+  --text-large-title--line-height: 2.5625rem; /* 41 */
+  --text-large-title--letter-spacing: calc(0.012em * var(--track-scale, 0));
+  --text-large-title--font-weight: 500;
+  --text-title1: 1.75rem; /* 28 */
+  --text-title1--line-height: 2.125rem; /* 34 */
+  --text-title1--letter-spacing: calc(0.014em * var(--track-scale, 0));
+  --text-title1--font-weight: 500;
+  --text-title2: 1.375rem; /* 22 */
+  --text-title2--line-height: 1.75rem; /* 28 */
+  --text-title2--letter-spacing: calc(-0.012em * var(--track-scale, 0));
+  --text-title2--font-weight: 500;
+  --text-title3: 1.25rem; /* 20 */
+  --text-title3--line-height: 1.5625rem; /* 25 */
+  --text-title3--letter-spacing: calc(-0.023em * var(--track-scale, 0));
+  --text-title3--font-weight: 600;
+  --text-headline: 1.0625rem; /* 17 */
+  --text-headline--line-height: 1.375rem; /* 22 */
+  --text-headline--letter-spacing: calc(-0.025em * var(--track-scale, 0));
+  --text-headline--font-weight: 600;
+  --text-body: 1.0625rem; /* 17 */
+  --text-body--line-height: 1.375rem; /* 22 */
+  --text-body--letter-spacing: calc(-0.025em * var(--track-scale, 0));
+  --text-body--font-weight: 400;
+  --text-callout: 1rem; /* 16 */
+  --text-callout--line-height: 1.3125rem; /* 21 */
+  --text-callout--letter-spacing: calc(-0.019em * var(--track-scale, 0));
+  --text-callout--font-weight: 400;
+  --text-subhead: 0.9375rem; /* 15 */
+  --text-subhead--line-height: 1.25rem; /* 20 */
+  --text-subhead--letter-spacing: calc(-0.015em * var(--track-scale, 0));
+  --text-subhead--font-weight: 400;
+  --text-footnote: 0.8125rem; /* 13 */
+  --text-footnote--line-height: 1.125rem; /* 18 */
+  --text-footnote--letter-spacing: calc(-0.006em * var(--track-scale, 0));
+  --text-footnote--font-weight: 400;
+  --text-caption1: 0.75rem; /* 12 */
+  --text-caption1--line-height: 1rem; /* 16 */
+  --text-caption1--letter-spacing: calc(0em * var(--track-scale, 0));
+  --text-caption1--font-weight: 400;
+  /* Only badge counts and legal footers (the 11px floor). */
+  --text-caption2: 0.6875rem; /* 11 */
+  --text-caption2--line-height: 0.8125rem; /* 13 */
+  --text-caption2--letter-spacing: calc(0.006em * var(--track-scale, 0));
+  --text-caption2--font-weight: 600;
+
+  /* Tailwind's own names, repointed onto the ramp (size, leading and tracking
+     only, never a weight: call sites keep their own font-semibold). */
+  --text-xs: 0.75rem; /* caption1 */
+  --text-xs--line-height: 1rem;
+  --text-xs--letter-spacing: calc(0em * var(--track-scale, 0));
+  --text-sm: 0.9375rem; /* subhead */
+  --text-sm--line-height: 1.25rem;
+  --text-sm--letter-spacing: calc(-0.015em * var(--track-scale, 0));
+  --text-base: 1.0625rem; /* body */
+  --text-base--line-height: 1.375rem;
+  --text-base--letter-spacing: calc(-0.025em * var(--track-scale, 0));
+  --text-lg: 1.25rem; /* title3 */
+  --text-lg--line-height: 1.5625rem;
+  --text-lg--letter-spacing: calc(-0.023em * var(--track-scale, 0));
+  --text-xl: 1.375rem; /* title2 */
+  --text-xl--line-height: 1.75rem;
+  --text-xl--letter-spacing: calc(-0.012em * var(--track-scale, 0));
+  --text-2xl: 1.75rem; /* title1 */
+  --text-2xl--line-height: 2.125rem;
+  --text-2xl--letter-spacing: calc(0.014em * var(--track-scale, 0));
+  --text-3xl: 2.125rem; /* large title */
+  --text-3xl--line-height: 2.5625rem;
+  --text-3xl--letter-spacing: calc(0.012em * var(--track-scale, 0));
+  --text-4xl: 2.125rem; /* large title */
+  --text-4xl--line-height: 2.5625rem;
+  --text-4xl--letter-spacing: calc(0.012em * var(--track-scale, 0));
+  /* Display sizes: public pages only, never scaled by xLarge. */
+  --text-5xl: 3rem; /* 48 */
+  --text-5xl--line-height: 3.25rem;
+  --text-5xl--letter-spacing: calc(-0.003em * var(--track-scale, 0));
+  --text-6xl: 4rem; /* 64 */
+  --text-6xl--line-height: 4.25rem;
+  --text-6xl--letter-spacing: calc(-0.005em * var(--track-scale, 0));
+
+  /* Paragraphs of two lines or more. */
+  --leading-relaxed: 1.55;
+
+  /* Shape (also gives rounded-tile … rounded-capsule utilities). */
+  --radius-tile: 8px;
+  --radius-field: 12px;
+  --radius-notice: 14px;
+  --radius-popover: 16px;
+  --radius-group: 20px;
+  --radius-sheet: 24px;
+  --radius-capsule: 9999px;
+}
+
+/* ── Tokens: light ─────────────────────────────────────────────
+   The block tokens.test.ts reads as "light". Solid hex everywhere except the
+   fills, the highlight and the scrim. */
 :root {
-  /* Ground / recessed zones / raised cards. The --paper* names are internal
-     and read by ~130 call sites, so repointing them reskins the whole app. */
-  --paper: #efe9df; /* warm cream page ground */
-  --paper-deep: #e5ddcf; /* tint zones, alternating rows, recessed wells */
-  --paper-lift: #fbf8f3; /* cards, inputs: warm white raised off the cream */
+  /* Surfaces */
+  --bg: #efe9df;
+  --bg-grouped: #efe9df;
+  --bg-cell: #fbf8f3;
+  --bg-cell-nested: #f3eee5;
+  --bg-elevated: #fbf8f3;
+  --fill: rgba(61, 74, 65, 0.08);
+  --fill-strong: rgba(61, 74, 65, 0.14);
+  --highlight: rgba(20, 35, 27, 0.07);
+  --separator: #d9d3c6; /* decorative hairlines, exempt */
+  --border-control: #7b8076; /* field borders, switch-off ring: 3.44 / 3.08 */
+  --scrim: rgba(12, 30, 20, 0.45);
+  --hud: #0c3d24;
+  --avatar: #0c3d24;
 
-  /* Text/border ramp: warm neutrals with a green undertone. --ink-6 is the
-     lightest permitted on functional small text (at least 4.5:1 on --paper). */
-  --ink: #14231b;
-  --ink-8: #26352c;
-  --ink-7: #3d4a41;
-  --ink-6: #56625a;
-  --ink-5: #7a8279;
-  --ink-4: #9a9f95;
-  --ink-3: #bcbdb1;
-  --ink-2: #d9d3c6;
-  --ink-1: #e8e2d6;
+  /* Labels. --label-secondary is the lightest functional text and never sits
+     on a fill, the wash or glass (use --label-secondary-strong there).
+     --label-tertiary is non-text only; --label-quaternary is disabled only. */
+  --label: #14231b;
+  --label-secondary: #56625a;
+  --label-secondary-strong: #3d4a41;
+  --label-tertiary: #7a8279;
+  --label-quaternary: #bcbdb1;
 
-  /* The brand green: primary actions, active nav, done/positive states.
-     --forest-night is the deep field for feature sections and the footer. */
-  --forest: #147f44; /* 4.78:1 under white button text (was #158a4a, 4.16) */
-  --forest-deep: #0f6d3a;
-  --forest-night: #0c3d24;
-  --forest-wash: #dcebd9;
+  /* The tint (F2M green). #147F44 text never sits on a wash, a fill or a bar:
+     green text there is --tint-strong. */
+  --tint: #0f6d3a;
+  --tint-fill: #147f44;
+  --tint-strong: #0c5a2f;
+  --tint-pressed: #0c3d24;
+  --tint-wash: #dcebd9;
+  --tint-wash-pressed: #cfe3cc;
+  --on-tint: #ffffff;
 
-  /* Gold: the italic accent word, money, live states, focus. */
-  --gold: #d97a1f;
-  --gold-deep: #b3620f;
-  --gold-ink: #8a4c0c; /* small gold type on washes, contrast-safe */
-  --gold-wash: #f6e2c6;
+  /* Status hues, each with its wash. Every state also carries a word and a glyph. */
+  --red: #962c21;
+  --red-pressed: #7c231a;
+  --red-wash: #f5d8d1;
+  --orange: #85480a;
+  --orange-wash: #f6e2c6;
+  --blue: #1a4fb5;
+  --blue-wash: #dbe5f6;
+  --indigo: #5f34b0;
+  --indigo-wash: #e6ddf2;
+  --green: #0f6d3a;
+  --green-wash: #dcebd9;
 
-  /* Failed / disputed / refused. */
-  --stamp: #c0392b;
-  --stamp-deep: #962c21;
-  --stamp-wash: #f5d8d1;
+  /* Bars: solid, with a hairline once content passes under them. */
+  --bar-solid: #efe9df;
 
-  /* Assigned / in progress. */
-  --info: #1a55c4;
-  --info-wash: #dbe5f6;
+  /* More-contrast hooks (quiet by default). */
+  --group-border: #e2dccf;
+  --search-border: transparent;
+  --link-underline: color-mix(in srgb, currentColor 35%, transparent);
+  --switch-mark-opacity: 0;
+  --bar-edge-h: 1px;
+  --segment-thumb: var(--bg-cell);
 
-  /* En route / picked up. */
-  --transit: #6d3fc4;
-  --transit-wash: #e6ddf2;
+  /* Elevation: warm, soft shadows in light; none in dark. */
+  --shadow-card: 0 1px 2px rgba(40, 30, 15, 0.05), 0 14px 32px -22px rgba(40, 30, 15, 0.3);
+  --shadow-raised: 0 14px 36px -14px rgba(40, 30, 15, 0.3), 0 0 0 1px rgba(40, 30, 15, 0.06);
+  --shadow-thumb: 0 1px 3px rgba(40, 30, 15, 0.18);
+  --shadow-sheet: 0 24px 60px -20px rgba(40, 30, 15, 0.45);
 
-  /* Settled / delivered / confirmed, distinct from the brand --forest. */
-  --success: #18753f; /* 4.6:1 on its wash */
-  --success-wash: #d8ecd8;
+  /* Geometry. --tabbar-h stays live: Layout sets it on <html> while the tab bar
+     shows (the toaster reads it), so it is not declared here; --tabbar-size is
+     the bar's footprint. */
+  --gutter: 16px;
+  --measure: 672px;
+  --navbar-h: 56px;
+  --toolbar-h: 72px;
+  --tabbar-size: 64px;
+  --tap-min: 44px;
+  --row-min: 52px;
+  --button-large: 50px;
+  --field-h: 48px;
 
-  /* Gold that keeps 4.5:1 on the deep-green field (plain --gold is 3.95). */
-  --gold-bright: #e8953f;
-  /* Input borders must show where a field is: 3:1 against both grounds. */
-  --field-border: #80857b;
-
-  --serif: 'Newsreader', 'Newsreader Fallback Georgia', 'Newsreader Fallback Times', Georgia, serif;
-
-  /* The motion scale. One curve for anything that answers a person (quick
-     start, long soft landing), one for ambient loops, and three durations:
-     fast = press and hover colour, base = state changes and fades,
-     slow = things that travel (the sliding pill, dialogs, toasts).
-     Overriding Tailwind's --ease-out / --ease-in-out keeps its ease-out and
-     ease-in-out utilities on the same curves. */
+  /* Motion. Springs are linear() curves where supported (below). */
+  --ease-standard: cubic-bezier(0.4, 0, 0.6, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  --dur-fast: 120ms;
-  --dur-base: 200ms;
-  --dur-slow: 320ms;
-  /* Tailwind's bare transition-* utilities read these two, so a
-     transition-colors with no duration class is already "fast". */
+  --spring-smooth: var(--ease-out);
+  --spring-snappy: var(--ease-out);
+  --dur-fast: 100ms;
+  --dur-base: 240ms;
+  --dur-highlight: 300ms;
+  --dur-slow: 450ms;
+  --dur-sheet: 500ms;
+  --dur-spring-smooth: 680ms;
+  /* Tailwind's bare transition-* utilities read these two. */
   --default-transition-duration: var(--dur-fast);
   --default-transition-timing-function: var(--ease-out);
+
+  /* The type ramp's tracking is off for these faces. */
+  --track-scale: 0;
+
+  /* Fills that carry text, beside the hues above (D-060 S6 additions; each
+     pair is in tokens.test.ts):
+     --tint-fill-hover  a hovered filled button (white text 6.42). In dark mode
+                        --tint-strong turns light green, so filled buttons hover
+                        on this token, never on --tint-strong.
+     --red-fill         a red capsule or button with white text: the badge,
+                        the danger button, the record button (6.25; 5.38 dark).
+     --on-hue           a glyph or "!" on a solid status hue (--red, --orange,
+                        --green, --blue, --indigo, --label-secondary-strong):
+                        white in light mode, black in dark, where the hues are
+                        light. */
+  --tint-fill-hover: #0f6d3a;
+  --red-fill: #b53527;
+  --on-hue: #ffffff;
+
+  /* Crop accents (cropAccent() in engrave.tsx): the 30px row icon tile and the
+     no-photo media panel only, never text or buttons. Ink on wash >= 3:1 in
+     both modes (the glyph is the content; the row's words carry the meaning). */
+  --crop-maize-wash: #fdf1d3;
+  --crop-maize-ink: #a3690c;
+  --crop-tomato-wash: #ffe1da;
+  --crop-tomato-ink: #c8482d;
+  --crop-yam-wash: #f5e3d1;
+  --crop-yam-ink: #96602c;
+  --crop-rice-wash: #f7ecd4;
+  --crop-rice-ink: #9a7a22;
+  --crop-groundnut-wash: #f2e0cd;
+  --crop-groundnut-ink: #8a5a34;
+  --crop-pepper-wash: #fde1e1;
+  --crop-pepper-ink: #c23434;
+  --crop-onion-wash: #f4e2f2;
+  --crop-onion-ink: #8a3f82;
+  --crop-plantain-wash: #eef4d3;
+  --crop-plantain-ink: #6d8a1f;
+  --crop-cassava-wash: #f6e6dc;
+  --crop-cassava-ink: #8f4f3a;
+  --crop-millet-wash: #efebdc;
+  --crop-millet-ink: #76683a;
+  --crop-sorghum-wash: #f6e0da;
+  --crop-sorghum-ink: #8c3324;
+  --crop-soybean-wash: #f0f2d8;
+  --crop-soybean-ink: #6e7420;
+  --crop-cowpea-wash: #eceae4;
+  --crop-cowpea-ink: #4a4740;
+
+  /* The landing page only: the alternate sections and footer, the deep-green
+     "why" section, footer text. */
+  --landing-alt: #e5ddcf;
+  --landing-dark: #0c3d24;
+  --landing-dark-text: #fbf8f3;
+  --landing-dark-secondary: #bcd0bf;
+  --landing-foot-text: #4d5a51;
+  --landing-foot-link: #14231b;
+
+  /* Dark mode follows the system (below); html[data-theme="light"] opts out,
+     and print is always light. */
+  color-scheme: light dark;
+  accent-color: var(--tint);
+  --accent: #d97a1f;
+  --accent-large: #a85b0d;
+  --accent-text: #85480a;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring-smooth: linear(0, 0.054, 0.171, 0.306, 0.438, 0.554, 0.652, 0.733, 0.797, 0.847, 0.885, 0.915, 0.937, 0.953, 0.966, 0.975, 0.982, 0.987, 0.99, 0.993, 0.995, 0.996, 0.997, 1);
+    --spring-snappy: linear(0, 0.051, 0.166, 0.306, 0.447, 0.575, 0.685, 0.774, 0.844, 0.897, 0.936, 0.963, 0.981, 0.993, 1, 1.004, 1.006, 1.006, 1.006, 1.005, 1.004, 1.003, 1.003, 1);
+  }
+}
+
+/* Gutters: 16px phones, 20px tablets, 32px desk. */
+@media (min-width: 40rem) {
+  :root {
+    --gutter: 20px;
+  }
+}
+@media (min-width: 64rem) {
+  :root {
+    --gutter: 32px;
+  }
+}
+/* ── More contrast, and the "Outdoor contrast" switch ──────────
+   Two identical blocks: the system setting, and html[data-contrast="more"]
+   (set from localStorage['f2m.contrast'] in main.tsx). */
+@media (prefers-contrast: more) {
+  :root {
+    --label-secondary: #26352c;
+    --label-secondary-strong: #26352c;
+    --border-control: #3d4a41;
+    --separator: #7b8076;
+    --tint: #0c5a2f;
+    --tint-fill: #0f6d3a;
+    --tint-strong: #0a4a27;
+    --tint-fill-hover: #0a4a27;
+    --group-border: #6f766c;
+    --search-border: var(--border-control);
+    --link-underline: currentColor;
+    --switch-mark-opacity: 1;
+    --bar-edge-h: 1px;
+  }
+}
+:root[data-contrast='more'] {
+  --label-secondary: #26352c;
+  --label-secondary-strong: #26352c;
+  --border-control: #3d4a41;
+  --separator: #7b8076;
+  --tint: #0c5a2f;
+  --tint-fill: #0f6d3a;
+  --tint-strong: #0a4a27;
+  --tint-fill-hover: #0a4a27;
+  --group-border: #6f766c;
+  --search-border: var(--border-control);
+  --link-underline: currentColor;
+  --switch-mark-opacity: 1;
+  --bar-edge-h: 1px;
+}
+
+/* ── Tokens: dark ─────────────────────────────────────────────
+   Three states. Automatic follows the system; the Appearance choice sets
+   html[data-theme="light"] or ["dark"] (lib/theme.ts). The two dark blocks are
+   identical and tokens.test.ts keeps them so. `screen` only: anything printed
+   from a dark phone still prints black on white.
+   Never inverted: QR codes (QrTile's white tile), photos, the Nokia handset
+   and the landing's USSD card (device props), and the GradeBadge fills. */
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #0f1712;
+    --bg-grouped: #0f1712;
+    --bg-cell: #17221b;
+    --bg-cell-nested: #1f2c23;
+    --bg-elevated: #1c2921;
+    --fill: rgba(188, 208, 191, 0.12);
+    --fill-strong: rgba(188, 208, 191, 0.2);
+    --highlight: rgba(242, 238, 228, 0.09);
+    --separator: #2c3a31;
+    --border-control: #7f8d83;
+    --scrim: rgba(3, 10, 6, 0.7);
+    --hud: #26362c;
+    --avatar: #2c6446;
+    --label: #f2eee4;
+    --label-secondary: #a9b4a9;
+    --label-secondary-strong: #c5cec4;
+    --label-tertiary: #6b776e;
+    --label-quaternary: #47524a;
+    --tint: #6ccf96;
+    --tint-fill: #157f45;
+    --tint-strong: #7bd9a3;
+    --tint-pressed: #0e5c31;
+    --tint-fill-hover: #0f6d3a;
+    --tint-wash: #1d3627;
+    --tint-wash-pressed: #24422f;
+    --on-tint: #ffffff;
+    --red: #ff9285;
+    --red-pressed: #a02e22;
+    --red-fill: #c9402f;
+    --red-wash: #3d221d;
+    --orange: #f0a65a;
+    --orange-wash: #3a2a15;
+    --blue: #93b8ff;
+    --blue-wash: #1e2b45;
+    --indigo: #c1a9f7;
+    --indigo-wash: #2d2443;
+    --green: #7bd9a3;
+    --green-wash: #1d3627;
+    --on-hue: #08120c;
+    --bar-solid: #0f1712;
+    --segment-thumb: #3a4b40;
+    --shadow-card: none;
+    --shadow-raised: none;
+    --shadow-thumb: none;
+    --shadow-sheet: none;
+
+    --crop-maize-wash: #3b2f1c;
+    --crop-maize-ink: #ebbc70;
+    --crop-tomato-wash: #3b221d;
+    --crop-tomato-ink: #e18c7a;
+    --crop-yam-wash: #3b2b1c;
+    --crop-yam-ink: #daad81;
+    --crop-rice-wash: #3b321c;
+    --crop-rice-ink: #e1c679;
+    --crop-groundnut-wash: #3a2a1d;
+    --crop-groundnut-ink: #d2a988;
+    --crop-pepper-wash: #3b1c1c;
+    --crop-pepper-ink: #dd7e7e;
+    --crop-onion-wash: #3b1c37;
+    --crop-onion-ink: #cc8fc5;
+    --crop-plantain-wash: #323b1c;
+    --crop-plantain-ink: #c5e17a;
+    --crop-cassava-wash: #3b241c;
+    --crop-cassava-ink: #d09c8b;
+    --crop-millet-wash: #3a331d;
+    --crop-millet-ink: #c9bc92;
+    --crop-sorghum-wash: #3a1e1a;
+    --crop-sorghum-ink: #de8b7d;
+    --crop-soybean-wash: #383b1c;
+    --crop-soybean-ink: #d5dc7f;
+    --crop-cowpea-wash: #2e2d28;
+    --crop-cowpea-ink: #beb49d;
+
+    /* The landing: a raised alternate and the same deep-green "why" section. */
+    --landing-alt: #141e18;
+    --landing-dark: #0c3d24;
+    --landing-dark-text: #fbf8f3;
+    --landing-dark-secondary: #bcd0bf;
+    --landing-foot-text: #a9b4a9;
+    --landing-foot-link: #f2eee4;
+
+    color-scheme: dark;
+    --group-border: #27362d;
+    --accent: #e8953f;
+    --accent-large: #eda153;
+    --accent-text: #f0a65a;
+  }
+  :root:not([data-theme='light'])[data-contrast='more'] {
+    --label-secondary: #d3dbd2;
+    --label-secondary-strong: #d3dbd2;
+    --border-control: #a9b4a9;
+    --separator: #5c6b61;
+    --tint: #92e6b6;
+    --tint-strong: #92e6b6;
+    --group-border: #7f8d83;
+  }
+}
+/* The same two blocks for the "Dark" choice. */
+@media screen {
+  :root[data-theme='dark'] {
+    --bg: #0f1712;
+    --bg-grouped: #0f1712;
+    --bg-cell: #17221b;
+    --bg-cell-nested: #1f2c23;
+    --bg-elevated: #1c2921;
+    --fill: rgba(188, 208, 191, 0.12);
+    --fill-strong: rgba(188, 208, 191, 0.2);
+    --highlight: rgba(242, 238, 228, 0.09);
+    --separator: #2c3a31;
+    --border-control: #7f8d83;
+    --scrim: rgba(3, 10, 6, 0.7);
+    --hud: #26362c;
+    --avatar: #2c6446;
+    --label: #f2eee4;
+    --label-secondary: #a9b4a9;
+    --label-secondary-strong: #c5cec4;
+    --label-tertiary: #6b776e;
+    --label-quaternary: #47524a;
+    --tint: #6ccf96;
+    --tint-fill: #157f45;
+    --tint-strong: #7bd9a3;
+    --tint-pressed: #0e5c31;
+    --tint-fill-hover: #0f6d3a;
+    --tint-wash: #1d3627;
+    --tint-wash-pressed: #24422f;
+    --on-tint: #ffffff;
+    --red: #ff9285;
+    --red-pressed: #a02e22;
+    --red-fill: #c9402f;
+    --red-wash: #3d221d;
+    --orange: #f0a65a;
+    --orange-wash: #3a2a15;
+    --blue: #93b8ff;
+    --blue-wash: #1e2b45;
+    --indigo: #c1a9f7;
+    --indigo-wash: #2d2443;
+    --green: #7bd9a3;
+    --green-wash: #1d3627;
+    --on-hue: #08120c;
+    --bar-solid: #0f1712;
+    --segment-thumb: #3a4b40;
+    --shadow-card: none;
+    --shadow-raised: none;
+    --shadow-thumb: none;
+    --shadow-sheet: none;
+
+    --crop-maize-wash: #3b2f1c;
+    --crop-maize-ink: #ebbc70;
+    --crop-tomato-wash: #3b221d;
+    --crop-tomato-ink: #e18c7a;
+    --crop-yam-wash: #3b2b1c;
+    --crop-yam-ink: #daad81;
+    --crop-rice-wash: #3b321c;
+    --crop-rice-ink: #e1c679;
+    --crop-groundnut-wash: #3a2a1d;
+    --crop-groundnut-ink: #d2a988;
+    --crop-pepper-wash: #3b1c1c;
+    --crop-pepper-ink: #dd7e7e;
+    --crop-onion-wash: #3b1c37;
+    --crop-onion-ink: #cc8fc5;
+    --crop-plantain-wash: #323b1c;
+    --crop-plantain-ink: #c5e17a;
+    --crop-cassava-wash: #3b241c;
+    --crop-cassava-ink: #d09c8b;
+    --crop-millet-wash: #3a331d;
+    --crop-millet-ink: #c9bc92;
+    --crop-sorghum-wash: #3a1e1a;
+    --crop-sorghum-ink: #de8b7d;
+    --crop-soybean-wash: #383b1c;
+    --crop-soybean-ink: #d5dc7f;
+    --crop-cowpea-wash: #2e2d28;
+    --crop-cowpea-ink: #beb49d;
+
+    /* The landing: a raised alternate and the same deep-green "why" section. */
+    --landing-alt: #141e18;
+    --landing-dark: #0c3d24;
+    --landing-dark-text: #fbf8f3;
+    --landing-dark-secondary: #bcd0bf;
+    --landing-foot-text: #a9b4a9;
+    --landing-foot-link: #f2eee4;
+
+    color-scheme: dark;
+    --group-border: #27362d;
+    --accent: #e8953f;
+    --accent-large: #eda153;
+    --accent-text: #f0a65a;
+  }
+  :root[data-theme='dark'][data-contrast='more'] {
+    --label-secondary: #d3dbd2;
+    --label-secondary-strong: #d3dbd2;
+    --border-control: #a9b4a9;
+    --separator: #5c6b61;
+    --tint: #92e6b6;
+    --tint-strong: #92e6b6;
+    --group-border: #7f8d83;
+  }
+}
+/* The system's more-contrast setting, in dark mode: the same overrides as the
+   Outdoor contrast switch above. After the dark block on purpose (same
+   specificity, so the later rule wins). */
+@media screen and (prefers-color-scheme: dark) and (prefers-contrast: more) {
+  :root:not([data-theme='light']) {
+    --label-secondary: #d3dbd2;
+    --label-secondary-strong: #d3dbd2;
+    --border-control: #a9b4a9;
+    --separator: #5c6b61;
+    --tint: #92e6b6;
+    --tint-strong: #92e6b6;
+    --group-border: #7f8d83;
+  }
+}
+
+/* ── xLarge: the farmer and driver shells, the QR record ───────
+   Layout sets data-type-size="xl" on the shell root for farmers and drivers.
+   Every --text-* variable is redeclared here directly: a var() inside a custom
+   property resolves where it is declared, so overriding a base variable lower
+   in the tree would never reach --text-sm. Tab labels use text-[12px]. */
+[data-type-size='xl'] {
+  --text-large-title: 2.25rem; /* 36 */
+  --text-large-title--line-height: 2.6875rem; /* 43 */
+  --text-large-title--letter-spacing: calc(0.01em * var(--track-scale, 0));
+  --text-title1: 1.875rem; /* 30 */
+  --text-title1--line-height: 2.3125rem; /* 37 */
+  --text-title1--letter-spacing: calc(0.012em * var(--track-scale, 0));
+  --text-title2: 1.5rem; /* 24 */
+  --text-title2--line-height: 1.875rem; /* 30 */
+  --text-title2--letter-spacing: calc(0.003em * var(--track-scale, 0));
+  --text-title3: 1.375rem; /* 22 */
+  --text-title3--line-height: 1.75rem; /* 28 */
+  --text-title3--letter-spacing: calc(-0.012em * var(--track-scale, 0));
+  --text-headline: 1.1875rem; /* 19 */
+  --text-headline--line-height: 1.5rem; /* 24 */
+  --text-headline--letter-spacing: calc(-0.024em * var(--track-scale, 0));
+  --text-body: 1.1875rem; /* 19 */
+  --text-body--line-height: 1.5rem; /* 24 */
+  --text-body--letter-spacing: calc(-0.024em * var(--track-scale, 0));
+  --text-callout: 1.125rem; /* 18 */
+  --text-callout--line-height: 1.4375rem; /* 23 */
+  --text-callout--letter-spacing: calc(-0.024em * var(--track-scale, 0));
+  --text-subhead: 1.0625rem; /* 17 */
+  --text-subhead--line-height: 1.375rem; /* 22 */
+  --text-subhead--letter-spacing: calc(-0.025em * var(--track-scale, 0));
+  --text-footnote: 0.9375rem; /* 15 */
+  --text-footnote--line-height: 1.25rem; /* 20 */
+  --text-footnote--letter-spacing: calc(-0.015em * var(--track-scale, 0));
+  --text-caption1: 0.875rem; /* 14 */
+  --text-caption1--line-height: 1.1875rem; /* 19 */
+  --text-caption1--letter-spacing: calc(-0.011em * var(--track-scale, 0));
+  --text-caption2: 0.8125rem; /* 13 */
+  --text-caption2--line-height: 1.125rem; /* 18 */
+  --text-caption2--letter-spacing: calc(-0.006em * var(--track-scale, 0));
+
+  --text-xs: 0.875rem; /* caption1 */
+  --text-xs--line-height: 1.1875rem;
+  --text-xs--letter-spacing: calc(-0.011em * var(--track-scale, 0));
+  --text-sm: 1.0625rem; /* subhead */
+  --text-sm--line-height: 1.375rem;
+  --text-sm--letter-spacing: calc(-0.025em * var(--track-scale, 0));
+  --text-base: 1.1875rem; /* body */
+  --text-base--line-height: 1.5rem;
+  --text-base--letter-spacing: calc(-0.024em * var(--track-scale, 0));
+  --text-lg: 1.375rem; /* title3 */
+  --text-lg--line-height: 1.75rem;
+  --text-lg--letter-spacing: calc(-0.012em * var(--track-scale, 0));
+  --text-xl: 1.5rem; /* title2 */
+  --text-xl--line-height: 1.875rem;
+  --text-xl--letter-spacing: calc(0.003em * var(--track-scale, 0));
+  --text-2xl: 1.875rem; /* title1 */
+  --text-2xl--line-height: 2.3125rem;
+  --text-2xl--letter-spacing: calc(0.012em * var(--track-scale, 0));
+  --text-3xl: 2.25rem; /* large title */
+  --text-3xl--line-height: 2.6875rem;
+  --text-3xl--letter-spacing: calc(0.01em * var(--track-scale, 0));
+  --text-4xl: 2.25rem; /* large title */
+  --text-4xl--line-height: 2.6875rem;
+  --text-4xl--letter-spacing: calc(0.01em * var(--track-scale, 0));
+
+  --row-min: 56px;
+  font-size: var(--text-base);
+  line-height: var(--text-base--line-height);
+}
+
+/* Under a mouse on a desk, rows and fields may be 44px. After the xLarge
+   block on purpose: same specificity, so the later rule wins and farmer and
+   driver rows drop to 44px with their fields. */
+@media (pointer: fine) and (min-width: 64rem) {
+  :root,
+  [data-type-size='xl'] {
+    --row-min: 44px;
+    --field-h: 44px;
+  }
 }
 
 /* In @layer base, not unlayered: an unlayered `*` font rule beats every
-   layered class, which silently kept .headline in Hanken Grotesk. */
+   layered class. */
 @layer base {
   * {
-    font-family: 'Hanken Grotesk', 'Hanken Fallback Segoe', 'Hanken Fallback Arial', system-ui, sans-serif;
     box-sizing: border-box;
   }
 
+  /* On <html> and inherited, so a serif heading's own spans stay serif. */
+  html {
+    font-family: var(--font-sans);
+    font-optical-sizing: auto;
+  }
+
   body {
-    background-color: var(--paper);
-    color: var(--ink);
+    background-color: var(--bg-grouped);
+    color: var(--label);
     margin: 0;
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
     font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 }
 
+/* Gutters with the safe area: `px-gutter` on any full-width column. */
+@utility px-gutter {
+  padding-left: max(var(--gutter), env(safe-area-inset-left));
+  padding-right: max(var(--gutter), env(safe-area-inset-right));
+}
+
 /* Every custom class below that gets combined with Tailwind utilities in a
-   className (e.g. `certificate absolute ...`, `certificate bg-[var(--paper)]`)
-   MUST live in @layer components. Tailwind v4's `@import 'tailwindcss'` sets
-   up cascade layers (theme, base, components, utilities); a rule declared
-   with no @layer at all sits OUTSIDE that stack and beats every layered
-   rule regardless of source order or specificity — so an unlayered
-   `.certificate { position: relative }` silently wins over a combined
-   `absolute` utility instead of losing to it as the className order implies.
-   This bit us for real: the notification dropdown's `absolute` was being
-   overridden back to `.certificate`'s `position: relative`, and several
-   `certificate ... bg-[var(--paper)]` call sites were silently rendering
-   `--paper-lift` instead. @layer components sits below @layer utilities in
-   Tailwind's stack, so a combined utility class overrides these as expected. */
+   className MUST live in @layer components. Tailwind v4 sets up cascade layers
+   (theme, base, components, utilities); a rule declared with no @layer sits
+   outside that stack and beats every layered rule regardless of order or
+   specificity, so a combined utility (`certificate absolute`) would silently
+   lose. @layer components sits below utilities, so utilities win as the
+   className reads. */
 @layer components {
-  /* Confident display weight — mastheads, big money, brand wordmarks.
-     One face, one extra-bold cut, instead of switching families. */
+  /* Bold display marks. */
   .display {
     font-weight: 800;
     letter-spacing: -0.01em;
   }
 
-  /* Money, lot codes, timestamps, phone numbers — tabular figures so columns
-     of numbers actually line up. No dedicated mono face any more: one voice,
-     carried by weight and spacing instead of a family switch. */
+  /* Money, kilograms, lot codes, phone numbers, times. */
   .serial {
     font-variant-numeric: tabular-nums;
+    font-feature-settings:
+      'tnum' 1,
+      'case' 1;
     font-weight: 600;
+    color: inherit;
   }
 
-  /* Small tracked capitals — ledger column heads, field labels, captions.
-     11px floor: functional text never drops below it (sunlight legibility). */
-  .smallcaps {
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  /* Editorial serif headline (D-048): light weight, tight tracking. Pair
-     with one <em> for the italic accent word. */
-  .headline {
-    font-family: var(--serif);
-    font-weight: 400;
+  /* Headlines are the journal's serif, with one gold italic word (<em>).
+     Size comes from the text-* class. */
+  .headline,
+  .text-large-title,
+  .text-title1,
+  .text-title2 {
+    font-family: var(--font-serif);
     letter-spacing: -0.015em;
-    line-height: 1.08;
-    font-optical-sizing: auto;
-    /* No lonely last word ("farm." on a line of its own). */
     text-wrap: balance;
   }
-  .headline em,
-  .accent-word {
-    font-family: var(--serif);
+  .headline {
+    font-weight: 500;
+  }
+  .headline em {
     font-style: italic;
-    color: var(--gold-deep);
-  }
-  .on-dark .headline em,
-  .on-dark .accent-word,
-  .plate .headline em {
-    color: var(--gold-bright);
-  }
-
-  /* Widely tracked section label above a headline. */
-  .eyebrow {
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.24em;
-    text-transform: uppercase;
-    color: var(--gold-ink);
-  }
-  .on-dark .eyebrow,
-  .plate .eyebrow {
-    color: var(--gold-bright);
+    color: var(--accent-large);
   }
 }
 
 /* ── Browser surfaces carry the design too ─────────────────── */
 ::selection {
-  background: var(--forest);
-  color: var(--paper-lift);
+  background: var(--tint-wash);
+  color: var(--label);
 }
 input,
 textarea,
 select {
-  caret-color: var(--gold);
+  caret-color: var(--tint);
 }
-/* Native checkboxes, radios and range sliders take the brand green, not the
-   browser's default blue. */
-:root {
-  accent-color: var(--forest);
-}
-/* The focus ring: deep green on light grounds (10:1), bright gold on the
-   dark field. Offset so it never sits on top of the control it marks. */
-:focus-visible {
-  outline: 2px solid var(--forest-night);
-  outline-offset: 2px;
-}
-.plate :focus-visible,
-.on-dark :focus-visible {
-  outline-color: var(--gold-bright);
+/* One focus ring: 2px tint at a 2px offset (5.06 on white, 4.54 on grey).
+   In @layer base so a utility can change it where the spec intends:
+   `-outline-offset-2` draws it inside a grouped row (whose group clips
+   overflow), `outline-none` removes it from a sheet panel or an input whose
+   wrapper carries the ring. Unlayered, it would beat every utility. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--tint);
+    outline-offset: 2px;
+  }
+  /* The dark HUD toasts: a white ring. */
+  .toaster :focus-visible {
+    outline-color: #ffffff;
+  }
 }
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--paper-deep);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--ink-3);
-  border: 3px solid var(--paper-deep);
+  background: var(--label-quaternary);
+  border: 3px solid transparent;
+  background-clip: padding-box;
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--ink-5);
+  background-color: var(--label-tertiary);
 }
 ::placeholder {
-  color: #6b7369; /* 4.6:1 on cards: a hint must be readable */
+  color: var(--label-secondary); /* 5.23 on a white field: a hint must be readable */
   opacity: 1;
 }
 
-/* ── Card furniture ─────────────────────────────────────────
-   The two clearest reversals of the paper world: generous rounding
-   instead of "2px max, square security-print corners," and a soft
-   cast shadow instead of "no drop shadows, depth is printed." */
+/* ── Surfaces ────────────────────────────────────────────────── */
 @layer components {
-  /* Kept the class name (internal, not user-visible) to cascade through every
-     page that already reads it — redefined the shape entirely: a raised
-     white card instead of a doubled-hairline paper frame. */
+  /* The card: warm white on cream, a hairline and a soft warm shadow (in
+     dark, a raised green with no shadow). More contrast darkens the edge. */
   .certificate {
     position: relative;
-    background: var(--paper-lift);
-    border: 1px solid var(--ink-1);
-    border-radius: 20px;
-    box-shadow: 0 1px 2px rgba(40, 30, 15, 0.05), 0 18px 40px -22px rgba(40, 30, 15, 0.28);
+    background: var(--bg-cell);
+    border: 1px solid var(--group-border);
+    border-radius: var(--radius-group);
+    box-shadow: var(--shadow-card);
   }
 
-  /* The deep-green field: feature sections, panel and modal headers, the
-     footer. White type; gold eyebrows and italic accents via .on-dark. */
-  .plate {
-    background: var(--forest-night);
-    color: var(--paper-lift);
-    position: relative;
-  }
-  .plate-inset {
-    box-shadow: inset 0 0 0 1px var(--forest), inset 0 0 0 2px color-mix(in srgb, var(--paper-lift) 25%, transparent);
+  /* Media cards (lot tiles) lift off the page. */
+  .tile {
+    box-shadow: var(--shadow-card);
   }
 
-  /* Header rule under column heads / card titles — one soft line, not a
-     doubled ledger rule (that discipline was paper's signature, not this
-     world's). */
+  /* A hairline under column heads and card titles. */
   .rule-double {
-    border-bottom: 1px solid var(--ink-2);
+    border-bottom: 1px solid var(--separator);
   }
 
   /* No-photo panel for a lot that genuinely has none (every USSD/voice
-     listing, by construction — see photos.ts). Never a stand-in photo:
-     a considered brand-colored ground carrying the crop's line icon. */
+     listing). The crop wash is set inline; this is the fallback. */
   .hatch {
-    background: var(--forest-wash);
+    background: var(--tint-wash);
   }
 
-  /* State pill — a solid rounded chip instead of a doubled rubber-stamp
-     border. Kept the class name; the whole shape underneath changed. */
+  /* State capsule. */
   .stamp {
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    border-radius: 999px;
+    font-weight: 600;
+    letter-spacing: 0;
+    border-radius: var(--radius-capsule);
+  }
+
+  /* ── Bars: solid ─────────────────────────────────────────────
+     .bar-material is opaque --bar-solid. Modifiers:
+       .bar-clear     transparent at the top of the page;
+       .is-scrolled   set from useScrolled(): a hairline under the bar, which
+                      must be positioned (sticky or fixed). */
+  .bar-material {
+    --bar-bg: var(--bar-solid);
+    background-color: var(--bar-bg);
+    transition: background-color var(--dur-base) var(--ease-standard);
+  }
+  .bar-material.bar-clear:not(.is-scrolled) {
+    --bar-bg: transparent;
+  }
+  .bar-material.is-scrolled::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    top: 100%;
+    height: var(--bar-edge-h);
+    background: var(--separator);
+    pointer-events: none;
   }
 }
 
 /* ── Motion ────────────────────────────────────────────────────
-   Every animation here says something: a thing arrived, a thing is live, a
-   thing is loading, a thing moved. Only transform and opacity move (the
-   skeleton shimmer and the handset backlight are the two paint-only
-   exceptions). Durations come from the scale in :root, and one
-   prefers-reduced-motion block at the end of this section switches all of
-   it off. Presses and hovers are transitions on the controls themselves
-   (btnCls and friends in ui.tsx), so a second tap interrupts them cleanly. */
+   Every animation says something: a thing arrived, is live, is loading, or
+   moved. Only transform and opacity move (the handset backlight is the one
+   paint exception). Every transition can be interrupted; nothing waits on an
+   animation before accepting a tap. One prefers-reduced-motion block at the
+   end turns slides, scales, pushes and springs into 150ms fades and stops
+   every loop. */
 
-/* A new card (an offer, a match, a payout) settles into place: a few pixels
-   and a fade, not a stamp, because these cards remount on every visit. */
+/* A new card (an offer, a match, a payout) settles into place. */
 @keyframes card-land {
   from {
     opacity: 0;
@@ -374,23 +919,15 @@ select {
   animation: card-land var(--dur-slow) var(--ease-out) both;
 }
 
-/* A grade being stamped: the one place the seal still presses down. */
+/* A grade landing: 0.9 → 1 and a fade, on the snappy spring, no rotation. */
 @keyframes stamp-land {
-  0% {
-    transform: scale(1.3) rotate(-4deg);
+  from {
     opacity: 0;
-  }
-  60% {
-    transform: scale(0.97) rotate(0.5deg);
-    opacity: 1;
-  }
-  100% {
-    transform: none;
-    opacity: 1;
+    transform: scale(0.9);
   }
 }
 .stamp-land {
-  animation: stamp-land var(--dur-slow) var(--ease-out) both;
+  animation: stamp-land var(--dur-slow) var(--spring-snappy) both;
 }
 
 /* Finished route legs draw themselves in, once, when the trace opens. */
@@ -406,8 +943,8 @@ select {
   animation: route-ink var(--dur-slow) var(--ease-out) both;
 }
 
-/* A live pulse, gold and damped, for states in motion (waiting on a farmer,
-   a driver on the road, matching running). Never on static content. */
+/* The live dot, in the state's own hue (currentColor), only on states that are
+   moving now. */
 @keyframes ember {
   0%,
   100% {
@@ -421,9 +958,7 @@ select {
   animation: ember 1.8s var(--ease-in-out) infinite;
 }
 
-/* ── The handset ───────────────────────────────────────────────
-   A ringing phone is the one moment the world moves on its own:
-   the shell shivers and the LCD backlight pulses with the tone. */
+/* ── The handset (frozen prop) ──────────────────────────────── */
 @keyframes handset-ring {
   0%,
   100% {
@@ -447,8 +982,6 @@ select {
   transform-origin: bottom center;
   animation: handset-ring 1.4s var(--ease-in-out) infinite;
 }
-
-/* Backlight surge under the ring. */
 @keyframes lcd-pulse {
   0%,
   100% {
@@ -461,9 +994,6 @@ select {
 .lcd-pulse {
   animation: lcd-pulse 1.4s var(--ease-in-out) infinite;
 }
-
-/* Speaking indicator: four bars that grow from the baseline while the IVR
-   talks. scaleY, not height, so nothing around them reflows. */
 @keyframes wave-bar {
   0%,
   100% {
@@ -479,14 +1009,20 @@ select {
   animation: wave-bar 0.6s var(--ease-in-out) infinite;
 }
 
-/* Loading bars shimmer left to right in the cream ramp, and only appear
-   after 150ms, so a fast load never flashes them. */
-@keyframes shimmer {
+/* Loading: row-shaped bars of --fill-strong that stay hidden for 150ms (a fast
+   load never flashes them), then pulse in opacity. No gradient shimmer. */
+@keyframes skeleton-wait {
+  from,
+  to {
+    visibility: hidden;
+  }
+}
+@keyframes skeleton-pulse {
   from {
-    background-position: 200% 0;
+    opacity: 0.55;
   }
   to {
-    background-position: -200% 0;
+    opacity: 1;
   }
 }
 @keyframes appear {
@@ -495,14 +1031,13 @@ select {
   }
 }
 .skeleton {
-  background: linear-gradient(90deg, var(--paper-deep) 0%, var(--paper-lift) 50%, var(--paper-deep) 100%);
-  background-size: 200% 100%;
+  background: var(--fill-strong);
   animation:
-    appear var(--dur-base) var(--ease-out) 150ms both,
-    shimmer 1.6s var(--ease-in-out) infinite;
+    skeleton-wait 150ms linear,
+    skeleton-pulse 0.8s var(--ease-standard) 150ms infinite alternate both;
 }
 
-/* A toast rises from the bottom edge it is pinned to, and sinks back. */
+/* Toasts: in on the snappy spring, out over --dur-base. */
 @keyframes toast-in {
   from {
     opacity: 0;
@@ -517,26 +1052,47 @@ select {
 }
 .toast-in {
   transform-origin: bottom center;
-  animation: toast-in var(--dur-slow) var(--ease-out) both;
+  animation: toast-in var(--dur-slow) var(--spring-snappy) both;
 }
 .toast-out {
   transform-origin: bottom center;
-  animation: toast-out var(--dur-base) var(--ease-in-out) both;
+  animation: toast-out var(--dur-base) var(--ease-standard) both;
 }
 
-/* Dialogs: the veil fades, the panel rises a few pixels and settles. The
-   curve lands most of the way in the first ~120ms; the rest is the soft
-   settle. The side drawer slides in from the edge it is attached to.
-   Closing is instant: a dismissed thing should just be gone. */
+/* Sheets. Phones (below 640px): rise from the bottom over --dur-sheet on
+   --ease-sheet and leave downward in 250ms (the panel stays mounted for
+   those 250ms). Desk: a form sheet that scales from 0.96 and fades. The scrim
+   fades over --dur-base. The side drawer slides in from its edge. */
 @keyframes scrim-in {
   from {
+    opacity: 0;
+  }
+}
+@keyframes scrim-out {
+  to {
     opacity: 0;
   }
 }
 @keyframes dialog-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.985);
+    transform: scale(0.96);
+  }
+}
+@keyframes dialog-out {
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes sheet-out {
+  to {
+    transform: translateY(100%);
   }
 }
 @keyframes drawer-in {
@@ -546,40 +1102,43 @@ select {
   }
 }
 .scrim-in {
-  animation: scrim-in var(--dur-base) var(--ease-out) both;
+  animation: scrim-in var(--dur-base) var(--ease-standard) both;
+}
+.scrim-out {
+  animation: scrim-out 250ms var(--ease-standard) both;
 }
 .dialog-in {
-  transform-origin: top center;
-  animation: dialog-in var(--dur-slow) var(--ease-out) both;
+  transform-origin: center;
+  animation: dialog-in var(--dur-base) var(--ease-out) both;
+}
+.dialog-out {
+  transform-origin: center;
+  animation: dialog-out 250ms var(--ease-standard) both;
 }
 .drawer-in {
-  animation: drawer-in var(--dur-slow) var(--ease-out) both;
-}
-/* On a phone a dialog is a sheet at the bottom of the screen, so it rises. */
-@keyframes sheet-in {
-  from {
-    opacity: 0;
-    transform: translateY(32px);
-  }
+  animation: drawer-in var(--dur-sheet) var(--ease-sheet) both;
 }
 @media (max-width: 39.99rem) {
   .dialog-in {
     transform-origin: bottom center;
-    animation-name: sheet-in;
+    animation: sheet-in var(--dur-sheet) var(--ease-sheet) both;
+  }
+  .dialog-out {
+    transform-origin: bottom center;
+    animation: sheet-out 250ms var(--ease-standard) both;
   }
 }
 
-/* The sliding highlight in pill groups (SlidingPillGroup): it travels from
-   the old choice to the new one, like an iOS segmented control. */
+/* The sliding thumb in segmented controls and the tab lens (SlidingPillGroup):
+   it travels from the old choice to the new one on the snappy spring. */
 .pill-indicator.is-animated {
   transition:
-    transform var(--dur-slow) var(--ease-out),
-    width var(--dur-slow) var(--ease-out),
-    height var(--dur-slow) var(--ease-out);
+    transform var(--dur-slow) var(--spring-snappy),
+    width var(--dur-slow) var(--spring-snappy),
+    height var(--dur-slow) var(--spring-snappy);
 }
 
-/* Navigation in progress: a hairline across the top that creeps toward the
-   end. Hidden for the first 150ms, so quick switches show nothing at all. */
+/* Navigation in progress: a hairline across the top, hidden for 150ms. */
 @keyframes nav-progress {
   0% {
     transform: scaleX(0);
@@ -598,14 +1157,12 @@ select {
   inset: 0 0 auto 0;
   z-index: 60;
   height: 2px;
-  background: var(--forest);
+  background: var(--tint-fill);
   transform-origin: left;
   animation: nav-progress 3s cubic-bezier(0.1, 0.7, 0.3, 1) 0.15s both;
 }
 
-/* Disclosures open by growing to their height where the browser can animate
-   to `auto` (Chromium); elsewhere they open at once. The chevron beside the
-   summary turns either way. */
+/* Disclosures grow to their height where the browser can animate to auto. */
 @supports (interpolate-size: allow-keywords) {
   details {
     interpolate-size: allow-keywords;
@@ -624,13 +1181,11 @@ select {
 
 html {
   scroll-behavior: smooth;
-  /* A sheet that locks scrolling hides the scrollbar; the gutter stays, so
-     the page behind does not jump sideways. */
+  /* A sheet that locks scrolling hides the scrollbar; the gutter stays. */
   scrollbar-gutter: stable;
 }
 
-/* Cards rise in the first time they appear (never on a refetch); the page
-   staggers at most six of them, 35ms apart. */
+/* Lot tiles rise in once (never on a refetch), at most six, 35ms apart. */
 @keyframes rise-in {
   from {
     opacity: 0;
@@ -641,8 +1196,7 @@ html {
   animation: rise-in var(--dur-base) var(--ease-out) both;
 }
 
-/* A photo fades in over its crop's own colour once it has loaded. A cached
-   photo is shown at once (the class is never added). */
+/* A photo fades in once loaded; a cached photo shows at once. */
 .photo-fade {
   opacity: 0;
   transition: opacity var(--dur-base) var(--ease-out);
@@ -651,8 +1205,8 @@ html {
   opacity: 1;
 }
 
-/* Timeline: a step that arrives while the page is open draws its rail down
-   and its dot pops in; the current step breathes a soft halo. */
+/* Timeline: an arriving step draws its rail and pops its dot; the current
+   step breathes a halo at 20% of its own hue (currentColor). */
 @keyframes rail-grow {
   from {
     transform: scaleY(0);
@@ -669,7 +1223,7 @@ html {
   animation: rail-grow var(--dur-slow) var(--ease-out) both;
 }
 .step-new .step-dot {
-  animation: dot-pop var(--dur-base) var(--ease-out) var(--dur-fast) both;
+  animation: dot-pop var(--dur-base) var(--spring-snappy) var(--dur-fast) both;
 }
 .step-new .step-text {
   animation: rise-in var(--dur-base) var(--ease-out) var(--dur-fast) both;
@@ -677,17 +1231,18 @@ html {
 @keyframes halo {
   0%,
   100% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--gold) 22%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 20%, transparent);
   }
   50% {
-    box-shadow: 0 0 0 7px color-mix(in srgb, var(--gold) 8%, transparent);
+    box-shadow: 0 0 0 7px color-mix(in srgb, currentColor 8%, transparent);
   }
 }
 .step-current {
-  animation: halo 2.4s ease-in-out infinite;
+  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 20%, transparent);
+  animation: halo 2.4s var(--ease-in-out) infinite;
 }
 
-/* A confirmation: the circle draws, then the tick. */
+/* A confirmation: the circle draws, then the tick, on the smooth spring. */
 @keyframes draw {
   from {
     stroke-dashoffset: 1;
@@ -695,24 +1250,38 @@ html {
 }
 .check-draw circle {
   stroke-dasharray: 1;
-  animation: draw var(--dur-slow) var(--ease-out) both;
+  animation: draw var(--dur-spring-smooth) var(--spring-smooth) both;
 }
 .check-draw path {
   stroke-dasharray: 1;
-  animation: draw var(--dur-base) var(--ease-out) 0.28s both;
+  animation: draw var(--dur-slow) var(--spring-smooth) 0.28s both;
 }
 
-/* Moving between pages (React Router viewTransition): no whole-page
-   crossfade. The header and tab bar hold still; only the page content fades
-   and rises a few pixels. */
+/* Moving between pages (React Router viewTransition). The header and tab bar
+   hold still. A tab switch crossfades over --dur-base. A drill-in
+   (html[data-nav="push"], set by lib/nav.ts) slides the new page in from 24px
+   on the right over --dur-sheet; Back (data-nav="pop") reverses it.
+   vt-header, vt-tabbar and vt-page are the only view-transition names. */
 ::view-transition-group(root) {
   animation: none;
 }
 ::view-transition-old(page) {
-  animation: page-out var(--dur-fast) var(--ease-in-out) both;
+  animation: page-out var(--dur-base) var(--ease-standard) both;
 }
 ::view-transition-new(page) {
-  animation: page-in var(--dur-base) var(--ease-out) both;
+  animation: page-in var(--dur-base) var(--ease-standard) both;
+}
+html[data-nav='push']::view-transition-old(page) {
+  animation: page-out var(--dur-fast) var(--ease-standard) both;
+}
+html[data-nav='push']::view-transition-new(page) {
+  animation: push-in var(--dur-sheet) var(--ease-sheet) both;
+}
+html[data-nav='pop']::view-transition-old(page) {
+  animation: page-out var(--dur-fast) var(--ease-standard) both;
+}
+html[data-nav='pop']::view-transition-new(page) {
+  animation: pop-in var(--dur-sheet) var(--ease-sheet) both;
 }
 @keyframes page-out {
   to {
@@ -722,7 +1291,18 @@ html {
 @keyframes page-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+  }
+}
+@keyframes push-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
   }
 }
 .vt-page {
@@ -735,41 +1315,85 @@ html {
   view-transition-name: tab-bar;
 }
 
-/* The off switch for everything above. */
+/* Low-end devices (html.lite, set in main.tsx from deviceMemory,
+   hardwareConcurrency or Save-Data): no glass (see .bar-material), no
+   skeleton pulse, no lot-tile rise, no photo fade. */
+html.lite .skeleton {
+  animation: skeleton-wait 150ms linear;
+}
+html.lite .rise-in {
+  animation: none;
+}
+html.lite .photo-fade {
+  transition: none;
+  opacity: 1;
+}
+
+/* The off switch for everything above: slides, scales, pushes and springs
+   become 150ms opacity fades; loops stop. State changes still show, in words. */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
+  ::view-transition-group(*) {
     animation: none !important;
   }
+  ::view-transition-old(*),
+  html[data-nav]::view-transition-old(page) {
+    animation: fade-out 150ms linear both !important;
+  }
+  ::view-transition-new(*),
+  html[data-nav]::view-transition-new(page) {
+    animation: fade-in 150ms linear both !important;
+  }
   .rise-in,
-  .step-new .step-rail,
-  .step-new .step-dot,
+  .seal-land,
+  .stamp-land,
+  .toast-in,
+  .scrim-in,
+  .dialog-in,
+  .drawer-in,
   .step-new .step-text,
+  .step-new .step-dot {
+    animation: fade-in 150ms linear both;
+  }
+  .toast-out,
+  .scrim-out,
+  .dialog-out {
+    animation: fade-out 150ms linear both;
+  }
+  .step-new .step-rail,
   .step-current,
   .check-draw circle,
   .check-draw path,
-  .seal-land,
-  .stamp-land,
   .route-ink,
   .ember,
   .handset-ring,
   .lcd-pulse,
-  .wave-bar,
-  .skeleton,
-  .toast-in,
-  .toast-out,
-  .scrim-in,
-  .dialog-in,
-  .drawer-in {
+  .wave-bar {
     animation: none;
+  }
+  .skeleton {
+    animation: skeleton-wait 150ms linear;
   }
   .wave-bar {
     transform: scaleY(0.6);
   }
   .pill-indicator.is-animated,
-  details::details-content {
+  details::details-content,
+  .bar-material {
     transition: none;
+  }
+  .photo-fade {
+    transition: none;
+    opacity: 1;
   }
   .nav-progress {
     animation: none;
@@ -781,16 +1405,62 @@ html {
   }
 }
 
-/* ── Interaction details (D-048 polish; Vercel/WCAG 2.2/HIG research) ── */
+/* ── Interaction details ─────────────────────────────────────── */
 @layer base {
   html {
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
-    /* Anchor jumps and keyboard focus land below the sticky header,
-       never under it (WCAG 2.4.11 Focus Not Obscured). */
-    scroll-padding-top: 96px;
+    /* Anchor jumps and keyboard focus land below the bars, never under them
+       (WCAG 2.4.11): the nav bar plus 16px on phones, 68px on desk, and 52px
+       more while the market search strip is pinned ([data-pinned-search]). */
+    scroll-padding-top: calc(var(--navbar-h) + env(safe-area-inset-top) + 16px);
+  }
+  /* The driver map. `isolate` keeps the map's own layers under the app's bars. */
+  .f2m-map {
+    isolation: isolate;
+    border-radius: 12px;
+  }
+  .f2m-map .f2m-pin {
+    display: block;
+    width: 18px;
+    height: 18px;
+    border: 3px solid #fff;
+    border-radius: 999px;
+    background: #1f6f43;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.45);
+  }
+  .f2m-map .f2m-pin-driver {
+    background: #c75d0a;
+  }
+  .f2m-map .f2m-pin > span {
+    position: absolute;
+    top: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--bg-cell);
+    color: var(--label);
+    font: 600 12px/1.4 var(--font-sans, sans-serif);
+    white-space: nowrap;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+  }
+  /* The "sharing your location" pill floats over the page: the end of the page
+     clears it, and keyboard focus never lands behind it. */
+  html:has([data-sharing]) {
+    scroll-padding-bottom: calc(144px + env(safe-area-inset-bottom));
+  }
+  html:has([data-sharing]) #main > footer {
+    padding-bottom: 4rem;
+  }
+  html:has([data-pinned-search]) {
+    scroll-padding-top: calc(var(--navbar-h) + env(safe-area-inset-top) + 68px);
+  }
+  @media (min-width: 64rem) {
+    html,
+    html:has([data-pinned-search]) {
+      scroll-padding-top: calc(var(--toolbar-h) + 16px);
+    }
   }
   /* A tap is a tap: no 300ms double-tap-zoom wait, no grey flash. */
   a,
@@ -804,8 +1474,8 @@ html {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
   }
-  /* Under a mouse, pressable things say so (Tailwind v4 leaves buttons on the
-     arrow), disabled ones say no, and ones waiting on the network say wait. */
+  /* Under a mouse, pressable things say so, disabled ones say no, and ones
+     waiting on the network say wait. */
   button:not(:disabled),
   [role='button'],
   summary,
@@ -821,8 +1491,7 @@ html {
   a[aria-busy='true'] {
     cursor: wait;
   }
-  /* Disclosures draw their own chevron (see the rotating Glyph beside each
-     summary), so the browser's triangle goes. */
+  /* Disclosures draw their own chevron, so the browser's triangle goes. */
   summary {
     list-style: none;
   }
@@ -831,15 +1500,19 @@ html {
   }
   /* Windows dark mode otherwise paints native dropdowns unreadable. */
   select {
-    background-color: var(--paper-lift);
-    color: var(--ink);
+    background-color: var(--bg-cell);
+    color: var(--label);
   }
-  /* Paragraphs avoid a lone last word. */
+  /* Headings balance; paragraphs avoid a lone last word. */
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
   p,
   li {
     text-wrap: pretty;
   }
-  /* Opening quotes hang outside the text edge (Safari), as in print. */
   .headline {
     hanging-punctuation: first;
   }
@@ -852,29 +1525,19 @@ html {
   }
 }
 
-/* People who ask their system for more contrast get it. */
-@media (prefers-contrast: more) {
-  :root {
-    --ink-6: #3d4a41;
-    --ink-5: #56625a;
-    --ink-2: #9a9f95;
-    --ink-1: #bcbdb1;
-    --field-border: #3d4a41;
-  }
-  .certificate {
-    border-color: var(--ink-5);
-  }
-}
-
 /* Windows high-contrast (forced colours): keep shapes visible. */
 @media (forced-colors: active) {
   .certificate,
+  .tile,
+  .sheet,
   .stamp,
-  .skeleton {
+  .skeleton,
+  .bar-material {
     border: 1px solid CanvasText;
   }
   button,
-  a[class*='rounded-full'] {
+  a[class*='rounded-full'],
+  a[class*='rounded-capsule'] {
     border: 1px solid ButtonText;
   }
   :focus-visible {
@@ -882,15 +1545,14 @@ html {
   }
 }
 
-/* A photo that is still loading shows a soft cream block, not a white hole. */
+/* A photo that is still loading shows a soft fill block, not a white hole. */
 .certificate img,
 img[src*='/photos/'],
 img[src*='/images/crops/'] {
-  background-color: var(--paper-deep);
+  background-color: var(--fill-strong);
 }
 
-/* A row that scrolls sideways on a phone: no scrollbar, and its edges fade
-   so it is plain there is more to the right. */
+/* A row that scrolls sideways on a phone: no scrollbar, and its edges fade. */
 .scroll-row {
   scrollbar-width: none;
 }
@@ -904,16 +1566,22 @@ img[src*='/images/crops/'] {
 }
 
 /* Printing a contract or a trace record gives a clean page: no header, nav,
-   footer, toasts or shadows, and links show where they go. */
+   footer, toasts or shadows, and links show where they go. PageHeader (the
+   page's own h1 and summary, class .page-header) is the one header that
+   prints. */
 @media print {
-  header,
+  /* The dark tokens are screen-only, so print reads the light set. */
+  :root {
+    color-scheme: light;
+  }
+  header:not(.page-header),
+  .print-hide,
   nav,
   footer,
-  [aria-live] {
+  .toaster {
     display: none !important;
   }
-  body,
-  .plate {
+  body {
     background: #fff !important;
     color: #000 !important;
   }
@@ -925,5 +1593,20 @@ img[src*='/images/crops/'] {
   a[href^='http']::after {
     content: ' (' attr(href) ')';
     font-size: 0.8em;
+  }
+}
+
+/* Unlayered on purpose: these must beat the map library's own sheet and the utility classes. */
+.f2m-map.maplibregl-map .maplibregl-ctrl-attrib {
+  background: var(--bg-cell);
+  color: var(--label-secondary);
+}
+.f2m-map.maplibregl-map .maplibregl-ctrl-attrib a {
+  color: inherit;
+}
+@media (max-width: 63.99rem) {
+  /* Above the tab bar where there is one. */
+  html:has(.vt-tabbar:not(.hidden)) [data-sharing] {
+    bottom: calc(76px + env(safe-area-inset-bottom));
   }
 }

@@ -1,6 +1,7 @@
 import { registerScreens } from './machine';
 import {
   driverActive,
+  driverRelease,
   driverHome,
   driverOfferDetail,
   driverOffers,
@@ -11,6 +12,7 @@ import {
   driverRegRegion,
   driverRegVehicle,
 } from './screens/driver';
+import { deleteConfirm, helpScreen, reportWhat, reportWhich } from './screens/help';
 import { home } from './screens/home';
 import { langSettings, langWelcome } from './screens/language';
 import { lotDetail, lotEditPrice, lotEditQty, lotEditReady, lotSoldConfirm, lotsList, lotWithdrawConfirm } from './screens/lots';
@@ -30,6 +32,10 @@ registerScreens(
   regDistrict,
   regConfirm,
   home,
+  helpScreen,
+  reportWhat,
+  reportWhich,
+  deleteConfirm,
   sellCommodity,
   sellUnit,
   sellQty,
@@ -67,6 +73,7 @@ registerScreens(
   driverOffers,
   driverOfferDetail,
   driverActive,
+  driverRelease,
   driverPayments,
 );
 

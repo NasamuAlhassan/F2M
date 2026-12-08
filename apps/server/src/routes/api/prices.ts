@@ -4,6 +4,7 @@ import {
   guidanceText,
   ingestFeed,
   latestByMarket,
+  listCommodities,
   listMarketPrices,
   listUnits,
   marketOverview,
@@ -20,8 +21,11 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+import { simMode } from '../../simMode';
 
-const regionQuery = z.object({ regionCode: z.string().optional() });
+// `locale`: the language for the sentences (trendText, outlook.text). The figures and the
+// `trend.direction` code are in every answer, for a screen that words them itself.
+const regionQuery = z.object({ regionCode: z.string().optional(), locale: z.string().default('en') });
 
 /** The unit a crop is usually sold in — the biggest formal one — so prices read "per bag", not only "per kg". */
 function primaryUnit(commodityId: string) {
@@ -33,6 +37,8 @@ function primaryUnit(commodityId: string) {
 }
 
 const DAY = 24 * 60 * 60 * 1000;
+/** The calendar day of a one-day bucket that began a millisecond before it. */
+const dayOf = (bucketStart: number) => new Date(bucketStart + DAY - 1).toISOString().slice(0, 10);
 
 /**
  * Prices (D-053) — public, like the notice board at the market gate. Everything
@@ -42,7 +48,7 @@ const DAY = 24 * 60 * 60 * 1000;
 export async function priceRoutes(app: FastifyInstance): Promise<void> {
   // The whole market at a glance: price, trend, sparkline, and who has / wants what.
   app.get('/prices/overview', async (req) => {
-    const { regionCode } = regionQuery.parse(req.query);
+    const { regionCode, locale } = regionQuery.parse(req.query);
     const now = Date.now();
     const rows = (await marketOverview({ regionCode, now })).map((o) => {
       const commodity = getCommodityByCode(o.commodityCode);
@@ -50,15 +56,42 @@ export async function priceRoutes(app: FastifyInstance): Promise<void> {
         ...o,
         commodityName: t('en', commodity.nameKey),
         unit: primaryUnit(commodity.id),
-        trendText: trendText(o.trend),
+        trendText: trendText(o.trend, locale),
       };
     });
     return { generatedAt: now, crops: rows };
   });
 
+  // Day by day, and what changed since the last day with a price. Only days that have one.
+  app.get('/prices/daily', async (req) => {
+    const { regionCode } = regionQuery.parse(req.query);
+    const now = Date.now();
+    // Calendar days, which in Ghana are UTC days: count back from the last moment of today.
+    const endOfToday = (Math.floor(now / DAY) + 1) * DAY - 1;
+    const crops = await Promise.all(
+      listCommodities().map(async (commodity) => {
+        const points = (await priceSeries(commodity.id, { regionCode, days: 90, bucketDays: 1, now: endOfToday }))
+          .slice(-30)
+          .map((p) => ({ day: dayOf(p.t), pricePerKg: p.median, count: p.count }));
+        const latest = points.at(-1) ?? null;
+        const previous = points.at(-2) ?? null;
+        return {
+          commodityCode: commodity.code,
+          commodityName: t('en', commodity.nameKey),
+          unit: primaryUnit(commodity.id),
+          latest: latest && { day: latest.day, pricePerKg: latest.pricePerKg },
+          previous: previous && { day: previous.day, pricePerKg: previous.pricePerKg },
+          change: latest && previous ? latest.pricePerKg / previous.pricePerKg - 1 : null,
+          series: points,
+        };
+      }),
+    );
+    return { generatedAt: now, simulated: simMode(), crops };
+  });
+
   // One crop in depth: this week's picture, the long history, the seasons, the markets.
   app.get<{ Params: { code: string } }>('/prices/crop/:code', async (req) => {
-    const { regionCode } = regionQuery.parse(req.query);
+    const { regionCode, locale } = regionQuery.parse(req.query);
     const commodity = getCommodityByCode(req.params.code.toUpperCase());
     const now = Date.now();
     const outlook = await seasonalOutlook(commodity.id, now);
@@ -85,7 +118,7 @@ export async function priceRoutes(app: FastifyInstance): Promise<void> {
             ...outlook,
             text:
               Math.abs(outlook.twoMonths) >= 0.05
-                ? t('en', outlook.twoMonths > 0 ? 'price.outlook.rise' : 'price.outlook.fall', { pct: Math.round(Math.abs(outlook.twoMonths) * 100) })
+                ? t(locale, outlook.twoMonths > 0 ? 'price.outlook.rise' : 'price.outlook.fall', { pct: Math.round(Math.abs(outlook.twoMonths) * 100) })
                 : null,
           }
         : null,

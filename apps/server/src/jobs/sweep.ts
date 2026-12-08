@@ -6,6 +6,12 @@ import {
   expireStaleVoiceCalls,
   placePendingVoiceCalls,
   pollPaymentsOnce,
+  recoverStuckFunding,
+  recoverStuckJobFunding,
+  forgetStaleLocations,
+  redispatchOrphanedJobs,
+  refundIdleFees,
+  releaseNoShows,
   refreshPriceFeeds,
   sweepAlerts,
   refundMissedPickups,
@@ -15,6 +21,10 @@ import {
   sweepListings,
   sweepOffers,
   sweepSettlement,
+  deleteSetting,
+  dueEvery,
+  setSetting,
+  withLease,
 } from '@ftm/core';
 import type { FastifyBaseLogger } from 'fastify';
 
@@ -42,24 +52,48 @@ export interface SweepResult {
   priceAlertsSent: number;
 }
 
-/** One full sweep pass: expiries → missed-pickup refunds → job dispatch upkeep → rematch → releases → payment polling. */
-export async function sweepOnce(now = Date.now()): Promise<SweepResult> {
-  const expiredOffers = await expireOffers(now);
-  const threads = await sweepOffers(now);
-  const listings = await sweepListings(now);
-  const expiredDemands = await expireDemands(now);
-  const missedPickupsRefunded = await refundMissedPickups(now);
-  const expiredJobOffers = await expireJobOffers(now);
-  const staleJobsCancelled = await cancelStaleJobs(now);
-  await runMatching(); // catch demand/lot pairs that appeared between event-driven runs
-  const settlement = await sweepSettlement(now);
-  const releasesStarted = await releaseDuePayments();
-  const { resolved: paymentsResolved } = await pollPaymentsOnce(now);
-  const prices = await refreshPriceFeeds(now);
-  const alerts = await sweepAlerts(now);
-  const smsDelivered = await sendPendingNotifications();
-  await placePendingVoiceCalls();
-  await expireStaleVoiceCalls(now);
+/**
+ * One full sweep pass: expiries → missed-pickup refunds → job dispatch upkeep → rematch → releases → payment polling.
+ *
+ * Each step stands on its own: one that throws (a database hiccup in the
+ * matching, a bug in one clock) must not take the steps after it down, least of
+ * all the SMS and payment steps at the end. Every step runs; if any failed, the
+ * first failure is thrown once they all have, so it is still logged as a failed sweep.
+ */
+export async function sweepOnce(now = Date.now(), opts: { alerts?: boolean } = {}): Promise<SweepResult> {
+  const failures: unknown[] = [];
+  const step = async <T>(run: () => Promise<T>, otherwise: T): Promise<T> => {
+    try {
+      return await run();
+    } catch (err) {
+      failures.push(err);
+      return otherwise;
+    }
+  };
+  const expiredOffers = await step(() => expireOffers(now), 0);
+  const threads = await step(() => sweepOffers(now), { expired: 0, reminded: 0 });
+  const listings = await step(() => sweepListings(now), { warned: 0, expired: 0 });
+  const expiredDemands = await step(() => expireDemands(now), 0);
+  const missedPickupsRefunded = await step(() => refundMissedPickups(now), 0);
+  const expiredJobOffers = await step(() => expireJobOffers(now), 0);
+  const staleJobsCancelled = await step(() => cancelStaleJobs(), 0);
+  await step(async () => void (await releaseNoShows(now)), undefined);
+  await step(async () => void (await refundIdleFees(now)), undefined);
+  await step(async () => void (await redispatchOrphanedJobs(now)), undefined);
+  await step(async () => await forgetStaleLocations(now), undefined);
+  await step(async () => void (await runMatching()), undefined); // catch demand/lot pairs that appeared between event-driven runs
+  const settlement = await step(() => sweepSettlement(now), { autoReceived: 0, unanswered: 0 });
+  const releasesStarted = await step(() => releaseDuePayments(), 0);
+  // Funding left with nothing in flight by a server that stopped mid-step: picked up again.
+  await step(async () => void (await recoverStuckFunding(now)), undefined);
+  await step(async () => void (await recoverStuckJobFunding(now)), undefined);
+  const { resolved: paymentsResolved } = await step(() => pollPaymentsOnce(now), { resolved: 0 });
+  const prices = await step(() => refreshPriceFeeds(now), { feedAccepted: 0, wfpImported: 0 });
+  const alerts = opts.alerts === false ? { watches: 0, moves: 0 } : await step(() => sweepAlerts(now), { watches: 0, moves: 0 });
+  const smsDelivered = await step(() => sendPendingNotifications(), 0);
+  await step(async () => void (await placePendingVoiceCalls()), undefined);
+  await step(async () => void (await expireStaleVoiceCalls(now)), undefined);
+  if (failures.length > 0) throw failures[0];
   return {
     expiredOffers,
     expiredDemands,
@@ -80,35 +114,101 @@ export async function sweepOnce(now = Date.now()): Promise<SweepResult> {
   };
 }
 
-export function startSweepJobs(log: FastifyBaseLogger): NodeJS.Timeout[] {
-  // Slow lane: offer expiry + rematch + due releases, every 60s.
-  const slow = setInterval(async () => {
-    await sweepOnce().then(
-            (r) => {
-              const activity =
-                r.expiredOffers + r.expiredDemands + r.missedPickupsRefunded + r.expiredJobOffers + r.staleJobsCancelled + r.releasesStarted +
-                r.offerThreadsExpired + r.offerReminders + r.listingsWarned + r.listingsExpired + r.receiptsAutoConfirmed + r.claimsUnanswered + r.priceRowsPulled + r.priceAlertsSent;
-              if (activity > 0) log.info(r, 'sweep');
-            },
-            (err) => log.error(err, 'sweep failed'),
-          );
-  }, 60_000);
-  // Fast lane: payment status polling + SMS delivery every 5s — sandbox
-  // callbacks are unreliable (D-009), and a farmer's SMS should not wait a minute.
-  const fast = setInterval(async () => {
-    await pollPaymentsOnce()
-            .then(() => sendPendingNotifications())
-            .then(() => placePendingVoiceCalls())
-            .catch((err) => log.error(err, 'fast sweep failed'));
-  }, 5_000);
-  slow.unref();
-  fast.unref();
-  return [slow, fast];
-}
+/**
+ * One lease for both lanes (docs/HOSTING.md): hosted serverless, the every-minute
+ * sweep and the 20-second fast lane arrive as separate requests, often on
+ * different instances, and both send SMS, place calls and settle payments. Two
+ * running at once would text a farmer twice.
+ *
+ * The lanes are not equals. The fast lane that finds a sweep going skips its
+ * turn: its work is done by whoever holds the lease, and its next tick is
+ * seconds away. The slow lane WAITS for the lease: the two schedules share a
+ * beat (60 is a multiple of 20, and of 5), so a fast run that lands on the
+ * minute once lands on it every minute, and a slow lane that skipped would
+ * never run at all, with no offer expiring and no receipt clock moving.
+ *
+ * The lease outlasts a serverless pass (a function is stopped 60 s after it
+ * began; the lease runs 75 s from when it was taken) and is given back the
+ * moment a pass ends. On an always-on server a pass with every outside call at
+ * its time limit could run longer than the lease, so the lease is the first
+ * line and not the only one: each SMS, call and payment is also claimed by the
+ * one server that handles it (notifications.ts, voiceCalls.ts, payments.ts).
+ */
+const SWEEP_LEASE = 'lease.sweep';
+const LEASE_MS = 75_000;
+const SLOW_WAIT_MS = 20_000;
+/** Price lines and sharp moves are worked out over days of prices: every five minutes is plenty. */
+const ALERTS_EVERY_MS = 5 * 60_000;
+/** When the slow lane last finished a pass: what the diagnostics read (the lease row alone cannot tell the lanes apart). */
+export const SLOW_SWEEP_LAST_RAN = 'sweep.slow.last';
+/** Set while the latest slow pass had a step that failed; cleared by the next clean pass. */
+export const SLOW_SWEEP_FAILED = 'sweep.slow.failed';
 
-/** The fast lane once: payment checks, then SMS and calls (what the 5-second timer runs locally). */
+/** The fast lane once: payment checks, then SMS and calls. */
 export async function fastLaneOnce(): Promise<void> {
   await pollPaymentsOnce();
   await sendPendingNotifications();
   await placePendingVoiceCalls();
+}
+
+export type SweepTick = { ran: false } | { ran: true; lane: 'fast' } | { ran: true; lane: 'slow'; result: SweepResult };
+
+/**
+ * What a timer or the cron endpoint runs: one lane, unless a sweep is already
+ * going somewhere. `sweepOnce` stays the plain, whole pass for tests and the
+ * simulator's clock.
+ */
+export async function sweepTick(lane: 'slow' | 'fast'): Promise<SweepTick> {
+  if (lane === 'fast') {
+    const fast = await withLease(SWEEP_LEASE, LEASE_MS, fastLaneOnce);
+    return fast.ran ? { ran: true, lane } : { ran: false };
+  }
+  const slow = await withLease(
+    SWEEP_LEASE,
+    LEASE_MS,
+    async () => {
+      const now = Date.now();
+      try {
+        // sweepOnce ends with the fast lane's work (payments, SMS, calls), so nothing more to run here.
+        const result = await sweepOnce(now, { alerts: await dueEvery('lease.sweep.alerts', ALERTS_EVERY_MS, now) });
+        await deleteSetting(SLOW_SWEEP_FAILED).catch(() => {});
+        return result;
+      } catch (err) {
+        // Every step ran (sweepOnce), but one failed: remembered for the diagnostics, which
+        // would otherwise call a sweep that fails every minute healthy.
+        const message = err instanceof Error ? err.message : String(err);
+        await setSetting(SLOW_SWEEP_FAILED, JSON.stringify({ at: Date.now(), message: message.slice(0, 300) })).catch(() => {});
+        throw err;
+      } finally {
+        await setSetting(SLOW_SWEEP_LAST_RAN, String(Date.now())).catch(() => {});
+      }
+    },
+    { waitMs: SLOW_WAIT_MS },
+  );
+  return slow.ran ? { ran: true, lane, result: slow.value } : { ran: false };
+}
+
+export function startSweepJobs(log: FastifyBaseLogger): NodeJS.Timeout[] {
+  // Slow lane: expiries, rematch, settlement clocks, every 60s.
+  const slow = setInterval(() => {
+    void sweepTick('slow').then(
+      (tick) => {
+        if (!tick.ran || tick.lane !== 'slow') return;
+        const r = tick.result;
+        const activity =
+          r.expiredOffers + r.expiredDemands + r.missedPickupsRefunded + r.expiredJobOffers + r.staleJobsCancelled + r.releasesStarted +
+          r.offerThreadsExpired + r.offerReminders + r.listingsWarned + r.listingsExpired + r.receiptsAutoConfirmed + r.claimsUnanswered + r.priceRowsPulled + r.priceAlertsSent;
+        if (activity > 0) log.info(r, 'sweep');
+      },
+      (err) => log.error(err, 'sweep failed'),
+    );
+  }, 60_000);
+  // Fast lane: payment status polling + SMS delivery every 5s — sandbox
+  // callbacks are unreliable (D-009), and a farmer's SMS should not wait a minute.
+  const fast = setInterval(() => {
+    void sweepTick('fast').catch((err) => log.error(err, 'fast sweep failed'));
+  }, 5_000);
+  slow.unref();
+  fast.unref();
+  return [slow, fast];
 }

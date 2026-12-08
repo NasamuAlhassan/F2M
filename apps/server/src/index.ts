@@ -1,4 +1,5 @@
-import { config, loadRegistries, runMigrations, seed } from '@ftm/core';
+import { config, configWarnings, loadRegistries, runMigrations, seed, setBackgroundRunner } from '@ftm/core';
+import { waitUntil } from '@vercel/functions';
 import { buildServer } from './buildServer';
 import { startSweepJobs } from './jobs/sweep';
 
@@ -14,6 +15,8 @@ import { startSweepJobs } from './jobs/sweep';
 const onVercel = Boolean(process.env.VERCEL);
 
 if (onVercel) {
+  // Work started for a later request (a voice clip being made) must outlive this response.
+  setBackgroundRunner(waitUntil);
   await loadRegistries();
 } else {
   await runMigrations(); // idempotent — brings a fresh checkout (PGlite under data/) up with no manual step
@@ -23,6 +26,8 @@ if (onVercel) {
 }
 
 const app = await buildServer();
+// Settings that start but do not work (config.ts): said once, loudly, where the logs are read.
+for (const warning of configWarnings()) app.log.warn(`[settings] ${warning}`);
 if (onVercel) {
   await app.ready();
 } else {

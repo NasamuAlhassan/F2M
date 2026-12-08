@@ -87,8 +87,8 @@ the reference prices and rate card to the seed's values, run
 `npm run db:seed -w @ftm/core` in the machine's shell.)
 
 The seed creates **no** people, lots, or contracts — only reference data. Everyone signs up on the web with their own phone number and
-password (D-047); set up Supabase first (`supabase/README.md`), including the
-invite list, or nobody can create an account.
+password (D-047); set up Supabase first (`supabase/README.md`). Signup is open
+to any number unless the invite list is switched on (D-062).
 
 Supabase reaches F2M in two places. The **server** reads `VITE_SUPABASE_URL` at
 run time to verify logins (the `fly secrets set` line above). The **portal** has
@@ -293,7 +293,7 @@ fly secrets set HF_TOKEN="hf_…"
 
 # 2. SMS — needs an APPROVED Ghana sender ID or nothing sends
 fly secrets set AT_API_KEY="atsk_…" AT_USERNAME="your-username" \
-                USSD_SHORTCODE="*384*…#"
+                AT_SENDER_ID="YourSender" USSD_SHORTCODE="*384*…#"
 #    then set NOTIFY_PROVIDER = "at" in fly.toml, fly deploy
 
 # 3. Voice — needs a PAID live Ghana number
@@ -319,6 +319,16 @@ origin, which proxies through to Render). Routes come from the code:
 
 Note the asymmetry: USSD callbacks hang off the **service code**, voice
 callbacks off the **phone number**.
+
+With the simulator off (`SIMULATOR_ENABLED=false`), add `?token=<CARRIER_WEBHOOK_TOKEN>`
+to every one of these URLs, or the server answers 403.
+
+The voice callback is one URL for every call on the number, so the first
+request for a call F2M placed does not carry F2M's own call id. The server
+finds the call by the session id Africa's Talking returned when it was placed
+(or, if the answer arrives first, by the number being rung), and treats a
+request with `isActive=0` as "the call ended". After changing any of this,
+`GET /api/cron/diagnostics` (docs/HOSTING.md) says what the server can see.
 
 HTTPS is not required by AT (plain HTTP works) but both Fly and Vercel give
 it by default.

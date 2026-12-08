@@ -17,6 +17,40 @@ export function assertLocale(code: string): void {
  * Normalize a Ghanaian phone number to E.164 (+233...).
  * Accepts: 0244123456, 233244123456, +233244123456.
  */
+/**
+ * A person's name as typed on a phone keypad or said on a call, tidied, or null
+ * when it is not a name: digits in it (a menu choice typed at the name step, a
+ * phone number), no letters at all, or too short. Letters of any language,
+ * spaces, apostrophes, hyphens and full stops are a name; anything else is not.
+ * A row saved with "1" for a name shows on a buyer's screen as "1".
+ */
+export function personName(raw: string): string | null {
+  const name = raw.replace(/\s+/g, ' ').trim();
+  if (name.length < 2 || name.length > 60) return null;
+  if (!/^[\p{L}\p{M} '’.-]+$/u.test(name)) return null;
+  if ((name.match(/\p{L}/gu) ?? []).length < 2) return null;
+  return name;
+}
+
+/** Ways of leading into a name that are not part of it. */
+const NAME_LEAD_IN = /^(?:(?:hello|hi)[ ,.]+)?(?:my name is|my name's|i am called|i am|i'm|this is|it is|me din de|y[ɛe]fr[ɛe] me|w[ɔo]fr[ɛe] me)[ ,:]+/i;
+
+/**
+ * A name as speech recognition writes it down ("my name is ama atinga."), tidied and checked like a
+ * typed one. Null for anything that reads as a sentence rather than a name: ask again, never guess.
+ */
+export function spokenName(transcript: string): string | null {
+  const said = transcript
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(NAME_LEAD_IN, '')
+    .replace(/[.,!?;:]+$/g, '')
+    .replace(/,/g, '');
+  if (said.split(' ').length > 5) return null;
+  const titled = said.replace(/(^|[ -])(\p{Ll})/gu, (_, gap: string, letter: string) => gap + letter.toLocaleUpperCase());
+  return personName(titled);
+}
+
 export function normalizePhone(raw: string): string {
   const digits = raw.replace(/[^\d+]/g, '');
   if (/^\+233\d{9}$/.test(digits)) return digits;

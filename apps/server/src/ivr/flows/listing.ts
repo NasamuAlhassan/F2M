@@ -19,6 +19,7 @@ import {
   type ListingDraft,
 } from '@ftm/core';
 import type { Heard, IvrCtx, IvrFlow, IvrNode, IvrResult } from '../machine';
+import { shortListingEntry, shortListingNodes } from './listingShort';
 import { cropSay, DAY_MS, farmerOf, flash, HINT_KEY, HINT_NUMBER, priceSay, takeFlash, typedCount, typedPrice, unitSay } from './common';
 
 /**
@@ -37,10 +38,11 @@ interface Draft extends ListingDraft {
   aiFilled?: string[];
 }
 
-type State = { draft?: Draft; tries?: Record<string, number>; cropPage?: number; qIdx?: number; qYes?: number };
+export type ListingState = { draft?: Draft; tries?: Record<string, number>; cropPage?: number; qIdx?: number; qYes?: number };
+type State = ListingState;
 
 const st = (ctx: IvrCtx) => ctx.state as State & Record<string, unknown>;
-const draftOf = (ctx: IvrCtx): Draft => (st(ctx).draft ??= {});
+export const draftOf = (ctx: IvrCtx): Draft => (st(ctx).draft ??= {});
 const tries = (ctx: IvrCtx, field: string) => (st(ctx).tries ??= {})[field] ?? 0;
 const tried = (ctx: IvrCtx, field: string) => {
   const t = (st(ctx).tries ??= {});
@@ -105,6 +107,9 @@ const intro: IvrNode = {
   key: 'list_intro',
   input: 'speech',
   guard: notRegistered,
+  // Keypad mode (the default, docs/PHASE2.md): a listing call starts with the short listing's
+  // first question, not with "tell us what you are selling".
+  redirect: (ctx) => (config.VOICE_LISTING_MODE === 'keypad' ? shortListingEntry(ctx) : null),
   say: (ctx) => [...takeFlash(ctx), { key: 'voice.listing.intro' }, { key: 'voice.listing.tellUs' }],
   onSpeech: (heard, ctx) => {
     if (heard) {
@@ -342,7 +347,7 @@ const reviewNode: IvrNode = {
   key: 'list_review',
   say: async (ctx) => [...takeFlash(ctx), ...await reviewLines(ctx), { key: 'voice.listing.reviewMenu' }, HINT_KEY],
   onDigits: (digits, ctx) => {
-    if (digits === '1') return publish(ctx);
+    if (digits === '1') return publishListing(ctx);
     if (digits === '2') return { next: 'list_change' };
     if (digits === '3') return { end: [{ key: 'voice.listing.cancelled' }], outcome: { result: 'cancelled' } };
     return { next: 'list_review' };
@@ -386,7 +391,12 @@ const changeNode: IvrNode = {
   },
 };
 
-async function publish(ctx: IvrCtx): Promise<IvrResult> {
+/**
+ * Put the draft on the market. `qualityDeclared: false` when quality was not asked;
+ * `then` names the step to go to afterwards instead of ending the call (the short
+ * listing's voice note).
+ */
+export async function publishListing(ctx: IvrCtx, opts: { qualityDeclared?: boolean; then?: (lotId: string) => string } = {}): Promise<IvrResult> {
   const farmer = (await farmerOf(ctx))!;
   const d = draftOf(ctx);
   const heard = (ctx.state._heard as Heard[] | undefined) ?? [];
@@ -402,13 +412,15 @@ async function publish(ctx: IvrCtx): Promise<IvrResult> {
           ...(d.pricePerUnit ? { askingPricePerUnit: d.pricePerUnit } : {}),
           ...(d.harvestedDaysAgo! >= 0 ? { harvestedAt: now - d.harvestedDaysAgo! * DAY_MS } : {}),
           ...(d.community ? { community: d.community } : {}),
+          ...(opts.qualityDeclared === false ? { qualityDeclared: false } : {}),
           channel: 'ivr',
         });
     await saveVoiceListing({ phone: farmer.phone, farmerId: farmer.id, locale: ctx.locale, heard, parsed: d, lotId: lot.id });
     await queueSms({
             phone: farmer.phone,
             locale: farmer.locale,
-            templateKey: 'sms.listingCreated',
+            // A listing whose quality was not asked says it will be graded at pickup, never a band the farmer did not give.
+            templateKey: opts.qualityDeclared === false ? 'sms.listingCreatedUngraded' : 'sms.listingCreated',
             params: {
               kg: lot.quantityKg,
               commodity: t(farmer.locale, `commodity.${d.commodityCode}`),
@@ -418,6 +430,10 @@ async function publish(ctx: IvrCtx): Promise<IvrResult> {
             },
             lotId: lot.id,
           });
+    if (opts.then) {
+      flash(ctx, 'voice.listing.publishedShort', { lotCode: lot.lotCode });
+      return { next: opts.then(lot.id) };
+    }
     if (ctx.call.flow === 'line') {
       flash(ctx, 'voice.listing.publishedShort', { lotCode: lot.lotCode });
       return { next: 'line_menu' };
@@ -445,6 +461,7 @@ export const listingNodes: IvrNode[] = [
   communityNode,
   reviewNode,
   changeNode,
+  ...shortListingNodes,
 ];
 
 export const listingFlow: IvrFlow = { entry: 'list_intro', nodes: listingNodes };

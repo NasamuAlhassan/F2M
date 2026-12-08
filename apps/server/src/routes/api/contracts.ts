@@ -1,12 +1,18 @@
 import {
+  buyerPays,
+  manualPayInstructions,
   addPhoto,
+  dealNextStep,
   advanceFor,
   CLAIM_REASONS,
   confirmPickup,
   confirmReceipt,
   farmerPaid,
   fileClaim,
+  claimForParty,
+  refundOwedOn,
   listClaimsForContract,
+  phonesVisible,
   orderTotal,
   stillHeld,
   contractLedger,
@@ -44,6 +50,9 @@ export async function settlementView(contract: Contract) {
   const { landed, pending } = await farmerPaid(contract.id);
   return {
     total: orderTotal(contract),
+    /** F2M's fee, paid by the buyer on top of the total (0 when there is none), and what the buyer pays in all. */
+    platformFee: contract.platformFee,
+    buyerPays: buyerPays(contract),
     advance: advanceFor(contract),
     paidToFarmer: landed,
     onTheWay: pending,
@@ -70,13 +79,19 @@ export async function contractRoutes(app: FastifyInstance): Promise<void> {
                 const lot = await getLot(c.lotId);
                 const commodity = getCommodityById(c.commodityId);
                 const farmer = await getFarmerById(c.farmerId);
+                // Whose move it is, the same answer the deal page gives (null once nothing is left to do).
+                const next = await dealNextStep(c);
                 return {
                   ...c,
                   priceTerms: contractPriceTerms(c),
+                  nextActor: next?.actor ?? null,
+                  nextAction: next?.action ?? null,
+                  nextDueAt: next?.dueAt ?? null,
                   lotCode: lot.lotCode,
                   commodityCode: commodity.code,
                   commodityName: t('en', commodity.nameKey),
                   farmerName: farmer?.name ?? null,
+                  refundOwed: await refundOwedOn(c), // pilot rail: not yet sent back to the buyer
                 };
               })),
     };
@@ -92,21 +107,23 @@ export async function contractRoutes(app: FastifyInstance): Promise<void> {
     return {
       contract: { ...contract, priceTerms: contractPriceTerms(contract) },
       match: { score: match.score, expiresAt: match.expiresAt, breakdown: JSON.parse(match.scoreBreakdown) },
-      lot: { id: lot.id, lotCode: lot.lotCode, quantityKg: lot.quantityKg, declaredBand: lot.declaredBand, status: lot.status },
+      lot: { id: lot.id, lotCode: lot.lotCode, quantityKg: lot.quantityKg, declaredBand: lot.declaredBand, qualityDeclared: lot.qualityDeclared, status: lot.status },
       farmer: farmer
         ? {
             id: farmer.id,
             name: farmer.name,
-            phone: farmer.phone,
+            phone: phonesVisible(contract.state) ? farmer.phone : null,
             regionCode: farmer.regionCode,
             regionName: t('en', getRegion(farmer.regionCode).nameKey),
             district: farmer.district,
           }
         : null,
       commodity: { code: commodity.code, name: t('en', commodity.nameKey) },
-      payments: await listPaymentsForContract(contract.id),
+      // The buyer's view of the money: never the reviewer's record (`raw`), nor a farmer's or driver's MoMo number.
+      payments: (await listPaymentsForContract(contract.id)).map(({ raw: _raw, ...p }) => ({ ...p, counterpartyMsisdn: p.direction === 'collection' ? p.counterpartyMsisdn : '' })),
+      payInstructions: await manualPayInstructions(contract.id), // pilot rail: where to send the MoMo payment (empty otherwise)
       settlement: await settlementView(contract),
-      claims: await listClaimsForContract(contract.id),
+      claims: (await listClaimsForContract(contract.id)).map(claimForParty),
       ledger: await contractLedger(contract.id),
       photos: (await listPhotosForContract(contract.id)).map((p) => ({ id: p.id, url: mediaUrl(p.path), createdAt: p.createdAt })),
       gradings: (await listGradingsForContract(contract.id)).map((g) => ({

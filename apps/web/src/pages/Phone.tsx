@@ -1,13 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Handset, WaveBars, type SoftKey } from '../components/handset';
-import { F2MSeal, Glyph } from '../components/engrave';
+import { Glyph } from '../components/engrave';
+import { intlLocale } from '../api';
 import { blobToWav } from '../lib/wav';
-import { useT } from '../lib/i18n';
+import { beep, listen, playClip, sayAloud, stopSound, unlockSound, type Listening } from '../lib/handsetAudio';
+import { useT, type Translate } from '../lib/i18n';
+import { formatMsisdn, normalizeGh, phoneProblem } from '../lib/phone';
 import { SkipLink } from '../components/SkipLink';
-import { btnGhostCls, inputCls } from '../components/ui';
-import { pillItemCls, SlidingPillGroup } from '../components/SlidingPill';
+import { LangSwitch } from '../components/LangSwitch';
+import { OfflineBar } from '../components/OfflineBar';
+import { usePublicConfig } from '../components/publicConfig';
+import { AlertMark, backLinkCls, btnCls, btnGhostCls, btnTintedCls, EmptyState, FieldError, inputCls, pillCls, textLinkCls } from '../components/ui';
+import { pillItemCls, SegmentedControl } from '../components/SlidingPill';
+import { useScrolled } from '../lib/useScrolled';
 
 /**
  * The handset simulator — one device that does USSD, voice and SMS, because
@@ -25,12 +32,111 @@ import { pillItemCls, SlidingPillGroup } from '../components/SlidingPill';
 type Persona = 'farmer' | 'driver';
 type Mode = 'idle' | 'ussd' | 'ringing' | 'incall';
 
-const DEFAULT_MSISDN: Record<Persona, string> = {
-  farmer: '+233201234567',
-  driver: '+233541234567',
+/** Each browser gets its own sandbox SIM per persona: these prefixes plus four
+ *  random digits. A shared default number would let any visitor read another
+ *  visitor's messages and act as their farmer. */
+const SIM_PREFIX: Record<Persona, string> = {
+  farmer: '+23320000',
+  driver: '+23354000',
 };
+/** Where the number lives when the browser will not keep it (private mode). */
+const memorySims: Partial<Record<Persona, string>> = {};
+
+function randomDigits(n: number): string {
+  try {
+    const a = new Uint32Array(n);
+    crypto.getRandomValues(a);
+    return [...a].map((x) => String(x % 10)).join('');
+  } catch {
+    return Array.from({ length: n }, () => String(Math.floor(Math.random() * 10))).join('');
+  }
+}
+
+/** This browser's number for a persona: read back, or made once and kept. */
+function sandboxNumber(persona: Persona): string {
+  const key = `f2m_sim_${persona}`;
+  const ok = (v: string | null | undefined): v is string => Boolean(v && v.startsWith(SIM_PREFIX[persona]) && /^\+233\d{9}$/.test(v));
+  try {
+    const saved = localStorage.getItem(key);
+    if (ok(saved)) return saved;
+  } catch {
+    // Storage blocked: the in-memory number below still holds for this visit.
+  }
+  const remembered = memorySims[persona];
+  if (ok(remembered)) return remembered;
+  const made = `${SIM_PREFIX[persona]}${randomDigits(4)}`;
+  memorySims[persona] = made;
+  try {
+    localStorage.setItem(key, made);
+  } catch {
+    // As above.
+  }
+  return made;
+}
+
+/** Numbers this browser has seen finish a registration, so the guide can stop
+ *  telling the presenter to register. A hint only: the server stays the truth. */
+const memoryRegistered = new Set<string>();
+function wasRegistered(msisdn: string): boolean {
+  if (memoryRegistered.has(msisdn)) return true;
+  try {
+    return localStorage.getItem(`f2m_sim_registered_${msisdn}`) === '1';
+  } catch {
+    return false;
+  }
+}
+function rememberRegistered(msisdn: string): void {
+  memoryRegistered.add(msisdn);
+  try {
+    localStorage.setItem(`f2m_sim_registered_${msisdn}`, '1');
+  } catch {
+    // Storage blocked: the in-memory set holds for this visit.
+  }
+}
+
+/** A finished USSD session that typed a name and confirmed with 1 was a
+ *  registration (or "already registered"): price look-ups never take letters,
+ *  and selling is only open to a number that already registered. */
+function looksLikeRegistration(history: string[]): boolean {
+  return history.length >= 4 && history[history.length - 1] === '1' && history.some((h) => /[a-z]/i.test(h));
+}
 
 const SHORTCODE = '*384*7247#';
+
+/** A call's purpose in words, never the server's flow code. */
+function flowWords(flow: string | undefined, t: Translate): string {
+  switch (flow) {
+    case 'grade':
+      return t('web.phone.flowGrade', 'Your grade is ready');
+    case 'bridge':
+      return t('web.phone.flowBridge', 'Connecting you to the buyer');
+    case 'bid':
+      return t('web.phone.flowBid', 'A buyer made an offer');
+    case 'listing':
+      return t('web.phone.flowListing', 'About your listing');
+    case 'claim':
+      return t('web.phone.flowClaim', 'A buyer reported a problem');
+    case 'offer':
+      return t('web.phone.flowOffer', 'A buyer has an offer for you');
+    default:
+      // Never claim an offer the call may not carry.
+      return t('web.phone.flowCall', 'Farm to Market is calling');
+  }
+}
+
+/** An SMS row's delivery state in words. */
+function smsStatusWords(status: string, t: Translate): string {
+  switch (status) {
+    case 'delivered':
+      return t('web.phone.smsDelivered', 'Delivered');
+    case 'sent':
+      return t('web.phone.smsSent', 'Sent');
+    case 'failed':
+      return t('web.phone.smsFailed', 'Not sent');
+    default:
+      return t('web.phone.smsSending', 'Sending');
+  }
+}
 
 /** Multi-tap letter cycles per key, the way a real feature-phone keypad reads
  *  (`*` switches case/mode instead of contributing a character; `#` types
@@ -111,6 +217,9 @@ function useRingtone(active: boolean, muted: boolean) {
   }, [active, muted]);
 }
 
+/** One thing a call says: a recording to play, or text for a voice to read. */
+type Line = { url: string } | { text: string };
+
 /** What a call is waiting for after its last response, and where each kind of
  *  answer goes. A response can ask for one key, a number ended with #, speech,
  *  or a number or speech (PHASE2.md, "What a call can do"). */
@@ -134,51 +243,56 @@ function newSessionId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** The short tone before a recording starts, as the gateway plays it. */
-function beep() {
-  const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctor) return;
-  try {
-    const ctx = new Ctor();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.frequency.value = 1000;
-    gain.gain.value = 0.06;
-    osc.connect(gain).connect(ctx.destination);
-    osc.onended = () => void ctx.close();
-    osc.start();
-    osc.stop(ctx.currentTime + 0.18);
-  } catch {
-    // No audio device: the screen still says the call is listening.
-  }
-}
-
+/** The record button: a 50px capsule, filled tint to start and red while recording (white text: 5.06 / 6.25). */
 function recordBtnCls(on: boolean): string {
-  return `flex min-h-12 w-full items-center justify-center gap-2 rounded-full px-5 text-[15px] font-semibold shadow-sm transition-[background-color,scale] not-disabled:active:scale-[0.97] disabled:opacity-40 ${
+  return `flex min-h-[50px] w-full items-center justify-center gap-2 rounded-full px-6 text-headline transition-[background-color,scale] motion-safe:not-disabled:active:scale-[0.97] disabled:opacity-40 ${
     on
-      ? 'bg-[var(--stamp)] text-[var(--paper-lift)] not-disabled:hover:bg-[var(--stamp-deep)] not-disabled:active:bg-[var(--stamp-deep)]'
-      : 'bg-[var(--forest)] text-[var(--paper-lift)] not-disabled:hover:bg-[var(--forest-deep)] not-disabled:active:bg-[var(--forest-deep)]'
+      ? 'bg-[var(--red-fill)] text-white not-disabled:hover:bg-[var(--red-pressed)] not-disabled:active:bg-[var(--red-pressed)]'
+      : 'bg-[var(--tint-fill)] text-[var(--on-tint)] not-disabled:hover:bg-[var(--tint-fill-hover)] not-disabled:active:bg-[var(--tint-pressed)]'
   }`;
 }
 
-/** Read a locally-remembered number so a rehearsal does not need retyping. */
-function storedMsisdn(persona: Persona): string {
-  try {
-    return localStorage.getItem(`ftm_handset:${persona}`) ?? DEFAULT_MSISDN[persona];
-  } catch {
-    return DEFAULT_MSISDN[persona];
-  }
+/** An inline problem notice: the red wash with --label text and a red mark (red paragraphs are hard to read in sun). */
+function Problem({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+  return (
+    <p role="alert" className={`flex items-start gap-3 rounded-notice bg-[var(--red-wash)] px-4 py-3 text-subhead text-[var(--label)] ${className}`}>
+      <AlertMark className="mt-px h-5 w-5 shrink-0 text-[var(--red)]" />
+      <span className="min-w-0 flex-1">{children}</span>
+    </p>
+  );
 }
 
+/** A side card's heading: Title 2, as a Card header. */
+const cardTitleCls = 'text-title2 text-[var(--label)]';
+/** A disclosure row inside a card: the row press highlight and a chevron. */
+const disclosureCls =
+  '-mx-2 flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-field px-2 text-body text-[var(--label)] transition-colors duration-[var(--dur-highlight)] hover:bg-[var(--fill)] active:bg-[var(--highlight)] active:duration-0 [&::-webkit-details-marker]:hidden';
+/** A hint under the handset: Footnote, --label-secondary (4.69 on the grey page). */
+const handsetHintCls = 'mt-3 w-full max-w-[330px] text-center text-footnote text-[var(--label-secondary)]';
+
 export function PhonePage() {
-  const { t } = useT();
+  const i18n = useT();
+  const { t, code } = i18n;
   useEffect(() => {
     document.title = `${t('web.phone.tab', 'Handset simulator')} · Farm to Market`;
   }, [t]);
   const [params, setParams] = useSearchParams();
   const persona: Persona = params.get('as') === 'driver' ? 'driver' : 'farmer';
+  const publicConfig = usePublicConfig();
+  const scrolled = useScrolled();
 
-  const [msisdn, setMsisdn] = useState(() => storedMsisdn(persona));
+  // This browser's own SIM, unless the presenter chose another test number.
+  const sandbox = useMemo(() => sandboxNumber(persona), [persona]);
+  const [override, setOverride] = useState<string | null>(null);
+  const msisdn = override ?? sandbox;
+  const [otherDraft, setOtherDraft] = useState('');
+  const [otherError, setOtherError] = useState<string | null>(null);
+  const otherErrorId = useId();
+  // Has this browser seen this number register? Picks which guide to show.
+  const [regSeen, setRegSeen] = useState<string | null>(null);
+  const registered = regSeen === msisdn || wasRegistered(msisdn);
+  const screenRef = useRef<HTMLDivElement | null>(null);
+
   const [mode, setMode] = useState<Mode>('idle');
   const [screen, setScreen] = useState<string>('');
   const [muted, setMuted] = useState(false);
@@ -205,15 +319,16 @@ export function PhonePage() {
   useEffect(() => {
     msisdnRef.current = msisdn;
   }, [msisdn]);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
   const playTokenRef = useRef(0);
+  // What the call said last, to say it again if the browser wanted a tap first.
+  const linesRef = useRef<{ lines: Line[]; then: () => void } | null>(null);
+  const [needsTap, setNeedsTap] = useState(false);
   const redirectsRef = useRef(0);
   const [spoken, setSpoken] = useState('');
   const [transcript, setTranscript] = useState('');
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
+  const listeningRef = useRef<Listening | null>(null);
 
   // Composed reply — the line being typed for the current USSD prompt or DTMF
   // gather, built up over one or more keypad taps and sent as a whole on OK
@@ -227,11 +342,14 @@ export function PhonePage() {
 
   // Swapping persona swaps SIM: a different number, and any live session dies.
   useEffect(() => {
-    setMsisdn(storedMsisdn(persona));
+    setOverride(null);
+    setOtherDraft('');
+    setOtherError(null);
     sessionRef.current = null;
     historyRef.current = [];
     callRef.current = null;
     callSessionRef.current = '';
+    cancelListening();
     stopVoice();
     setStep(NO_STEP);
     setMode('idle');
@@ -240,13 +358,27 @@ export function PhonePage() {
     tapRef.current = null;
   }, [persona]);
 
+  // Leaving the page hangs up: no voice or microphone carries on behind it.
+  useEffect(
+    () => () => {
+      callSessionRef.current = '';
+      listeningRef.current?.cancel();
+      listeningRef.current = null;
+      stopSound();
+    },
+    [],
+  );
+
+  // A session just opened (dial, answer, the listing line): put focus on the
+  // screen so a keyboard or screen reader user lands where the words are.
+  const prevModeRef = useRef<Mode>('idle');
   useEffect(() => {
-    try {
-      localStorage.setItem(`ftm_handset:${persona}`, msisdn);
-    } catch {
-      // Private windows: the default still applies, nothing breaks.
+    const prev = prevModeRef.current;
+    prevModeRef.current = mode;
+    if ((mode === 'ussd' || mode === 'incall') && (prev === 'idle' || prev === 'ringing')) {
+      screenRef.current?.focus({ preventScroll: true });
     }
-  }, [persona, msisdn]);
+  }, [mode]);
 
   useEffect(() => {
     const id = window.setInterval(() => setClock(new Date()), 10_000);
@@ -259,12 +391,14 @@ export function PhonePage() {
      Polled in the background too: the whole point is that the phone rings
      while you are looking at the buyer's tab. React Query pauses intervals in
      hidden tabs by default, which would defeat that entirely. */
+  // The site said the simulator is off: no polling at all.
+  const configOff = publicConfig?.simulator === false;
   const callsQuery = useQuery({
     queryKey: ['handset-calls', msisdn],
     queryFn: () => fetchJson<{ calls: VoiceCall[] }>(`/api/dev/voice-calls?phone=${encodeURIComponent(msisdn)}`),
     refetchInterval: 2000,
     refetchIntervalInBackground: true,
-    enabled: msisdn.length > 6 && (mode === 'idle' || mode === 'ringing'),
+    enabled: !configOff && msisdn.length > 6 && (mode === 'idle' || mode === 'ringing'),
     retry: false,
   });
 
@@ -273,19 +407,27 @@ export function PhonePage() {
     queryFn: () => fetchJson<{ messages: SmsRow[] }>(`/api/dev/sms?phone=${encodeURIComponent(msisdn)}`),
     refetchInterval: 3000,
     refetchIntervalInBackground: true,
-    enabled: msisdn.length > 6,
+    enabled: !configOff && msisdn.length > 6,
     retry: false,
   });
 
+  // The /api/dev routes exist only while the simulator is on, so a 404 from
+  // them says the same thing as the config flag.
+  const devGone = [callsQuery.error, smsQuery.error].some((e) => e instanceof HttpError && e.status === 404);
+  const simOff = configOff || devGone;
+
   // A dead server must never look like a quiet one — that is the worst failure
   // mode on stage, so the wire's health is stated outright.
-  const offline = callsQuery.isError || smsQuery.isError;
+  const offline = !simOff && (callsQuery.isError || smsQuery.isError);
   // A server that is up but failing is a different fix from one that is off.
   const fault = callsQuery.error ?? smsQuery.error;
   const serverFault = fault instanceof HttpError && fault.fromServer ? fault : null;
 
   const pending = useMemo(
-    () => callsQuery.data?.calls.find((c) => c.status === 'placing' || c.status === 'in_progress') ?? null,
+    // The listing line is a call this phone made, never one that rings it.
+    () =>
+      callsQuery.data?.calls.find((c) => c.flow !== 'line' && (c.status === 'placing' || c.status === 'in_progress')) ??
+      null,
     [callsQuery.data],
   );
 
@@ -335,7 +477,11 @@ export function PhonePage() {
     if (text.startsWith('CON ')) {
       setScreen(text.slice(4));
     } else if (text.startsWith('END ')) {
-      setScreen(`${text.slice(4)}\n\n── call ended ──`);
+      if (looksLikeRegistration(historyRef.current)) {
+        rememberRegistered(msisdnRef.current);
+        setRegSeen(msisdnRef.current);
+      }
+      setScreen(`${text.slice(4)}\n\n── ${t('web.phone.callEnded', 'Call ended')} ──`);
       sessionRef.current = null;
       historyRef.current = [];
       setMode('idle');
@@ -373,11 +519,7 @@ export function PhonePage() {
     const id = sessionRef.current;
     sessionRef.current = null;
     historyRef.current = [];
-    if (recorderRef.current) {
-      recorderRef.current.stop();
-      recorderRef.current = null;
-      setRecording(false);
-    }
+    cancelListening();
     endCall(false);
     setScreen('');
     setCompose('');
@@ -397,46 +539,65 @@ export function PhonePage() {
 
   /* ── Voice ── */
   const failWire = (err: unknown) => {
-    setWireError(err instanceof Error ? err.message : 'The network dropped the call.');
+    setWireError(
+      err instanceof LineError
+        ? t('web.phone.lineFailed', 'The line failed ({status}). Try again.', { status: err.status })
+        : err instanceof WireMessage
+          ? err.message
+          : t('web.phone.dropped', 'The network dropped the call. Try again.'),
+    );
   };
 
-  /** Plays a response's clips in order, as the gateway does. Resolves true
-   *  when they all finished, false when something newer cut in. */
-  const playClips = async (urls: string[]): Promise<boolean> => {
+  /** Says a response's lines in order, as the gateway does: its recordings, and its text in
+   *  the browser's voice. `then` runs once they have all been said. */
+  const speakLines = async (lines: Line[], then: () => void) => {
     const token = ++playTokenRef.current;
-    for (const url of urls) {
-      if (token !== playTokenRef.current) return false;
-      await new Promise<void>((resolve) => {
-        const audio = new Audio(url);
-        audioRef.current = audio;
-        for (const ev of ['ended', 'error', 'pause'] as const) audio.addEventListener(ev, () => resolve(), { once: true });
-        audio.play().catch(() => resolve());
-      });
+    linesRef.current = { lines, then };
+    setNeedsTap(false);
+    setSpeaking(true);
+    for (const line of lines) {
+      const how = 'url' in line ? await playClip(line.url) : await sayAloud(line.text);
+      if (token !== playTokenRef.current) return;
+      if (how === 'refused') {
+        setSpeaking(false);
+        setNeedsTap(true);
+        return;
+      }
     }
-    return token === playTokenRef.current;
+    setSpeaking(false);
+    then();
   };
 
   /** Cuts the voice off: the caller answered over it, or hung up. */
   const stopVoice = () => {
     playTokenRef.current += 1;
-    audioRef.current?.pause();
-    audioRef.current = null;
+    setSpeaking(false);
+    setNeedsTap(false);
+    stopSound();
+  };
+
+  const hearAgain = () => {
+    unlockSound();
+    const last = linesRef.current;
+    if (last) void speakLines(last.lines, last.then);
   };
 
   const endCall = (showEnded: boolean) => {
+    cancelListening();
     stopVoice();
     setStep(NO_STEP);
     setSpoken('');
     callRef.current = null;
     callSessionRef.current = '';
     redirectsRef.current = 0;
-    if (showEnded) setScreen((sc) => `${sc}\n\n── call ended ──`);
+    if (showEnded) setScreen((sc) => `${sc}\n\n── ${t('web.phone.callEnded', 'Call ended')} ──`);
     setMode('idle');
   };
 
   /** One leg of a call: post the answer, then act on the XML that comes back.
    *  Resolves true when the server answered. */
   const exchange = async (path: string, answerFields: Record<string, string>): Promise<boolean> => {
+    cancelListening();
     stopVoice();
     setStep(NO_STEP);
     setBusy(true);
@@ -460,15 +621,21 @@ export function PhonePage() {
 
   const speakXml = (xml: string) => {
     const doc = new DOMParser().parseFromString(xml, 'application/xml');
-    const said = [...doc.querySelectorAll('Say')].map((n) => n.textContent?.trim() ?? '').filter(Boolean);
-    const clips = [...doc.querySelectorAll('Play')].map((n) => n.getAttribute('url')).filter((u): u is string => Boolean(u));
+    const lines = [...doc.querySelectorAll('Say, Play')].flatMap((n): Line[] => {
+      if (n.tagName === 'Play') {
+        const url = n.getAttribute('url');
+        return url ? [{ url: toPath(url) }] : [];
+      }
+      const text = n.textContent?.trim();
+      return text ? [{ text }] : [];
+    });
+    const said = lines.flatMap((l) => ('text' in l ? [l.text] : []));
     const gather = doc.querySelector('GetDigits');
     const record = doc.querySelector('Record');
     const redirect = doc.querySelector('Redirect')?.textContent?.trim() || null;
 
-    // A real TTS voice sends audio rather than text (D-040), so a clip-only
-    // prompt shows that it is playing instead of going blank.
-    setScreen(said.length ? said.join('\n\n') : redirect ? 'One moment please…' : clips.length ? '♪ voice prompt playing…' : '…');
+    // A recorded voice sends audio rather than text (D-040): the screen then says whose turn it is.
+    setScreen(said.length ? said.join('\n\n') : redirect ? t('web.phone.oneMoment', 'One moment please…') : lines.length ? '' : '…');
     setStep({
       // No numDigits means a number ended with #; numDigits="1" is one key.
       digits: !gather ? 'none' : gather.getAttribute('numDigits') === '1' ? 'key' : 'number',
@@ -481,23 +648,24 @@ export function PhonePage() {
     tapRef.current = null;
     if (!redirect) redirectsRef.current = 0;
 
-    setSpeaking(true);
-    if (!clips.length) window.setTimeout(() => setSpeaking(false), 1200);
     const session = callSessionRef.current;
-    void playClips(clips).then((finished) => {
-      if (clips.length) setSpeaking(false);
-      if (!finished || callSessionRef.current !== session) return;
+    void speakLines(lines, () => {
+      if (callSessionRef.current !== session) return;
       if (redirect) {
         // "One moment" while the voice is prepared, then the gateway fetches
         // the same step again. A loop that never settles stops here.
         redirectsRef.current += 1;
         if (redirectsRef.current > 4) {
-          failWire(new Error('The call kept saying "one moment". Hang up and try again.'));
+          failWire(new WireMessage(t('web.phone.redirectLoop', 'The call kept saying "one moment". Hang up and try again.')));
           return;
         }
         void exchange(toPath(redirect), {});
       } else if (record) {
+        // The question has been asked: beep, and listen without being told to.
         if (record.getAttribute('playBeep') !== 'false') beep();
+        window.setTimeout(() => {
+          if (callSessionRef.current === session && stepRef.current.record) void listenForAnswer();
+        }, 300);
       } else if (!gather) {
         window.setTimeout(() => {
           if (callSessionRef.current === session) endCall(true);
@@ -513,6 +681,7 @@ export function PhonePage() {
     const url = digits !== undefined ? stepRef.current.digitsUrl : null;
     const path = url ? toPath(url) : call ? `/voice/answer?callId=${encodeURIComponent(call.id)}` : null;
     if (!path) return;
+    unlockSound();
     callSessionRef.current ||= newSessionId('ivr');
     setMode('incall');
     await exchange(path, digits === undefined ? {} : { dtmfDigits: digits });
@@ -540,7 +709,7 @@ export function PhonePage() {
     if (st.record) {
       const url = st.recordUrl ?? st.digitsUrl;
       if (!url) {
-        failWire(new Error('The call did not say where to send the answer.'));
+        failWire(new WireMessage(t('web.phone.noAnswerUrl', 'The call did not say where to send the answer.')));
         return false;
       }
       return exchange(toPath(url), fields);
@@ -552,10 +721,11 @@ export function PhonePage() {
    *  menu, and the call carries its own id from then on; with a transcript or
    *  recording it is the one-breath listing. */
   const openListingLine = (fields: Record<string, string>): Promise<boolean> => {
+    unlockSound();
     callSessionRef.current = newSessionId('ivr');
     redirectsRef.current = 0;
     setMode('incall');
-    setScreen('… calling the listing line');
+    setScreen(`… ${t('web.phone.callingLine', 'Calling the listing line')}`);
     return exchange('/voice/answer', fields);
   };
 
@@ -572,46 +742,55 @@ export function PhonePage() {
   }, [spoken]);
 
   /** Real audio: record the mic, upload the clip, and let the ASR model
-   *  transcribe it. Speaking over the voice cuts it off, as on a real call. */
-  const startRecording = useCallback(async () => {
+   *  transcribe it. Starts by itself when a call asks a question, or from the
+   *  button; stops by itself when the speaker does. */
+  const listenForAnswer = async () => {
+    if (listeningRef.current) return;
     setMicError(null);
+    // A listing is a whole sentence: allow a longer breath in the middle of it.
+    const session = listen(stepRef.current.record ? {} : { quietMs: 2200 });
+    listeningRef.current = session;
+    setRecording(true);
+    let blob: Blob | null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      recordedChunksRef.current = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) recordedChunksRef.current.push(e.data);
-      };
-      recorder.onstop = () => {
-        stream.getTracks().forEach((track) => track.stop());
-      };
-      recorder.start();
-      recorderRef.current = recorder;
-      stopVoice();
-      setRecording(true);
+      blob = await session.done;
     } catch (err) {
-      setMicError(err instanceof Error ? err.message : 'Could not reach the microphone.');
-    }
-  }, []);
-
-  const stopRecordingAndSpeak = useCallback(async () => {
-    const recorder = recorderRef.current;
-    if (!recorder) return;
-    setRecording(false);
-
-    const blob = await new Promise<Blob>((resolve) => {
-      recorder.addEventListener(
-        'stop',
-        () => resolve(new Blob(recordedChunksRef.current, { type: recorder.mimeType })),
-        { once: true },
+      if (listeningRef.current !== session) return;
+      listeningRef.current = null;
+      setRecording(false);
+      setMicError(
+        err instanceof DOMException && err.name === 'NotAllowedError'
+          ? t('web.phone.micDenied', 'The browser did not allow the microphone. Allow it, or type what you would say.')
+          : t('web.phone.micFailed', 'Could not reach the microphone. You can type what you would say instead.'),
       );
-      recorder.stop();
-    });
-    recorderRef.current = null;
+      return;
+    }
+    if (listeningRef.current !== session) return; // answered another way, or hung up
+    listeningRef.current = null;
+    setRecording(false);
+    if (blob) await uploadAndSend(blob);
+    else setMicError(t('web.phone.heardNothing', 'Nothing was heard. Tap to try again, or type what you would say.'));
+  };
 
+  const cancelListening = () => {
+    const session = listeningRef.current;
+    listeningRef.current = null;
+    session?.cancel();
+    setRecording(false);
+  };
+
+  const startRecording = () => {
+    unlockSound();
+    stopVoice();
+    return listenForAnswer();
+  };
+
+  const stopRecordingAndSpeak = () => listeningRef.current?.finish();
+
+  const uploadAndSend = async (blob: Blob) => {
     if (!stepRef.current.record) {
       setMode('incall');
-      setScreen('… calling the listing line');
+      setScreen(`… ${t('web.phone.callingLine', 'Calling the listing line')}`);
     }
     setBusy(true);
     setWireError(null);
@@ -624,7 +803,7 @@ export function PhonePage() {
       const form = new FormData();
       form.append('audio', wav.blob, wav.converted ? 'recording.wav' : 'recording');
       const uploadRes = await fetch('/voice/upload-recording', { method: 'POST', body: form });
-      if (!uploadRes.ok) throw new Error(`Upload failed (${uploadRes.status}).`);
+      if (!uploadRes.ok) throw new LineError(uploadRes.status);
       ({ recordingUrl } = (await uploadRes.json()) as { recordingUrl: string });
     } catch (err) {
       failWire(err);
@@ -632,7 +811,7 @@ export function PhonePage() {
       return;
     }
     await sendSpeech({ recordingUrl });
-  }, []);
+  };
 
   /* ── Key routing: one keypad, three jobs ──
      Every tap composes onto the current line rather than sending straight
@@ -644,10 +823,24 @@ export function PhonePage() {
      real keypad gives you, not just single presses. */
   const composing = mode === 'ussd' || (mode === 'incall' && step.digits !== 'none');
   const numberEntry = mode === 'incall' && step.digits === 'number';
+  const oneKey = mode === 'incall' && step.digits === 'key';
+  const keysLive = composing || (mode === 'incall' && recording);
 
   const onKey = useCallback(
     (k: string, held: boolean) => {
+      if (listeningRef.current && mode === 'incall') {
+        // "Then press hash": ends the spoken answer. Any other key means they are typing it.
+        if (k === '#' && !compose) {
+          listeningRef.current.finish();
+          return;
+        }
+        cancelListening();
+      }
       if (!composing) return;
+      if (oneKey) {
+        void answer(k);
+        return;
+      }
       if (numberEntry) {
         // A number answer: digits and * build the line ("*" alone means
         // "say that again"), and # sends it without the #.
@@ -690,7 +883,7 @@ export function PhonePage() {
         tapRef.current = null;
       }, TAP_TIMEOUT_MS);
     },
-    [composing, numberEntry, compose, answer, inputMode],
+    [mode, composing, oneKey, numberEntry, compose, answer, inputMode],
   );
 
   const backspace = useCallback(() => {
@@ -706,31 +899,30 @@ export function PhonePage() {
     else if (mode === 'incall' && step.digits !== 'none') void answer(line);
   }, [mode, step.digits, compose, sendUssd, answer]);
 
-  const softLeft: SoftKey | undefined =
-    mode === 'idle'
-      ? { label: `Dial ${SHORTCODE}`, onClick: () => void dial(), disabled: busy || offline }
-      : undefined;
+  // Idle, the green key below is the one Dial (as on a real handset): a second
+  // "Dial" on the soft key doubled the button and a screen reader read it twice.
+  const softLeft: SoftKey | undefined = undefined;
 
   const call: SoftKey | undefined =
     mode === 'ringing'
-      ? { label: 'Answer', onClick: () => void answer(), disabled: busy }
+      ? { label: t('web.phone.answer', 'Answer'), onClick: () => void answer(), disabled: busy }
       : mode === 'idle'
-        ? { label: 'Dial', onClick: () => void dial(), disabled: busy || offline }
+        ? { label: t('web.phone.dial', 'Dial'), onClick: () => void dial(), disabled: busy || offline }
         : undefined;
 
   const end: SoftKey | undefined =
     mode === 'ringing'
-      ? { label: 'Reject', onClick: () => void reject() }
+      ? { label: t('web.phone.reject', 'Reject'), onClick: () => void reject() }
       : mode === 'ussd' || mode === 'incall'
-        ? { label: 'End', onClick: () => void hangUp() }
+        ? { label: t('web.phone.end', 'End'), onClick: () => void hangUp() }
         : undefined;
 
-  const softRight: SoftKey | undefined = composing
-    ? { label: 'Clear', onClick: backspace, disabled: busy || compose.length === 0 }
+  const softRight: SoftKey | undefined = composing && !oneKey
+    ? { label: t('web.phone.clear', 'Clear'), onClick: backspace, disabled: busy || compose.length === 0 }
     : undefined;
 
-  const ok: SoftKey | undefined = composing
-    ? { label: 'Send', onClick: sendCompose, disabled: busy || compose.length === 0 }
+  const ok: SoftKey | undefined = composing && !oneKey
+    ? { label: t('web.phone.send', 'Send'), onClick: sendCompose, disabled: busy || compose.length === 0 }
     : undefined;
 
   /* ── Physical keyboard ──
@@ -738,9 +930,9 @@ export function PhonePage() {
      handset: 0–9 * # are the keypad (Alt for the held digit), Enter is the
      green key (OK while composing), Escape is End/Reject, Backspace is Clear.
      The latest actions sit in a ref so the listener binds once. */
-  const keyboardRef = useRef({ composing, busy, onKey, ok, call, end, softRight });
+  const keyboardRef = useRef({ composing, keysLive, busy, onKey, ok, call, end, softRight });
   useEffect(() => {
-    keyboardRef.current = { composing, busy, onKey, ok, call, end, softRight };
+    keyboardRef.current = { composing, keysLive, busy, onKey, ok, call, end, softRight };
   });
   useEffect(() => {
     const press = (soft?: SoftKey) => {
@@ -755,7 +947,7 @@ export function PhonePage() {
       const h = keyboardRef.current;
 
       if (/^[0-9*#]$/.test(e.key)) {
-        if (!h.composing || h.busy) return;
+        if (!h.keysLive || h.busy) return;
         e.preventDefault();
         h.onKey(e.key, e.altKey);
         return;
@@ -778,8 +970,9 @@ export function PhonePage() {
   const promptBody =
     mode === 'ringing' ? (
       <span className="ember font-semibold">
-        ☎ INCOMING CALL{'\n'}Farm to Market{'\n'}
-        <span className="text-[11px]">{callRef.current?.flow ?? 'offer'}</span>
+        ☎ {t('web.phone.incoming', 'Incoming call')}
+        {'\n'}Farm to Market{'\n'}
+        <span className="text-[11px]">{flowWords(callRef.current?.flow, t)}</span>
       </span>
     ) : mode === 'incall' ? (
       <>
@@ -788,21 +981,36 @@ export function PhonePage() {
             <WaveBars />{' '}
           </>
         )}
-        {screen}
+        {screen || (speaking ? `♪ ${t('web.phone.voicePlaying', 'The voice is speaking…')}` : '')}
+        {recording ? (
+          <span className="mt-2 block font-bold">● {t('web.phone.speakNow', 'Speak now')}</span>
+        ) : (
+          !speaking &&
+          !busy &&
+          step.digits !== 'none' && (
+            <span className="mt-2 block font-bold">
+              {step.digits === 'key'
+                ? t('web.phone.turnKey', 'Your turn: press a number')
+                : t('web.phone.turnNumber', 'Your turn: type the number, then #')}
+            </span>
+          )
+        )}
       </>
     ) : screen ? (
       screen
     ) : (
       <span>
-        {msisdn}
-        {'\n\n'}Press Dial to open{'\n'}
+        {formatMsisdn(msisdn)}
+        {'\n\n'}
+        {t('web.phone.idleScreen', 'Press Dial to open')}
+        {'\n'}
         {SHORTCODE}
       </span>
     );
 
   // The line being typed, live — a real handset always shows what you have
   // typed so far, plus which of abc/ABC/123 the `*` key would switch to.
-  const screenBody = composing ? (
+  const screenBody = composing && !oneKey ? (
     <>
       {promptBody}
       <div className="mt-2 flex items-baseline justify-between gap-2 border-t border-[#1a2005]/25 pt-1.5">
@@ -810,66 +1018,191 @@ export function PhonePage() {
           {compose}
           <span aria-hidden="true">▏</span>
         </span>
-        <span className="text-[10px] tracking-wide">{inputMode}</span>
+        <span className="text-[11px] tracking-wide">{inputMode}</span>
       </div>
     </>
   ) : (
     promptBody
   );
 
-  return (
-    <div className="min-h-screen bg-[var(--paper)]">
-      <SkipLink />
-      <header className="z-20 border-b border-[var(--ink-1)] bg-[var(--paper)]/90 backdrop-blur-md lg:sticky lg:top-0">
-        <div className="mx-auto flex max-w-[1100px] flex-wrap items-center gap-x-4 gap-y-3 px-5 py-3">
-          <Link to="/" className="flex min-h-11 items-center gap-2.5 rounded-full transition-opacity hover:opacity-85 active:opacity-70" aria-label="Farm to Market, home">
-            <F2MSeal className="h-10 w-10" />
-          </Link>
-          <div className="mr-auto">
-            <div className="eyebrow">
-              {t('web.phone.eyebrow', 'Basic phone')} · {persona === 'farmer' ? t('web.phone.farmer', 'Farmer') : t('web.phone.driver', 'Driver')}
-            </div>
-            <h1 className="headline mt-0.5 text-2xl text-[var(--ink)]">{t('web.phone.title', 'Handset simulator')}</h1>
-          </div>
-          <nav className="flex flex-wrap items-center gap-2" aria-label="Simulator">
-            <SlidingPillGroup
-              watch={persona}
-              className="flex rounded-full border border-[var(--ink-2)] bg-[var(--paper-lift)] p-1"
-              role="group"
-              aria-label={t('web.phone.who', 'Who is holding the phone')}
-            >
-              {(['farmer', 'driver'] as const).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  aria-pressed={persona === p}
-                  onClick={() => setParams({ as: p }, { replace: true })}
-                  className={pillItemCls(persona === p)}
-                >
-                  {p === 'farmer' ? t('web.phone.farmer', 'Farmer') : t('web.phone.driver', 'Driver')}
-                </button>
-              ))}
-            </SlidingPillGroup>
-            <button
-              type="button"
-              onClick={() => setMuted((m) => !m)}
-              className="min-h-11 rounded-full border border-[var(--ink-2)] bg-[var(--paper-lift)] px-4 text-sm font-medium text-[var(--ink-7)] transition-[background-color,color,scale] hover:bg-[var(--paper-deep)] hover:text-[var(--ink)] active:scale-[0.97] active:bg-[var(--paper-deep)]"
-              aria-pressed={muted}
-            >
-              {muted ? t('web.phone.ringerOff', 'Ringer off') : t('web.phone.ringerOn', 'Ringer on')}
-            </button>
-            <Link
-              to="/login"
-              className="inline-flex min-h-11 items-center rounded-full bg-[var(--forest)] px-4 text-sm font-semibold text-[var(--paper-lift)] transition-[background-color,scale] hover:bg-[var(--forest-deep)] active:scale-[0.97] active:bg-[var(--forest-deep)]"
-            >
-              {t('web.phone.portal', 'Web portal')}
-            </Link>
-          </nav>
-        </div>
-      </header>
+  const applyOtherNumber = () => {
+    const problem = phoneProblem(otherDraft, i18n);
+    const normalized = problem ? null : normalizeGh(otherDraft);
+    if (!normalized) {
+      setOtherError(problem ?? t('web.phone.otherInvalid', 'Enter a Ghana mobile number.'));
+      return;
+    }
+    setOverride(normalized);
+    setOtherDraft('');
+    setOtherError(null);
+  };
 
-      <main id="main" tabIndex={-1} className="mx-auto flex max-w-[1100px] flex-wrap items-start gap-8 px-5 py-8">
-        <div className="flex-shrink-0">
+  const ringerBtn = (
+    <button
+      type="button"
+      onClick={() => setMuted((m) => !m)}
+      aria-pressed={!muted}
+      // On: a tinted capsule (--tint-strong on the wash, 5.48); off: a gray one. The glyph changes too.
+      className={
+        muted
+          ? pillCls
+          : `${pillCls} bg-[var(--tint-wash)] text-[var(--tint-strong)] not-disabled:hover:bg-[var(--tint-wash-pressed)] not-disabled:active:bg-[var(--tint-wash-pressed)]`
+      }
+    >
+      <Glyph name={muted ? 'pause' : 'bell'} className="h-4 w-4" />
+      {t('web.phone.ringer', 'Ringer')}
+    </button>
+  );
+
+  const portalLink = (
+    <Link to="/login" className={pillCls}>
+      {t('web.phone.portal', 'Web portal')}
+    </Link>
+  );
+
+  const header = (
+    // The page's bar (D-060): clear at the top, .bar-material once scrolled.
+    // It stays put on phones (the handset comes first) and sticks from lg.
+    <header
+      className={`bar-material bar-clear relative z-20 pt-[env(safe-area-inset-top)] lg:sticky lg:top-0 ${scrolled ? 'is-scrolled' : ''}`}
+    >
+      <div className="mx-auto flex min-h-12 max-w-[1100px] items-center gap-3 px-gutter py-1 sm:flex-wrap sm:gap-x-4 lg:min-h-[52px]">
+        <Link
+          to="/"
+          // Green text on a bar is --tint-strong (6.10 opaque, 5.10 under glass).
+          className={`${backLinkCls} mb-0! shrink-0 text-[var(--tint-strong)]!`}
+          aria-label={t('web.landing.home', 'Farm to Market, home')}
+        >
+          <Glyph name="chevronLeft" strokeWidth={2} className="h-[22px] w-[22px]" />
+          <span className="max-sm:sr-only">{t('web.phone.homeShort', 'Home')}</span>
+        </Link>
+        <div className="mr-auto min-w-0 max-sm:sr-only">
+          <h1 className="text-headline text-[var(--label)]">{t('web.phone.title', 'Handset simulator')}</h1>
+          <p className="text-footnote text-[var(--label-secondary-strong)]">
+            {persona === 'farmer'
+              ? t('web.phone.subFarmer', 'A basic phone, as a farmer sees it')
+              : t('web.phone.subDriver', 'A basic phone, as a driver sees it')}
+          </p>
+        </div>
+        {!simOff && (
+          <SegmentedControl
+            watch={persona}
+            className="shrink-0 max-sm:ml-auto"
+            role="group"
+            aria-label={t('web.phone.who', 'Who is holding the phone')}
+          >
+            {(['farmer', 'driver'] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                aria-pressed={persona === p}
+                onClick={() => setParams({ as: p }, { replace: true })}
+                className={pillItemCls(persona === p)}
+              >
+                {p === 'farmer' ? t('web.phone.farmer', 'Farmer') : t('web.phone.driver', 'Driver')}
+              </button>
+            ))}
+          </SegmentedControl>
+        )}
+        <div className="hidden items-center gap-2 sm:flex">
+          <LangSwitch compact />
+          {!simOff && ringerBtn}
+          {portalLink}
+        </div>
+        {/* Below sm the header is one row: the rest sits behind this. */}
+        <details
+          className={`relative shrink-0 sm:hidden ${simOff ? 'ml-auto' : ''}`}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || !e.currentTarget.open) return;
+            e.preventDefault();
+            e.currentTarget.open = false;
+            e.currentTarget.querySelector('summary')?.focus();
+          }}
+        >
+          <summary
+            aria-label={t('web.phone.more', 'More')}
+            className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-full bg-[var(--fill)] text-[var(--label)] transition-colors hover:bg-[var(--fill-strong)] active:bg-[var(--fill-strong)] [&::-webkit-details-marker]:hidden"
+          >
+            <Glyph name="ellipsis" strokeWidth={2} className="h-5 w-5" />
+          </summary>
+          <div className="absolute right-0 top-full z-30 mt-2 flex w-64 max-w-[calc(100vw-2rem)] flex-col items-stretch gap-2 rounded-popover bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-raised)]">
+            <LangSwitch />
+            {!simOff && ringerBtn}
+            {portalLink}
+          </div>
+        </details>
+      </div>
+    </header>
+  );
+
+  if (simOff) {
+    return (
+      <div className="min-h-dvh bg-[var(--bg-grouped)]">
+        <SkipLink />
+        {header}
+        <main id="main" tabIndex={-1} className="mx-auto max-w-[640px] px-gutter py-10 outline-none">
+          <EmptyState
+            icon={<Glyph name="phone" />}
+            title={t('web.phone.off', 'The demo phone is switched off on this site.')}
+            body={
+              import.meta.env.DEV
+                ? t('web.phone.offDev', 'Set SIMULATOR_ENABLED=true in .env and restart the server to switch it on.')
+                : undefined
+            }
+            action={
+              <Link to="/" className={`${btnTintedCls} inline-flex items-center justify-center`}>
+                {t('web.phone.offHome', 'Go to the home page')}
+              </Link>
+            }
+          />
+        </main>
+      </div>
+    );
+  }
+
+  // A fresh SIM is a stranger to the service: it meets the language and
+  // register screens first, so the guide starts there until this browser has
+  // seen the number register.
+  const trySteps =
+    persona === 'driver'
+      ? [
+          t('web.phone.tryDrv1', 'Press Dial. If it asks for a language, press its number, then OK.'),
+          t('web.phone.tryDrv2', 'Press 2, then OK, to register as a driver.'),
+          t('web.phone.tryDrv3', 'Type a name (press * for letters), pick a region and a vehicle, and choose a 4-digit PIN.'),
+          t('web.phone.tryDrv4', 'Press 1 to confirm. A text arrives on this phone when a delivery job is nearby.'),
+        ]
+      : registered
+        ? [
+            t('web.phone.try1', 'Press Dial. The menu opens on the screen.'),
+            t('web.phone.try2', 'Press 1, then OK, to sell produce.'),
+            t('web.phone.try3', 'Pick maize, then a unit.'),
+            t('web.phone.try4', 'Enter 10, then follow the screens to the end.'),
+          ]
+        : [
+            t('web.phone.tryNew1', 'Press Dial. If it asks for a language, press its number, then OK.'),
+            t('web.phone.tryNew2', 'Press 1 to register as a farmer. Type a name (press * for letters), pick a region, press 0 to skip the district, then 1 to confirm.'),
+            t('web.phone.tryNew3', 'Press Dial again, then 1 to sell produce. Pick maize, then a unit.'),
+            t('web.phone.tryNew4', 'Enter 10, then follow the screens to the end.'),
+          ];
+  const guideNote =
+    persona === 'farmer' && !registered
+      ? t('web.phone.tryNewNote', 'This number is new, so the phone asks it to register first.')
+      : null;
+  const newTabLinkCls = `${textLinkCls} inline-flex min-h-11 items-center text-body text-[var(--tint)]`;
+
+  return (
+    <div className="min-h-dvh bg-[var(--bg-grouped)]">
+      <SkipLink />
+      {header}
+      <OfflineBar className="top-2 lg:top-[60px]" />
+
+      <main id="main" tabIndex={-1} className="mx-auto flex max-w-[1100px] flex-wrap items-start gap-6 px-gutter py-4 outline-none sm:gap-8 sm:py-8">
+        <div className="flex w-full flex-col items-center sm:w-[330px] sm:shrink-0">
+          {/* --label-secondary-strong, not --label-secondary: this sits on a fill. */}
+          <p className="mb-3 inline-flex max-w-full items-center gap-2 whitespace-nowrap rounded-full bg-[var(--fill)] px-3 py-1.5 text-subhead text-[var(--label)] sm:hidden">
+            <span className="font-semibold text-[var(--label-secondary-strong)]">{t('web.phone.simChip', 'SIM')}</span>
+            <span className="serial">{formatMsisdn(msisdn)}</span>
+          </p>
           <Handset
             statusRight={clock.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
             ringing={mode === 'ringing'}
@@ -877,51 +1210,83 @@ export function PhonePage() {
             softLeft={softLeft}
             softRight={softRight}
             onKey={onKey}
-            keysDisabled={busy || !composing}
+            keysDisabled={busy || !keysLive}
             call={call}
             end={end}
             ok={ok}
+            screenRef={screenRef}
           >
             {screenBody}
           </Handset>
-          {numberEntry ? (
-            <p className="mt-3 w-[330px] text-center text-[11px] leading-relaxed text-[var(--ink-6)]">
+          {needsTap && (
+            <button type="button" onClick={hearAgain} className={`mt-3 w-full max-w-[330px] ${btnCls}`}>
+              {t('web.phone.tapToHear', 'Tap to hear the voice')}
+            </button>
+          )}
+          {idle && (
+            <>
+              <button
+                type="button"
+                onClick={() => void openListingLine({})}
+                disabled={busy || recording || offline}
+                className={`mt-4 w-full max-w-[330px] ${btnCls}`}
+              >
+                {t('web.phone.callVoice', 'Call the voice line')}
+              </button>
+              <p className={handsetHintCls}>
+                {t('web.phone.dialSilent', 'The call speaks and listens. Dial opens the text menu, which is silent on any phone.')}
+              </p>
+            </>
+          )}
+          {oneKey ? null : numberEntry ? (
+            <p className={handsetHintCls}>
               {t('web.phone.numberHint', 'Type the number, then press # to send it. * on its own hears the question again.')}
             </p>
           ) : (
             composing && (
-              <p className="mt-3 w-[330px] text-center text-[11px] leading-relaxed text-[var(--ink-6)]">
+              <p className={handsetHintCls}>
                 {t('web.phone.keysHint', 'Tap a key to cycle its letters, hold to type the digit instead. * switches abc / ABC / 123.')}
               </p>
             )
           )}
+          <p className={`${handsetHintCls} hidden [@media(pointer:fine)]:block`}>
+            {t('web.phone.kbHint', 'Type on your keyboard: digits, Enter to send, Esc to end.')}
+          </p>
         </div>
 
-        <div className="flex min-w-[300px] flex-1 flex-col gap-5">
+        <div className="flex min-w-0 flex-1 basis-[300px] flex-col gap-5">
           {offline && (
-            <p role="alert" className="rounded-2xl bg-[var(--stamp-wash)] px-4 py-3 text-sm text-[var(--stamp-deep)]">
+            <Problem>
               {serverFault ? (
-                t(
-                  'web.phone.serverError',
-                  'The server hit an error ({status}), so calls and messages may not arrive. Its log says why.',
-                  { status: serverFault.status },
-                )
+                <>
+                  {t('web.phone.serverFault', 'The server hit an error ({status}), so calls and messages may not arrive.', {
+                    status: serverFault.status,
+                  })}
+                  {import.meta.env.DEV && ` ${t('web.phone.serverFaultDev', 'Its log says why.')}`}
+                </>
               ) : (
                 <>
-                  {t('web.phone.serverDown', 'No answer from the server. Start it with')} <span className="serial">npm run dev</span>.
+                  {t('web.phone.serverGone', 'No answer from the server. Calls and messages will not arrive until it is back.')}
+                  {import.meta.env.DEV && (
+                    <>
+                      {' '}
+                      {t('web.phone.serverGoneDev', 'Start it with')} <span className="serial">npm run dev</span>.
+                    </>
+                  )}
                 </>
               )}
-            </p>
+            </Problem>
           )}
-          {wireError && <p role="alert" className="rounded-2xl bg-[var(--stamp-wash)] px-4 py-3 text-sm text-[var(--stamp-deep)]">{wireError}</p>}
+          {wireError && <Problem>{wireError}</Problem>}
 
           {mode === 'incall' && step.record && (
-            <section aria-labelledby="listening-label" className="certificate p-5">
-              <h2 id="listening-label" className="headline flex items-center gap-2.5 text-2xl text-[var(--ink)]">
-                <span aria-hidden="true" className="ember inline-block h-2.5 w-2.5 rounded-full bg-[var(--stamp)]" />
+            <section aria-labelledby="listening-label" className="certificate p-4 sm:p-5">
+              <h2 id="listening-label" className={`${cardTitleCls} flex items-center gap-2.5`}>
+                <span aria-hidden="true" className="ember inline-block h-2.5 w-2.5 rounded-full bg-[var(--red)]" />
                 {t('web.phone.listening', 'The call is listening')}
               </h2>
-              <p className="mt-1 text-xs leading-relaxed text-[var(--ink-6)]">
+              <p className="mt-1 text-subhead leading-relaxed text-[var(--label-secondary)]">
+                {t('web.phone.stopsItself', 'It starts after the beep and stops when you stop speaking.')}{' '}
                 {step.digits === 'number'
                   ? t('web.phone.listeningOr', 'Type the number on the keypad and press #, or say it.')
                   : t('web.phone.listeningSay', 'Say your answer, or type what you would say.')}
@@ -935,12 +1300,12 @@ export function PhonePage() {
               >
                 {recording ? (
                   <>
-                    <span aria-hidden="true" className="ember inline-block h-2.5 w-2.5 rounded-full bg-[var(--paper-lift)]" />
+                    <span aria-hidden="true" className="ember inline-block h-2.5 w-2.5 rounded-full bg-white" />
                     {t('web.phone.recording', 'Recording. Tap to stop and send.')}
                   </>
                 ) : (
                   <>
-                    <Glyph name="speak" className="h-5 w-5" />
+                    <Glyph name="speak" strokeWidth={2} className="h-5 w-5" />
                     {t('web.phone.recordAnswer', 'Speak your answer')}
                   </>
                 )}
@@ -960,36 +1325,137 @@ export function PhonePage() {
                   onChange={(e) => setSpoken(e.target.value)}
                   disabled={busy || recording}
                 />
-                <button type="submit" className={btnGhostCls} disabled={busy || recording || !spoken.trim()}>
+                <button type="submit" className={`${btnGhostCls} shrink-0`} disabled={busy || recording || !spoken.trim()}>
                   {t('web.phone.sendAnswer', 'Send')}
                 </button>
               </form>
             </section>
           )}
 
-          <section className="certificate p-5">
-            <h2 className="headline mb-4 text-2xl text-[var(--ink)]">{t('web.phone.sim', 'The SIM')}</h2>
-            <label className="smallcaps block text-[var(--ink-6)]" htmlFor="msisdn">
-              Number
-            </label>
-            <input
-              id="msisdn"
-              className="serial mt-1.5 w-full rounded-xl border border-[var(--field-border)] bg-[var(--paper-lift)] px-3 py-2.5 text-base text-[var(--ink)] transition-[border-color] enabled:hover:border-[var(--ink-7)] focus:border-[var(--forest)] disabled:opacity-60"
-              value={msisdn}
-              onChange={(e) => setMsisdn(e.target.value.trim())}
-              disabled={mode !== 'idle'}
-            />
-            <p className="mt-2 text-xs leading-relaxed text-[var(--ink-6)]">
-              This number is the phone's identity, the same one the server knows it by. Register a new one over USSD, or
-              type a number you registered earlier to pick that farmer back up.
-            </p>
+          <section aria-labelledby="try-label" className="certificate p-4 sm:p-5">
+              <h2 id="try-label" className={`${cardTitleCls} mb-3`}>
+                {t('web.phone.tryTitle', 'Try this')}
+              </h2>
+              {guideNote && <p className="-mt-1 mb-3 text-subhead leading-relaxed text-[var(--label-secondary)]">{guideNote}</p>}
+              <ol className="space-y-3">
+                {trySteps.map((s, i) => (
+                  <li key={i} className="grid grid-cols-[1.75rem_1fr] gap-3 text-body leading-relaxed text-[var(--label)]">
+                    <span
+                      aria-hidden="true"
+                      className="serial mt-px flex h-7 w-7 items-center justify-center rounded-full bg-[var(--fill)] text-subhead text-[var(--label)]"
+                    >
+                      {i + 1}
+                    </span>
+                    <span>
+                      <span className="sr-only">{i + 1}. </span>
+                      {s}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+              {persona === 'farmer' ? (
+                <>
+                  <p className="mt-3 text-subhead leading-relaxed text-[var(--label-secondary)]">
+                    {t('web.phone.tryThen', 'Then watch the same lot from the other side:')}
+                  </p>
+                  <div className="flex flex-wrap gap-x-5">
+                    <span className="inline-flex flex-wrap items-baseline gap-x-1.5">
+                      <a href="/market" target="_blank" rel="noopener" className={newTabLinkCls}>
+                        {t('web.phone.openBuyer', 'Open the buyer view')}
+                        <span className="sr-only"> {t('web.phone.newTab', '(opens in a new tab)')}</span>
+                      </a>
+                      <span className="text-footnote text-[var(--label-secondary)]">{t('web.phone.buyerSignIn', '(needs a buyer sign-in)')}</span>
+                    </span>
+                    <a href="/phone?as=driver" target="_blank" rel="noopener" className={newTabLinkCls}>
+                      {t('web.phone.openDriver', 'Open the driver phone')}
+                      <span className="sr-only"> {t('web.phone.newTab', '(opens in a new tab)')}</span>
+                    </a>
+                  </div>
+                </>
+              ) : (
+                <p className="mt-3">
+                  <a href="/phone?as=farmer" target="_blank" rel="noopener" className={newTabLinkCls}>
+                    {t('web.phone.openFarmer', 'Open the farmer phone')}
+                    <span className="sr-only"> {t('web.phone.newTab', '(opens in a new tab)')}</span>
+                  </a>
+                </p>
+              )}
           </section>
 
-          <section className="certificate p-5">
-            <h2 id="transcript-label" className="headline mb-3 text-2xl text-[var(--ink)]">
+          <section aria-labelledby="sim-label" className="certificate p-4 sm:p-5">
+            <h2 id="sim-label" className={`${cardTitleCls} mb-3`}>
+              {t('web.phone.sim', 'The SIM')}
+            </h2>
+            <p className="text-footnote font-semibold text-[var(--label-secondary)]">{t('web.phone.number', 'Number')}</p>
+            <p className="serial mt-0.5 text-title3 text-[var(--label)]">{formatMsisdn(msisdn)}</p>
+            <p className="mt-2 text-subhead leading-relaxed text-[var(--label-secondary)]">
+              {override
+                ? t('web.phone.simOther', 'This phone is using another test number until you switch back or reload.')
+                : t('web.phone.simHelp', 'This is a demo phone. Its number belongs to this browser only.')}
+            </p>
+            {override && (
+              <button
+                type="button"
+                onClick={() => setOverride(null)}
+                disabled={mode !== 'idle'}
+                className={`mt-3 ${btnGhostCls}`}
+              >
+                {t('web.phone.simBack', 'Use this browser’s number')}
+              </button>
+            )}
+            <details className="group mt-3">
+              <summary className={disclosureCls}>
+                {t('web.phone.otherNumber', 'Use another test number')}
+                <Glyph
+                  name="chevron"
+                  strokeWidth={2}
+                  className="h-4 w-4 shrink-0 text-[var(--label-tertiary)] transition-[rotate] duration-[var(--dur-base)] group-open:rotate-180 motion-reduce:transition-none"
+                />
+              </summary>
+              <form
+                className="mt-2"
+                noValidate
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  applyOtherNumber();
+                }}
+              >
+                <p className="rounded-notice bg-[var(--orange-wash)] px-4 py-3 text-subhead text-[var(--label)]">
+                  {t('web.phone.otherWarn', 'Only use numbers you own.')}
+                </p>
+                <label htmlFor="other-msisdn" className="mt-3 block text-subhead font-semibold text-[var(--label)]">
+                  {t('web.phone.otherLabel', 'Test number')}
+                </label>
+                <div className="mt-1.5 flex gap-2">
+                  <input
+                    id="other-msisdn"
+                    type="tel"
+                    autoComplete="tel"
+                    inputMode="tel"
+                    className={`${inputCls} serial`}
+                    value={otherDraft}
+                    onChange={(e) => {
+                      setOtherDraft(e.target.value);
+                      if (otherError) setOtherError(null);
+                    }}
+                    aria-invalid={otherError ? true : undefined}
+                    aria-describedby={otherErrorId}
+                    disabled={mode !== 'idle'}
+                  />
+                  <button type="submit" className={`${btnGhostCls} shrink-0`} disabled={mode !== 'idle'}>
+                    {t('web.phone.useNumber', 'Use it')}
+                  </button>
+                </div>
+                <FieldError id={otherErrorId} message={otherError} />
+              </form>
+            </details>
+          </section>
+
+          <section className="certificate p-4 sm:p-5">
+            <h2 id="transcript-label" className={`${cardTitleCls} mb-3`}>
               {t('web.phone.speakHeading', 'Speak a listing')}
             </h2>
-            <p className="mb-3 text-xs leading-relaxed text-[var(--ink-6)]">
+            <p className="mb-3 text-subhead leading-relaxed text-[var(--label-secondary)]">
               {t(
                 'web.phone.speakBody',
                 'Call the voice line and say what you have: the crop, how many bags or baskets, and the quality. The speech model writes it down and turns it into a listing.',
@@ -1004,12 +1470,12 @@ export function PhonePage() {
             >
               {recording && mode === 'idle' ? (
                 <>
-                  <span aria-hidden="true" className="ember inline-block h-2.5 w-2.5 rounded-full bg-[var(--paper-lift)]" />
+                  <span aria-hidden="true" className="ember inline-block h-2.5 w-2.5 rounded-full bg-white" />
                   {t('web.phone.recording', 'Recording. Tap to stop and send.')}
                 </>
               ) : (
                 <>
-                  <Glyph name="speak" className="h-5 w-5" />
+                  <Glyph name="speak" strokeWidth={2} className="h-5 w-5" />
                   {t('web.phone.record', 'Record a listing')}
                 </>
               )}
@@ -1018,18 +1484,19 @@ export function PhonePage() {
               type="button"
               onClick={() => void openListingLine({})}
               disabled={mode !== 'idle' || busy || recording}
-              className={`mt-2 w-full ${btnGhostCls}`}
+              className={`mt-3 w-full ${btnGhostCls}`}
             >
               {t('web.phone.callLine', 'Call the line and follow the menu')}
             </button>
-            {micError && <p role="alert" className="mt-2 rounded-2xl bg-[var(--stamp-wash)] px-4 py-3 text-sm text-[var(--stamp-deep)]">{micError}</p>}
+            {micError && <Problem className="mt-3">{micError}</Problem>}
 
             <details className="group mt-4">
-              <summary className="-mx-2 flex min-h-11 items-center justify-between gap-2 rounded-xl px-2 text-sm font-medium text-[var(--ink-7)] transition-colors hover:bg-[var(--paper)] hover:text-[var(--ink)] active:bg-[var(--paper-deep)]">
-                No microphone? Type it instead
+              <summary className={disclosureCls}>
+                {t('web.phone.noMic', 'No microphone? Type it instead')}
                 <Glyph
                   name="chevron"
-                  className="h-4 w-4 shrink-0 transition-[rotate] duration-[var(--dur-base)] group-open:rotate-180 motion-reduce:transition-none"
+                  strokeWidth={2}
+                  className="h-4 w-4 shrink-0 text-[var(--label-tertiary)] transition-[rotate] duration-[var(--dur-base)] group-open:rotate-180 motion-reduce:transition-none"
                 />
               </summary>
               <div className="mt-3">
@@ -1037,48 +1504,54 @@ export function PhonePage() {
                   id="transcript"
                   name="transcript"
                   aria-labelledby="transcript-label"
-                  className="w-full rounded-xl border border-[var(--field-border)] bg-[var(--paper-lift)] px-3 py-2.5 text-base text-[var(--ink)] transition-[border-color] enabled:hover:border-[var(--ink-7)] focus:border-[var(--forest)] disabled:opacity-60 sm:text-sm"
+                  className={`${inputCls} min-h-24 py-2.5 disabled:opacity-60`}
                   rows={3}
-                  placeholder="I have ten bags of maize, grade B, ready now"
+                  placeholder={t('web.phone.typedPlaceholder', 'I have ten bags of maize, grade B, ready now')}
                   value={transcript}
                   onChange={(e) => setTranscript(e.target.value)}
                   disabled={mode !== 'idle'}
                 />
-                <p className="mt-2 text-xs leading-relaxed text-[var(--ink-6)]">
-                  Typed text skips speech recognition and is used as the transcript, which helps when testing without a microphone.
+                <p className="mt-2 text-footnote leading-relaxed text-[var(--label-secondary)]">
+                  {t(
+                    'web.phone.typedHelp',
+                    'Typed text skips speech recognition and is used as the transcript, which helps when testing without a microphone.',
+                  )}
                 </p>
                 <button
                   type="button"
                   onClick={() => void speakListing()}
                   disabled={mode !== 'idle' || !transcript.trim()}
-                  className="mt-3 min-h-11 rounded-full border border-[var(--ink-5)] px-5 text-sm font-semibold text-[var(--ink)] transition-[background-color,scale] not-disabled:hover:bg-[var(--paper-deep)] not-disabled:active:scale-[0.97] not-disabled:active:bg-[var(--paper-deep)] disabled:opacity-40"
+                  className={`mt-3 ${btnGhostCls}`}
                 >
-                  Call &amp; speak (typed)
+                  {t('web.phone.callTyped', 'Call and speak (typed)')}
                 </button>
               </div>
             </details>
           </section>
 
-          <section className="certificate p-5">
-            <div className="rule-double mb-3 flex items-baseline justify-between pb-1.5">
-              <h2 className="headline text-2xl text-[var(--ink)]">{t('web.phone.messages', 'Messages')}</h2>
-              <span className="serial text-[11px] text-[var(--ink-6)]">{smsQuery.data?.messages.length ?? 0}</span>
+          <section aria-labelledby="messages-label" className="certificate p-4 sm:p-5">
+            <div className="mb-3 flex items-baseline justify-between gap-3">
+              <h2 id="messages-label" className={cardTitleCls}>
+                {t('web.phone.messages', 'Messages')}
+              </h2>
+              <span className="serial text-footnote font-normal text-[var(--label-secondary)]">{smsQuery.data?.messages.length ?? 0}</span>
             </div>
             {smsQuery.data?.messages.length ? (
               <ul className="flex flex-col gap-2.5">
                 {smsQuery.data.messages.map((m, i) => (
-                  <li key={`${m.createdAt}-${i}`} className="rounded-[4px_16px_16px_16px] bg-[var(--paper-deep)] p-3.5">
-                    <p className="text-sm leading-relaxed text-[var(--ink)]">{m.message}</p>
-                    <p className="serial mt-1.5 text-[11px] text-[var(--ink-6)]">
-                      {new Date(m.createdAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} ·{' '}
-                      {m.status}
+                  // An incoming text: the other party's bubble (--bg-cell-nested, --label).
+                  <li key={`${m.createdAt}-${i}`} className="rounded-[6px_18px_18px_18px] bg-[var(--bg-cell-nested)] px-3.5 py-3">
+                    <p className="text-callout leading-relaxed text-[var(--label)]">{m.message}</p>
+                    <p className="serial mt-1.5 text-footnote font-normal text-[var(--label-secondary)]">
+                      {new Date(m.createdAt).toLocaleTimeString(intlLocale(code), { hour: '2-digit', minute: '2-digit', hour12: false })} ·{' '}
+                      {smsStatusWords(m.status, t)}
                     </p>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="rounded-2xl bg-[var(--paper-deep)] px-3 py-6 text-center text-sm text-[var(--ink-6)]">
-                No messages yet.
+              <p className="rounded-field bg-[var(--bg-cell-nested)] px-3 py-6 text-center text-subhead text-[var(--label-secondary)]">
+                {t('web.phone.noMessages', 'No messages yet.')}
               </p>
             )}
           </section>
@@ -1088,6 +1561,7 @@ export function PhonePage() {
   );
 }
 
+
 /* ── Wire helpers ── */
 
 async function postForm(path: string, fields: Record<string, string>): Promise<string> {
@@ -1096,9 +1570,19 @@ async function postForm(path: string, fields: Record<string, string>): Promise<s
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(fields),
   });
-  if (!res.ok) throw new Error(`The line failed (${res.status}).`);
+  if (!res.ok) throw new LineError(res.status);
   return res.text();
 }
+
+/** The carrier side of the line refused a post; the page words it. */
+class LineError extends Error {
+  constructor(readonly status: number) {
+    super(`The line failed (${status})`);
+  }
+}
+
+/** A failure already worded for the screen, in the person's language. */
+class WireMessage extends Error {}
 
 /** A request the server (or the dev proxy in front of it) refused. The app's
  *  own errors are JSON; the proxy's "server is off" reply is not. */

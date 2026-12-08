@@ -5,9 +5,11 @@ import {
   confirmPickup,
   farmerPaid,
   listClaimsForContract,
+  requestInspection,
   orderTotal,
   disputeGrading,
   DomainError,
+  driverTracking,
   getJobForContract,
   suggestTransport,
   formatGhs,
@@ -15,7 +17,7 @@ import {
   getContract,
   getLot,
   listContractsForLot,
-  listGradingsForContract,
+  finishedGradings,
   listLotsByFarmer,
   t,
   withdrawLot,
@@ -33,6 +35,9 @@ import { DAY_MS, invalid, listLines, parseSelection } from './common';
 import { parseGhs } from './offers';
 
 const MAX_LOTS = 5;
+
+/** Order states whose screen offers "3. Ask for an inspector". The grade screen already carries two choices and a reason, so it is left out there. */
+const ASK_INSPECTOR_STATES = ['FUNDS_HELD', 'PICKUP_CONFIRMED', 'DISPUTED', 'CLAIMED'];
 
 export const lotsList: UssdScreen = {
   key: 'lots_list',
@@ -69,7 +74,7 @@ export const lotsList: UssdScreen = {
 
 /** The lot's order the farmer can act on or follow: pickup, grade, delivery, a claim, receipt (Phase 3). */
 async function activeContract(lotId: string): Promise<Contract | undefined> {
-  return (await listContractsForLot(lotId)).find((c) => ['FUNDS_HELD', 'GRADED', 'DELIVERED', 'CLAIMED', 'RECEIVED'].includes(c.state));
+  return (await listContractsForLot(lotId)).find((c) => ['FUNDS_HELD', 'PICKUP_CONFIRMED', 'DISPUTED', 'GRADED', 'DELIVERED', 'CLAIMED', 'RECEIVED'].includes(c.state));
 }
 
 export const lotDetail: UssdScreen = {
@@ -97,6 +102,10 @@ export const lotDetail: UssdScreen = {
       // Phase 2 (vision §10.2): the farmer can ask for transport by phone too —
       // the farmer-suggested delivery the buyer approves and funds (D-037).
       if (!await getJobForContract(contract.id)) lines.push({ key: 'ussd.lot.askTransport' });
+    } else if (contract?.state === 'PICKUP_CONFIRMED') {
+      lines.push({ key: 'ussd.lot.waitingGrade' });
+    } else if (contract?.state === 'DISPUTED') {
+      lines.push({ key: 'ussd.lot.disputed' });
     } else if (contract?.state === 'GRADED' && contract.finalGrade) {
       // The grade is a number she can argue with: band, payout, and the reason.
       // Phase 3: part of the money now, the rest when the buyer receives it.
@@ -106,12 +115,17 @@ export const lotDetail: UssdScreen = {
           band: t(ctx.locale, `band.${contract.finalGrade}`),
           advance: formatGhs(advanceFor(contract)),
           rest: formatGhs(orderTotal(contract) - advanceFor(contract)),
+          // The whole sum, for the translations still worded around one figure: the English
+          // line moved to "advance now, the rest on receipt", and a translation that was not
+          // redone would otherwise show the farmer the bare text "{amount}" where her money is.
+          amount: formatGhs(orderTotal(contract)),
         },
       });
-      const grading = (await listGradingsForContract(contract.id))[0];
+      const grading = (await finishedGradings(contract.id))[0];
       const reasons = grading?.reasons ? (JSON.parse(grading.reasons) as Array<{ observation: string }>) : [];
       if (reasons[0]) lines.push({ key: 'ussd.grade.reason', params: { observation: reasons[0].observation } });
-      lines.push({ key: 'ussd.grade.agree' }, { key: 'ussd.grade.dispute' });
+      lines.push({ key: 'ussd.grade.agree' });
+      if (grading?.provider !== 'inspector') lines.push({ key: 'ussd.grade.dispute' });
     } else if (contract?.state === 'DELIVERED') {
       lines.push({ key: 'ussd.lot.delivered' });
     } else if (contract?.state === 'RECEIVED') {
@@ -133,6 +147,15 @@ export const lotDetail: UssdScreen = {
     } else if (lot.askingPricePerKg) {
       lines.push({ key: 'ussd.lot.asking', params: { price: formatGhs(lot.askingPricePerKg) } });
     }
+    // Where the driver is, when they are sharing it and the place they are heading for is pinned.
+    // Not on the grade screen, which is already a full page of money.
+    const job = contract && contract.state !== 'GRADED' ? await getJobForContract(contract.id) : undefined;
+    const truck = job ? await driverTracking(job) : null;
+    if (truck && truck.distanceKm !== null) {
+      const mins = Math.max(1, Math.round((Date.now() - truck.at) / 60_000));
+      lines.push({ key: truck.towards === 'pickup' ? 'ussd.lot.driverToYou' : 'ussd.lot.driverToBuyer', params: { km: Math.max(1, Math.round(truck.distanceKm)), mins } });
+    }
+    if (contract && ASK_INSPECTOR_STATES.includes(contract.state)) lines.push({ key: 'ussd.lot.askInspector' });
     // A listing on the market can be changed, marked sold, or taken off (Phase 1).
     if (!contract && (lot.status === 'registered' || lot.status === 'matched')) {
       lines.push({ key: 'ussd.lot.withdraw' }, { key: 'ussd.lot.editPrice' }, { key: 'ussd.lot.editQty' }, { key: 'ussd.lot.sold' }, { key: 'ussd.lot.editReady' });
@@ -156,6 +179,15 @@ export const lotDetail: UssdScreen = {
     }
     const contract = await getContract(contractId);
 
+    if (ASK_INSPECTOR_STATES.includes(contract.state) && input === '3') {
+      try {
+        const asked = await requestInspection({ contractId, by: { kind: 'farmer', id: ctx.farmer.id }, channel: 'ussd' });
+        return { end: [{ key: asked.already ? 'ussd.lot.inspectorExists' : 'ussd.lot.inspectorAsked' }] };
+      } catch (err) {
+        if (err instanceof DomainError && err.code === 'ALREADY_INSPECTED') return { end: [{ key: 'ussd.lot.inspectorExists' }] };
+        throw err;
+      }
+    }
     if (contract.state === 'FUNDS_HELD' && input === '1') {
       await confirmPickup(contractId, { type: 'farmer', id: ctx.farmer.id });
       return { end: [{ key: 'ussd.pickup.done' }] };
@@ -184,7 +216,7 @@ export const lotDetail: UssdScreen = {
         await agreeGrading(contractId, ctx.farmer.id);
         return { end: [{ key: 'ussd.grade.agreeDone', params: { amount: formatGhs(advanceFor(contract)) } }] };
       }
-      if (input === '2') {
+      if (input === '2' && (await finishedGradings(contractId))[0]?.provider !== 'inspector') {
         await disputeGrading(contractId, ctx.farmer.id);
         return { end: [{ key: 'ussd.grade.disputeDone' }] };
       }

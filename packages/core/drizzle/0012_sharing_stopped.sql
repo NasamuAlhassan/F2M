@@ -1,0 +1,1 @@
+ALTER TABLE "f2m"."delivery_jobs" ADD COLUMN "driver_stopped_at" bigint;

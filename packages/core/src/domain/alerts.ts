@@ -156,7 +156,7 @@ export async function alertOnNewLot(lotId: string, now = Date.now()): Promise<nu
   const found = new Map<string, Candidate>();
   const consider = async (buyerId: string, why: Candidate['why'], base: number) => {
     const buyer = (await db.select().from(buyers).where(eq(buyers.id, buyerId)))[0];
-    if (!buyer) return;
+    if (!buyer || buyer.phone?.startsWith('deleted:')) return;
     const km = haversineKm(lotPoint, resolvePoint(buyer.gpsLat, buyer.gpsLng, buyer.regionCode ?? 'GREATER_ACCRA'));
     const score = base + Math.exp(-km / commodity.clock.distanceDecayKm);
     const had = found.get(buyerId);
@@ -243,7 +243,7 @@ export async function alertOnNewRequest(demandId: string, now = Date.now()): Pro
   const found = new Map<string, { id: string; score: number }>();
   const consider = async (farmerId: string, base: number) => {
     const f = (await db.select().from(farmers).where(eq(farmers.id, farmerId)))[0];
-    if (!f) return;
+    if (!f || f.phone.startsWith('deleted:')) return;
     const km = haversineKm(demandPoint, resolvePoint(f.gpsLat, f.gpsLng, f.regionCode));
     if (km > reach) return;
     const score = base + Math.exp(-km / commodity.clock.distanceDecayKm);

@@ -16,13 +16,19 @@ import { accessToken } from './session';
 const POLL_DOWN_MS = 20_000;
 const POLL_UP_MS = 60_000;
 const REFRESH: Record<string, string[]> = {
-  market: ['market-lots', 'farmer-dashboard', 'price-overview', 'engine-feed'],
+  market: ['market-lots', 'market-lot', 'farmer-dashboard', 'price-overview', 'engine-feed'],
   prices: ['price-overview', 'price-crop', 'price-check'],
-  offers: ['farmer-dashboard', 'demands', 'demand', 'engine-feed', 'contracts', 'contract', 'notifications'],
+  offers: ['market-lot', 'farmer-dashboard', 'demands', 'demand', 'engine-feed', 'contracts', 'contract', 'notifications'],
   demands: ['demands', 'demand', 'farmer-dashboard', 'engine-feed', 'price-overview'],
   notifications: ['notifications', 'farmer-dashboard', 'contracts', 'contract', 'driver-jobs', 'engine-feed'],
   alerts: ['notifications', 'farmer-dashboard', 'price-overview'],
 };
+
+/** Whether the stream is connected right now, for code outside React (poll.ts). */
+let liveUp = false;
+export function isLiveUp(): boolean {
+  return liveUp;
+}
 
 function refresh(queryClient: QueryClient, topics: string[]): void {
   const keys = new Set(topics.flatMap((t) => REFRESH[t] ?? []));
@@ -77,6 +83,7 @@ export function useLiveUpdates(enabled: boolean): boolean {
           const res = await fetch('/api/stream', { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
           if (!res.ok || !res.body) throw new Error(`stream refused (${res.status})`);
           attempt = 0;
+          liveUp = true;
           setLive(true);
           // On every (re)connect, catch up on whatever changed while we were away.
           refresh(queryClient, ['market', 'prices', 'offers', 'notifications', 'demands']);
@@ -84,6 +91,7 @@ export function useLiveUpdates(enabled: boolean): boolean {
         } catch {
           // dropped, refused or offline — fall through to the pause below
         }
+        liveUp = false;
         setLive(false);
         if (controller.signal.aborted) return;
         attempt += 1;
@@ -94,7 +102,10 @@ export function useLiveUpdates(enabled: boolean): boolean {
       }
     }
     void run();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      liveUp = false;
+    };
   }, [enabled, queryClient]);
 
   // The fallback: refetch whatever the open page is showing.

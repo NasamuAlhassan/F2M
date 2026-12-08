@@ -15,6 +15,13 @@ try {
 /** A blank line in .env (`NAME=`) means "not set", not "set to nothing". */
 const blankIsUnset = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (v === '' ? undefined : v), schema);
 
+/** ADMIN_USER_IDS split into ids, and the entries that look like phone numbers (the mistake to catch). */
+function adminIds(list: string | undefined): { ok: string[]; phones: string[] } {
+  const all = (list ?? '').split(/[,;\s]+/).filter(Boolean);
+  const phones = all.filter((v) => /^\+?\d{9,15}$/.test(v));
+  return { ok: [...new Set(all.filter((v) => !phones.includes(v)))], phones };
+}
+
 const envSchema = z
   .object({
     PORT: z.coerce.number().int().default(3000),
@@ -56,16 +63,32 @@ const envSchema = z
     // (docs/COSTS.md §6). The value still matters: demo-only shortcuts such as
     // "accept for the farmer" are locked to 'mock' and stay locked when a real
     // provider is added here.
-    PAYMENT_PROVIDER: z.enum(['mock']).default('mock'),
+    // F2M's fee on each order, as a percent of the agreed goods total, charged to the buyer on top
+    // (the farmer keeps her full price). 0 = no fee. Read when an order is made and frozen on it.
+    PLATFORM_FEE_PERCENT: z.coerce.number().min(0).max(20).default(0),
+    // 'mock' simulates every payment. 'manual' is the pilot rail: the buyer pays F2M's MoMo
+    // number by hand, F2M pays the farmer and driver by hand, and a reviewer records each one
+    // at /api/admin/payments (docs/PILOT.md). No money moves through the app itself.
+    PAYMENT_PROVIDER: z.enum(['mock', 'manual']).default('mock'),
+    MANUAL_PAY_TO_NUMBER: blankIsUnset(z.string().optional()), // where buyers send their MoMo payment
+    MANUAL_PAY_TO_NAME: blankIsUnset(z.string().optional()), // the name that number is registered to
+    // How long before an unrecorded manual payment is shown as overdue. It never fails by itself:
+    // money may already have moved, and only the reviewer reading the MoMo statement knows.
+    MANUAL_PAYMENT_DUE_HOURS: z.coerce.number().positive().default(48),
     MOCK_PAYMENT_DELAY_MS: z.coerce.number().default(2000),
     PAYMENT_TIMEOUT_MS: z.coerce.number().default(120_000),
 
     AT_USERNAME: z.string().default('sandbox'),
     AT_API_KEY: z.string().optional(),
+    // The approved SMS sender ID (11 characters at most) or short code. Ghana has no shared
+    // default sender, so live SMS needs one; the sandbox does not.
+    AT_SENDER_ID: blankIsUnset(z.string().max(11).optional()),
 
     NOTIFY_PROVIDER: z.enum(['mock', 'at']).default('mock'),
     USSD_SHORTCODE: z.string().default('*384*7247#'),
     DISPATCH_OFFER_TTL_MINUTES: z.coerce.number().default(10),
+    // Hours after a job is funded (or the produce is ready, if later) before a driver who has not come is replaced.
+    DRIVER_PICKUP_DUE_HOURS: z.coerce.number().positive().default(24),
     // A listing lapses this many days after it was listed or last changed (Phase 1).
     LISTING_TTL_DAYS: z.coerce.number().default(30),
 
@@ -100,6 +123,10 @@ const envSchema = z
     LLM_TIMEOUT_MS: z.coerce.number().default(8000),
 
     VOICE_PROVIDER: z.enum(['mock', 'at']).default('mock'),
+    // How a farmer lists by voice (docs/PHASE2.md). 'keypad': the short listing, four key-press
+    // answers (crop, how many, price, confirm), no speech recognition between the farmer and the
+    // price. 'speech': the longer guided listing that begins with "tell us what you are selling".
+    VOICE_LISTING_MODE: z.enum(['keypad', 'speech']).default('keypad'),
     AT_VOICE_NUMBER: z.string().optional(),
     VOICE_ANSWER_TIMEOUT_MS: z.coerce.number().default(120_000),
 
@@ -130,8 +157,19 @@ const envSchema = z
     // reach farmer-facing surfaces — the owner's own live testing ONLY.
     // Not z.coerce.boolean: the string 'false' would coerce to true.
     I18N_DRAFT_LOCALES_LIVE: z.enum(['true', 'false']).default('false'),
+
+    // F2M's own reviewers: comma-separated Supabase user ids (Dashboard → Authentication → Users,
+    // the "UID" column). The id, never the phone number: while "Confirm phone" is off a signed-in
+    // user can change their own number, so a phone proves nothing about who a reviewer is.
+    // They sign in like anyone else and need no farmer/buyer/driver profile.
+    ADMIN_USER_IDS: z.string().optional(),
+    // How long the AI grade waits for an independent inspector before it may go ahead.
+    INSPECTION_DUE_HOURS: z.coerce.number().positive().default(24),
   })
   .superRefine((env, ctx) => {
+    if (adminIds(env.ADMIN_USER_IDS).phones.length > 0) {
+      ctx.addIssue({ code: 'custom', message: 'ADMIN_USER_IDS takes Supabase user ids, not phone numbers (Authentication → Users → UID)' });
+    }
     // Fail at boot with the exact missing keys for the providers actually selected.
     if (env.GRADING_PROVIDER === 'hf') {
       const trim = (url: string) => url.replace(/\/+$/, '');
@@ -146,6 +184,9 @@ const envSchema = z
     }
     if (env.LLM_PROVIDER === 'openai-compatible' && !env.LLM_API_KEY) {
       ctx.addIssue({ code: 'custom', message: 'LLM_PROVIDER=openai-compatible requires LLM_API_KEY (a Groq key by default)' });
+    }
+    if (env.PAYMENT_PROVIDER === 'manual' && !env.MANUAL_PAY_TO_NUMBER) {
+      ctx.addIssue({ code: 'custom', message: 'PAYMENT_PROVIDER=manual requires MANUAL_PAY_TO_NUMBER: the MoMo number buyers are told to pay' });
     }
     if (env.NOTIFY_PROVIDER === 'at' && !env.AT_API_KEY) {
       ctx.addIssue({ code: 'custom', message: 'NOTIFY_PROVIDER=at requires AT_API_KEY' });
@@ -179,6 +220,46 @@ export const config = {
   draftLocalesLive: env.I18N_DRAFT_LOCALES_LIVE === 'true',
   supabaseUrl: env.VITE_SUPABASE_URL ? env.VITE_SUPABASE_URL.replace(/\/+$/, '') : null,
   simulatorEnabled: env.SIMULATOR_ENABLED === 'true',
+  /** Supabase user ids of F2M's reviewers. */
+  adminUserIds: adminIds(env.ADMIN_USER_IDS).ok,
 };
 
 export type Config = typeof config;
+
+/**
+ * Settings that will start but not work. The schema above stops a boot that
+ * cannot run at all; these are the quieter mistakes, where the server comes
+ * up and a farmer's call, SMS or login then fails with nobody told. Logged at
+ * start and shown by the diagnostics (diagnostics.ts).
+ */
+export function configWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
+  const out: string[] = [];
+  const hosted = Boolean(env.VERCEL) || env.NODE_ENV === 'production' || Boolean(config.DATABASE_URL);
+  const liveCarrier = config.NOTIFY_PROVIDER === 'at' || config.VOICE_PROVIDER === 'at';
+  const local = /\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(config.PUBLIC_BASE_URL);
+
+  if (hosted && local) {
+    out.push('PUBLIC_BASE_URL is still localhost: QR codes, voice callbacks and voice clips will point at nothing. Set it to the public web address.');
+  }
+  if (!config.supabaseUrl) out.push('VITE_SUPABASE_URL is not set: nobody can sign in on the web.');
+  if (config.simulatorEnabled && liveCarrier) {
+    out.push(
+      'SIMULATOR_ENABLED=true while a real carrier is on: /ussd and /voice accept anyone as any phone, CARRIER_WEBHOOK_TOKEN is not checked, and /api/dev (the test clock, claim decisions, SMS inboxes) is open. Set SIMULATOR_ENABLED=false before real farmers use it.',
+    );
+  }
+  if (config.NOTIFY_PROVIDER === 'at' && config.AT_USERNAME !== 'sandbox' && !config.AT_SENDER_ID) {
+    out.push('NOTIFY_PROVIDER=at without AT_SENDER_ID: Ghana has no default sender, so live SMS will not be delivered until an approved sender ID is set.');
+  }
+  if (config.VOICE_PROVIDER === 'at' && config.AT_USERNAME === 'sandbox') {
+    out.push("VOICE_PROVIDER=at with the sandbox username: Africa's Talking has no working voice sandbox, so no call will be placed. Use the live username and key.");
+  }
+  if (config.adminUserIds.length === 0 && (!config.simulatorEnabled || config.PAYMENT_PROVIDER === 'manual')) {
+    out.push('ADMIN_USER_IDS is empty: nobody can decide a refused claim or record a manual payment, so money stays held and farmers unpaid. List the reviewers\' Supabase user ids.');
+  }
+  if (env.VERCEL) {
+    if (!config.DATABASE_URL) out.push('DATABASE_URL is not set on Vercel: the database would live on a disk that is wiped between requests.');
+    if (config.STORAGE_PROVIDER !== 'supabase') out.push('STORAGE_PROVIDER is not "supabase" on Vercel: photo and recording uploads will fail (the disk is read-only).');
+    if (!config.CRON_SECRET) out.push('CRON_SECRET is not set: the sweep endpoint is closed, so no SMS is sent, no call placed and no payment or deadline moves.');
+  }
+  return out;
+}

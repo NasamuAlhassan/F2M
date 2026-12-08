@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import {
@@ -18,9 +18,12 @@ import { getPaymentProvider } from '../providers/payment/index';
 import { transitionContract } from '../state/contractMachine';
 import { transitionJob } from '../state/deliveryJobMachine';
 import { queueBuyerNotification } from './buyerNotifications';
-import { DomainError, notFound } from './errors';
+import { DomainError, eachOnItsOwn, notFound } from './errors';
+import type { PaymentClaim } from './payments';
 import { ACCOUNTS, postJournal } from './ledger';
+import { refundHold } from './paymentFlow';
 import { liveTransport } from './gradingFlow';
+import { inspectionsForContract } from './inspections';
 import { getJobForContract, initiateJobRelease } from './logistics';
 import { queueSms } from './notifications';
 import { getCommodityById } from './registries';
@@ -59,6 +62,16 @@ export function orderTotal(c: Contract): number {
   return c.agreedTotal ?? c.finalAmount ?? 0;
 }
 
+/** F2M's fee on an order of this size, in pesewas, at the current PLATFORM_FEE_PERCENT. */
+export function platformFeeFor(total: number): number {
+  return Math.round((total * config.PLATFORM_FEE_PERCENT) / 100);
+}
+
+/** What the buyer pays in all: the goods and F2M's fee. */
+export function buyerPays(c: Contract): number {
+  return c.holdAmount + c.platformFee;
+}
+
 export function advanceFor(c: Contract): number {
   return Math.round((orderTotal(c) * config.FARMER_ADVANCE_PERCENT) / 100);
 }
@@ -90,41 +103,67 @@ export async function stillHeld(c: Contract): Promise<number> {
   return Math.max(0, orderTotal(c) - landed - pending);
 }
 
+/**
+ * Send the farmer money. The amount is decided, and the payment row written,
+ * under a lock on the order: whatever the caller worked out, the farmer's
+ * payouts (landed and on their way) never add up to more than the order total,
+ * less any deduction agreed, and an advance is never sent while another is landed or on its way. Two
+ * servers reaching here together (a receipt and the sweep, say) take turns, and
+ * the second sees the first one's row. The provider is called only after that
+ * has committed. Resolves null when there is nothing left to send.
+ *
+ * Never call this inside a transaction: it would join it, and the provider
+ * would be asked to send money before the row that records it is committed.
+ */
 async function payFarmer(c: Contract, kind: 'advance' | 'balance', amount: number): Promise<Payment | null> {
   if (amount <= 0) return null;
   const farmer = (await db.select().from(farmers).where(eq(farmers.id, c.farmerId)))[0];
   if (!farmer) throw notFound('farmer');
   const provider = getPaymentProvider();
   const referenceId = crypto.randomUUID();
-  const payment = (await db
-        .insert(payments)
-        .values({
-          contractId: c.id,
-          direction: 'disbursement',
-          kind,
-          provider: provider.name,
-          providerRef: referenceId,
-          amount,
-          currency: provider.settlementCurrency,
-          counterpartyMsisdn: farmer.momoMsisdn,
-          status: 'pending',
-        })
-        .returning())[0]!;
-  await appendLotEvent(db, { lotId: c.lotId, type: 'PAYMENT_RELEASED', actorType: 'system', payload: { paymentId: payment.id, amount, kind } });
+  const payment = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`payout:${c.id}`}, 0))`);
+    const payouts = await farmerPayouts(c.id);
+    if (kind === 'advance' && payouts.some((p) => p.kind === 'advance' && p.status !== 'failed')) return null;
+    const committed = payouts.filter((p) => p.status !== 'failed').reduce((sum, p) => sum + p.amount, 0);
+    // The order as it stands now, not as the caller read it: a deduction agreed a moment ago is the buyer's money.
+    const fresh = (await tx.select().from(contracts).where(eq(contracts.id, c.id)))[0] ?? c;
+    const pay = Math.min(amount, orderTotal(fresh) - (fresh.deductionAmount ?? 0) - committed);
+    if (pay <= 0) return null;
+    return (await tx
+          .insert(payments)
+          .values({
+            contractId: c.id,
+            direction: 'disbursement',
+            kind,
+            provider: provider.name,
+            providerRef: referenceId,
+            amount: pay,
+            currency: provider.settlementCurrency,
+            counterpartyMsisdn: farmer.momoMsisdn,
+            status: 'pending',
+          })
+          .returning())[0]!;
+  });
+  if (!payment) return null;
+  await appendLotEvent(db, { lotId: c.lotId, type: 'PAYMENT_RELEASED', actorType: 'system', payload: { paymentId: payment.id, amount: payment.amount, kind } });
+  // Written only while still pending: the poll may already have settled it, and a late
+  // "failed" over a "successful" would have the sweep pay the farmer a second time.
+  const stillPending = and(eq(payments.id, payment.id), eq(payments.status, 'pending'));
   try {
     const result = await provider.disburse({
       referenceId,
       msisdn: farmer.momoMsisdn,
-      amount,
+      amount: payment.amount,
       currency: provider.settlementCurrency,
       externalId: c.id,
       note: `FTM ${kind} ${c.id.slice(0, 8)}`,
     });
     if (result.status === 'failed') {
-      (await db.update(payments).set({ status: 'failed', raw: JSON.stringify(result.raw ?? null), updatedAt: Date.now() }).where(eq(payments.id, payment.id)));
+      (await db.update(payments).set({ status: 'failed', raw: JSON.stringify(result.raw ?? null), updatedAt: Date.now() }).where(stillPending));
     }
   } catch (err) {
-    (await db.update(payments).set({ raw: JSON.stringify({ initiateError: String(err) }), updatedAt: Date.now() }).where(eq(payments.id, payment.id)));
+    (await db.update(payments).set({ raw: JSON.stringify({ initiateError: String(err) }), updatedAt: Date.now() }).where(stillPending));
   }
   return payment;
 }
@@ -137,7 +176,10 @@ export async function payAdvance(contractId: string): Promise<Payment | null> {
   const c = await contractRow(contractId);
   if (!['GRADED', 'DELIVERED', 'CLAIMED', 'RECEIVED'].includes(c.state) || c.finalGrade === 'REJECT') return null;
   if ((await farmerPayouts(c.id)).some((p) => p.kind === 'advance' && p.status !== 'failed')) return null;
-  return payFarmer(c, 'advance', advanceFor(c));
+  // Never more than is still owed. An advance that kept failing until the buyer confirmed
+  // receipt was made up for by the balance, which then carried the whole total; sending the
+  // advance again after that would pay the farmer more than the order is worth.
+  return payFarmer(c, 'advance', Math.min(advanceFor(c), await balanceOwed(c)));
 }
 
 /** What the farmer is still owed after any deduction, minus what is already on its way. */
@@ -173,6 +215,13 @@ async function settle(contractId: string): Promise<Contract> {
                   { account: ACCOUNTS.escrow(c.id), debit: refund, memoKey: 'ledger.refundRemainder' },
                   { account: ACCOUNTS.buyerRefunds(c.buyerId), credit: refund, memoKey: 'ledger.refundRemainder' },
                 ]);
+        // The order was delivered and paid for: F2M's fee is earned.
+        if (c.platformFee > 0) {
+          await postJournal(tx, c.id, [
+                  { account: ACCOUNTS.platformFeeHeld(c.id), debit: c.platformFee, memoKey: 'ledger.feeEarned' },
+                  { account: ACCOUNTS.platformRevenue, credit: c.platformFee, memoKey: 'ledger.feeEarned' },
+                ]);
+        }
       },
     });
   await queueBuyerNotification({
@@ -190,10 +239,28 @@ async function settle(contractId: string): Promise<Contract> {
  * disbursement that is not a driver fee. The ledger records each payout as it
  * lands; the last one settles the order.
  */
-export async function onFarmerPayout(payment: Payment, status: 'successful' | 'failed'): Promise<void> {
-  if (status !== 'successful') return; // a failed payout is sent again by the sweep (retryFarmerPayouts)
+export async function onFarmerPayout(payment: Payment, status: 'successful' | 'failed', claim: PaymentClaim): Promise<void> {
+  if (status !== 'successful') {
+    const order = await contractRow(payment.contractId);
+    if (order.state !== 'CANCELLED_REFUNDED') {
+      await claim(db);
+      return; // a failed payout is sent again by the sweep (retryFarmerPayouts)
+    }
+    // Rejected while the advance was on its way: the refund left that part out. It never
+    // left, and will not be sent again, so it is the buyer's.
+    await db.transaction(async (tx) => {
+      await claim(tx);
+      await postJournal(tx, order.id, [
+        { account: ACCOUNTS.escrow(order.id), debit: payment.amount, memoKey: 'ledger.refund' },
+        { account: ACCOUNTS.buyerRefunds(order.buyerId), credit: payment.amount, memoKey: 'ledger.refund' },
+      ]);
+    });
+    return;
+  }
   const c = await contractRow(payment.contractId);
   await db.transaction(async (tx) => {
+        // The payment's status and its ledger lines together (payments.ts): never one without the other, never twice.
+        await claim(tx);
         await postJournal(tx, c.id, [
                 { account: ACCOUNTS.escrow(c.id), debit: payment.amount, memoKey: payment.kind === 'advance' ? 'ledger.advance' : 'ledger.payout' },
                 { account: ACCOUNTS.farmerPayable(c.farmerId), credit: payment.amount, memoKey: payment.kind === 'advance' ? 'ledger.advance' : 'ledger.payout' },
@@ -207,19 +274,32 @@ export async function onFarmerPayout(payment: Payment, status: 'successful' | 'f
   if (payment.kind !== 'advance') await releaseBalance(c.id);
 }
 
+/** A received order with nothing on its way is left alone this long before the sweep finishes it: a receipt being confirmed right now is still mid-step. */
+const RECEIVED_SETTLE_GRACE_MS = 2 * 60_000;
+
 /** Sweep: send again a farmer payout that failed (an advance, or a balance owed on a received order). */
-export async function retryFarmerPayouts(): Promise<number> {
+export async function retryFarmerPayouts(now = Date.now()): Promise<number> {
   let sent = 0;
+  const items = eachOnItsOwn();
   for (const c of (await db.select().from(contracts).where(inArray(contracts.state, ['GRADED', 'DELIVERED', 'CLAIMED', 'RECEIVED'])))) {
-    const payouts = await farmerPayouts(c.id);
-    if (c.finalGrade !== 'REJECT' && !payouts.some((p) => p.kind === 'advance' && p.status !== 'failed') && payouts.some((p) => p.kind === 'advance')) {
-      if (await payAdvance(c.id)) sent++;
-    }
-    if (c.state === 'RECEIVED' && await balanceOwed(c) > 0 && payouts.some((p) => p.status === 'failed' && p.kind === 'balance')) {
-      await releaseBalance(c.id);
-      sent++;
-    }
+    await items.run(async () => {
+      const payouts = await farmerPayouts(c.id);
+      if (c.finalGrade !== 'REJECT' && !payouts.some((p) => p.kind === 'advance' && p.status !== 'failed') && payouts.some((p) => p.kind === 'advance')) {
+        if (await payAdvance(c.id)) sent++;
+      }
+      if (c.state !== 'RECEIVED') return;
+      if (await balanceOwed(c) > 0 && payouts.some((p) => p.status === 'failed' && p.kind === 'balance')) {
+        await releaseBalance(c.id);
+        sent++;
+      } else if (!payouts.some((p) => p.status === 'pending') && c.receivedAt !== null && now - c.receivedAt > RECEIVED_SETTLE_GRACE_MS) {
+        // Received, and nothing on its way: the step that follows a receipt or a landed payout
+        // (send the balance, or settle once it is all paid) never ran, because the server
+        // handling it stopped between the two. Finish it, or the order waits here for ever.
+        await releaseBalance(c.id);
+      }
+    }, { stillDue: async () => (await contractRow(c.id)).state === c.state });
   }
+  items.done();
   return sent;
 }
 
@@ -228,6 +308,7 @@ export async function retryFarmerPayouts(): Promise<number> {
 /** The produce is at the buyer: the 24 h receipt clock starts. */
 export async function markDelivered(contractId: string, via: 'driver' | 'no_transport'): Promise<Contract> {
   const c = await contractRow(contractId);
+  if (c.finalGrade === 'REJECT') throw new DomainError('Rejected produce is not delivered or paid for', 'INVALID_STATE', 409);
   const receiptDueAt = Date.now() + config.RECEIPT_WINDOW_HOURS * HOUR_MS;
   const delivered = await transitionContract(c.id, 'DELIVERED', { type: 'system' }, { receiptDueAt, payload: { via } });
   const lot = (await db.select().from(lots).where(eq(lots.id, c.lotId)))[0]!;
@@ -329,6 +410,73 @@ export async function listClaimsForReview(): Promise<OrderClaim[]> {
   return (await db.select().from(orderClaims).where(eq(orderClaims.reviewStatus, 'pending')));
 }
 
+/** A claim with what a reviewer needs to decide it: the order, both people, and the money. */
+export interface ClaimCase {
+  claim: OrderClaim;
+  order: {
+    id: string;
+    state: Contract['state'];
+    commodity: string;
+    quantityKg: number;
+    total: number;
+    advancePaid: number;
+    paidToFarmer: number;
+    /** Not yet sent to the farmer: the most a decision can take off. */
+    stillHeld: number;
+    deliveredAt: number | null;
+  };
+  buyer: { id: string; name: string; phone: string | null } | null;
+  farmer: { id: string; name: string; phone: string } | null;
+  inspections: Awaited<ReturnType<typeof inspectionsForContract>>;
+}
+
+export async function claimCase(claim: OrderClaim): Promise<ClaimCase> {
+  const c = await contractRow(claim.contractId);
+  const [buyer, farmer, paid] = await Promise.all([
+    db.select().from(buyers).where(eq(buyers.id, c.buyerId)),
+    db.select().from(farmers).where(eq(farmers.id, c.farmerId)),
+    farmerPaid(c.id),
+  ]);
+  return {
+    claim,
+    order: {
+      id: c.id,
+      state: c.state,
+      commodity: getCommodityById(c.commodityId).code,
+      quantityKg: c.quantityKg,
+      total: orderTotal(c),
+      advancePaid: advanceFor(c),
+      paidToFarmer: paid.landed,
+      stillHeld: await stillHeld(c),
+      deliveredAt: c.deliveredAt,
+    },
+    buyer: buyer[0] ? { id: buyer[0].id, name: buyer[0].name, phone: buyer[0].phone ?? null } : null,
+    farmer: farmer[0] ? { id: farmer[0].id, name: farmer[0].name, phone: farmer[0].phone } : null,
+    inspections: await inspectionsForContract(c.id), // what an independent inspector found, if anyone went
+  };
+}
+
+/**
+ * The reviewer's queue, oldest first: disputed claims waiting for a decision,
+ * and, when `all`, accepted ones still to be marked reviewed (no money moves,
+ * but an accepted transport claim holds the driver's fee until it is).
+ */
+export async function claimReviewQueue(opts: { all?: boolean } = {}): Promise<ClaimCase[]> {
+  const rows = (await listClaimsForReview())
+    .filter((cl) => cl.status === 'awaiting_review' || (opts.all && cl.status === 'accepted'))
+    .sort((a, b) => a.createdAt - b.createdAt);
+  return Promise.all(rows.map(claimCase));
+}
+
+/**
+ * A claim as its buyer or farmer may see it: never who at F2M reviewed it. The reviewer's note
+ * is shown only on a decided dispute (both sides are owed the reason); a note made while
+ * auditing an accepted claim stays inside F2M.
+ */
+export function claimForParty<T extends OrderClaim>(claim: T): T {
+  return { ...claim, reviewedBy: null, reviewNote: claim.status === 'resolved' ? claim.reviewNote : null };
+}
+
 /** The buyer reports a problem on a delivered order, within the 24 h clock (vision §20). */
 export async function fileClaim(input: FileClaimInput): Promise<OrderClaim> {
   const c = await contractRow(input.contractId);
@@ -404,9 +552,13 @@ export async function answerClaim(claimId: string, farmerId: string | null, acce
   if (claim.status !== 'awaiting_farmer') throw new DomainError('This claim has already been answered', 'CLAIM_ANSWERED', 409);
   const now = Date.now();
   const answer = accept ? 'accepted' : farmerId === null ? 'no_answer' : 'refused';
-  (await db.update(orderClaims)
+  // Answered once: the farmer pressing "refuse" as the 24 h clock answers for her must
+  // not pay the undisputed part out twice. Only the update that finds it still waiting goes on.
+  const answered = (await db.update(orderClaims)
         .set({ status: accept ? 'accepted' : 'awaiting_review', farmerAnswer: answer, answeredAt: now, ...(accept ? { finalDeduction: claim.proposedDeduction } : {}) })
-        .where(eq(orderClaims.id, claim.id)));
+        .where(and(eq(orderClaims.id, claim.id), eq(orderClaims.status, 'awaiting_farmer')))
+        .returning({ id: orderClaims.id }));
+  if (answered.length === 0) throw new DomainError('This claim has already been answered', 'CLAIM_ANSWERED', 409);
   await appendLotEvent(db, { lotId: c.lotId, type: 'CLAIM_ANSWERED', actorType: farmerId ? 'farmer' : 'system', actorId: farmerId, payload: { claimId, answer } });
 
   if (accept) {
@@ -446,7 +598,8 @@ export async function resolveClaim(claimId: string, input: { deduction?: number;
   const c = await contractRow(claim.contractId);
   const now = Date.now();
   if (claim.status === 'accepted' || claim.status === 'resolved') {
-    (await db.update(orderClaims).set({ reviewStatus: 'reviewed', reviewNote: input.note ?? null, reviewedBy: input.reviewer, reviewedAt: now }).where(eq(orderClaims.id, claim.id)));
+    // The first reviewer's note and name stand: marking it again changes nothing.
+    (await db.update(orderClaims).set({ reviewStatus: 'reviewed', reviewNote: input.note ?? null, reviewedBy: input.reviewer, reviewedAt: now }).where(and(eq(orderClaims.id, claim.id), eq(orderClaims.reviewStatus, 'pending'))));
     // Reviewing an accepted transport claim is what releases the driver's fee.
     if (claim.status === 'accepted' && TRANSPORT_REASONS.includes(claim.reason)) await payDriver(c.id, { type: 'system' }).catch(() => {});
     return getClaim(claim.id);
@@ -456,9 +609,11 @@ export async function resolveClaim(claimId: string, input: { deduction?: number;
   if (!Number.isInteger(deduction) || deduction < 0 || deduction > claim.proposedDeduction) {
     throw new DomainError(`The deduction must be between 0 and ${formatGhs(claim.proposedDeduction)}`, 'VALIDATION', 400);
   }
-  (await db.update(orderClaims)
+  const decided = (await db.update(orderClaims)
         .set({ status: 'resolved', finalDeduction: deduction, reviewStatus: 'reviewed', reviewNote: input.note ?? null, reviewedBy: input.reviewer, reviewedAt: now })
-        .where(eq(orderClaims.id, claim.id)));
+        .where(and(eq(orderClaims.id, claim.id), eq(orderClaims.status, 'awaiting_review')))
+        .returning({ id: orderClaims.id }));
+  if (decided.length === 0) throw new DomainError('This claim has already been decided', 'CLAIM_RESOLVED', 409);
   await appendLotEvent(db, { lotId: c.lotId, type: 'CLAIM_RESOLVED', actorType: 'system', payload: { claimId, deduction } });
   await transitionContract(c.id, 'RECEIVED', { type: 'system' }, { deductionAmount: deduction, payload: { claimId, by: 'f2m' } });
   await payDriver(c.id, { type: 'system' }).catch(() => {});
@@ -486,22 +641,29 @@ export async function sweepSettlement(now = Date.now()): Promise<{ autoReceived:
   // Graded orders with no transport job: once the farmer's grade-dispute
   // window has passed, the buyer has the produce and the 24 h clock starts.
   const windowMs = config.DISPUTE_WINDOW_MINUTES * 60 * 1000;
+  // Each order on its own: one the buyer or farmer acted on at the very moment its clock ran
+  // out is theirs, and one that fails must not stop the orders after it from being worked.
+  const items = eachOnItsOwn();
   for (const c of (await db.select().from(contracts).where(eq(contracts.state, 'GRADED')))) {
-    if (c.gradedAt !== null && now - c.gradedAt >= windowMs && !await liveTransport(c.id)) await markDelivered(c.id, 'no_transport');
+    // Graded REJECT and still here: the refund was cut off before grading became one step. Finish it.
+    if (c.finalGrade === 'REJECT') {
+      await items.run(() => refundHold(c.id, { reason: 'grade_reject' }), { stillDue: async () => (await contractRow(c.id)).state === 'GRADED' });
+      continue;
+    }
+    if (c.gradedAt !== null && now - c.gradedAt >= windowMs && !await liveTransport(c.id)) await items.run(() => markDelivered(c.id, 'no_transport'), { stillDue: async () => (await contractRow(c.id)).state === 'GRADED' });
   }
   let autoReceived = 0;
   for (const c of (await db.select().from(contracts).where(eq(contracts.state, 'DELIVERED')))) {
     if (c.receiptDueAt !== null && c.receiptDueAt <= now) {
-      await confirmReceipt(c.id, { type: 'system' });
-      autoReceived++;
+      if (await items.run(() => confirmReceipt(c.id, { type: 'system' }), { stillDue: async () => (await contractRow(c.id)).state === 'DELIVERED' })) autoReceived++;
     }
   }
   let unanswered = 0;
   for (const claim of (await db.select().from(orderClaims).where(eq(orderClaims.status, 'awaiting_farmer')))) {
     if (claim.answerDueAt <= now) {
-      await answerClaim(claim.id, null, false);
-      unanswered++;
+      if (await items.run(() => answerClaim(claim.id, null, false), { stillDue: async () => (await getClaim(claim.id)).status === 'awaiting_farmer' })) unanswered++;
     }
   }
+  items.done();
   return { autoReceived, unanswered };
 }

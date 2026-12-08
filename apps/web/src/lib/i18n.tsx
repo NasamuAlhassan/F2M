@@ -15,10 +15,26 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
  * amounts, phone numbers, crop photos' alt text that names a person.
  */
 
+export type Translate = (key: string, english: string, params?: Record<string, string | number>) => string;
+
+/** The English singular and plural of a counted phrase; {count} is filled in. */
+export interface PluralForms {
+  one: string;
+  other: string;
+}
+
 export interface UiLanguage {
   code: string;
   setCode: (code: string) => void;
-  t: (key: string, english: string, params?: Record<string, string | number>) => string;
+  t: Translate;
+  /**
+   * A counted phrase: `tn('web.offers.count', n, { one: '{count} offer', other: '{count} offers' })`.
+   * Looks up `${key}.${category}` (category from Intl.PluralRules for the
+   * language: one, other, few…), then falls back to the English form.
+   */
+  tn: (key: string, count: number, forms: PluralForms, params?: Record<string, string | number>) => string;
+  /** True when this language's phrases could not be fetched: the screens are showing English. */
+  loadFailed: boolean;
 }
 
 const STORAGE_KEY = 'ftm_ui_lang';
@@ -36,7 +52,29 @@ function fill(template: string, params?: Record<string, string | number>): strin
   return template.replace(/\{(\w+)\}/g, (whole, name: string) => (params[name] === undefined ? whole : String(params[name])));
 }
 
-const english: UiLanguage = { code: 'en', setCode: () => undefined, t: (_key, en, params) => fill(en, params) };
+function pluralCategory(code: string, count: number): Intl.LDMLPluralRule {
+  try {
+    return new Intl.PluralRules(code).select(count);
+  } catch {
+    return new Intl.PluralRules('en').select(count);
+  }
+}
+
+function makeTn(code: string, messages: Record<string, string> | undefined): UiLanguage['tn'] {
+  return (key, count, forms, params) => {
+    const category = pluralCategory(code, count);
+    const english = count === 1 ? forms.one : forms.other;
+    return fill(messages?.[`${key}.${category}`] ?? english, { ...params, count });
+  };
+}
+
+const english: UiLanguage = {
+  code: 'en',
+  setCode: () => undefined,
+  t: (_key, en, params) => fill(en, params),
+  tn: makeTn('en', undefined),
+  loadFailed: false,
+};
 const Ctx = createContext<UiLanguage>(english);
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
@@ -51,7 +89,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // English needs no fetch — the phrases in the code are the English.
-  const { data } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: ['web-messages', code],
     queryFn: async () => {
       const res = await fetch(`/api/i18n/web/${encodeURIComponent(code)}`);
@@ -68,8 +106,14 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<UiLanguage>(() => {
     const messages = code !== 'en' ? data?.messages : undefined;
-    return { code, setCode, t: (key, en, params) => fill(messages?.[key] ?? en, params) };
-  }, [code, setCode, data]);
+    return {
+      code,
+      setCode,
+      t: (key, en, params) => fill(messages?.[key] ?? en, params),
+      tn: makeTn(code, messages),
+      loadFailed: code !== 'en' && isError && !data,
+    };
+  }, [code, setCode, data, isError]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

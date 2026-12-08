@@ -1,4 +1,5 @@
 import {
+  personName,
   acceptJob,
   confirmJobPickup,
   declineJob,
@@ -14,6 +15,7 @@ import {
   listRegions,
   listVehicleClasses,
   registerDriver,
+  releaseJob,
   t,
   type I18nText,
 } from '@ftm/core';
@@ -26,8 +28,9 @@ export const driverRegName: UssdScreen = {
   key: 'driver_reg_name',
   render: () => [{ key: 'ussd.driver.reg.name' }],
   handleInput: (input, ctx) => {
-    if (!input || input.length < 2) return invalid();
-    ctx.data.drvName = input;
+    const name = personName(input);
+    if (!name) return { error: { key: 'ussd.reg.nameInvalid' } };
+    ctx.data.drvName = name;
     ctx.data.drvRegionPage = 0;
     return { next: 'driver_reg_region' };
   },
@@ -139,6 +142,7 @@ export const driverHome: UssdScreen = {
       { key: 'ussd.driver.home.payments' },
       { key: 'ussd.driver.home.language' }, // fills the menu's dead key 4
       { key: 'ussd.home.prices' },
+      { key: 'ussd.driver.home.report' },
     ];
     return lines;
   },
@@ -155,6 +159,8 @@ export const driverHome: UssdScreen = {
       case '5':
         ctx.data.pricesPage = 0;
         return { next: 'prices_commodity' };
+      case '6':
+        return { next: 'report_what' };
       default:
         return invalid();
     }
@@ -224,7 +230,7 @@ export const driverOfferDetail: UssdScreen = {
         const job = await acceptJob(jobId, ctx.driver.id);
         return { end: [{ key: 'ussd.driver.offer.accepted', params: { code: job.jobCode, fee: formatGhs(job.quoteAmount) } }] };
       } catch (err) {
-        if (err instanceof DomainError && err.code === 'OFFER_EXPIRED') {
+        if (err instanceof DomainError && ['OFFER_EXPIRED', 'JOB_GONE', 'DRIVER_UNAVAILABLE'].includes(err.code)) {
           return { end: [{ key: 'ussd.offer.expired' }] };
         }
         throw err;
@@ -242,9 +248,10 @@ export const driverActive: UssdScreen = {
   key: 'driver_active',
   render: async (ctx) => {
     if (!ctx.driver) return [{ key: 'ussd.driver.job.none' }, { key: 'ussd.common.back' }];
-    const active = (await listJobsForDriver(ctx.driver.id)).find((j) =>
-      ['ASSIGNED', 'FUNDING_FAILED', 'FUNDS_HELD', 'PICKED_UP', 'ARRIVED', 'DELIVERED'].includes(j.state),
-    );
+    const mine = await listJobsForDriver(ctx.driver.id);
+    // The trip with something to do comes before one that is only waiting to be confirmed or paid.
+    const active =
+      mine.find((j) => ['ASSIGNED', 'FUNDING_FAILED', 'FUNDS_HELD', 'PICKED_UP'].includes(j.state)) ?? mine.find((j) => ['ARRIVED', 'DELIVERED'].includes(j.state));
     ctx.data.drvActiveJobId = active?.id ?? null;
     if (!active) return [{ key: 'ussd.driver.job.none' }, { key: 'ussd.common.back' }];
 
@@ -260,7 +267,7 @@ export const driverActive: UssdScreen = {
     ];
     // Phase 3 (vision §10.4): each milestone a basic phone can confirm. "1"
     // stays "goods loaded", the key drivers already know.
-    if (active.state === 'FUNDS_HELD') lines.push({ key: 'ussd.driver.job.pickup' }, { key: 'ussd.driver.job.atPickup' });
+    if (active.state === 'FUNDS_HELD') lines.push({ key: 'ussd.driver.job.pickup' }, { key: 'ussd.driver.job.atPickup' }, { key: 'ussd.driver.job.cannot' });
     if (active.state === 'PICKED_UP') lines.push({ key: 'ussd.driver.job.departed' }, { key: 'ussd.driver.job.arrived' });
     if (active.state === 'ARRIVED') lines.push({ key: 'ussd.driver.job.awaitDelivery' });
     lines.push({ key: 'ussd.common.back' });
@@ -280,6 +287,7 @@ export const driverActive: UssdScreen = {
       await driverAtPickup(jobId, ctx.driver.id);
       return { end: [{ key: 'ussd.driver.job.atPickupDone', params: { code: job.jobCode } }] };
     }
+    if (job.state === 'FUNDS_HELD' && input === '3') return { next: 'driver_release' };
     if (job.state === 'PICKED_UP' && input === '1') {
       await driverDeparted(jobId, ctx.driver.id);
       return { end: [{ key: 'ussd.driver.job.departedDone', params: { code: job.jobCode } }] };
@@ -289,6 +297,25 @@ export const driverActive: UssdScreen = {
       return { end: [{ key: 'ussd.driver.job.arrivedDone', params: { code: job.jobCode } }] };
     }
     return invalid();
+  },
+};
+
+/** Giving a job back is asked twice: it counts against the driver. */
+export const driverRelease: UssdScreen = {
+  key: 'driver_release',
+  render: () => [{ key: 'ussd.driver.release.ask' }, { key: 'ussd.common.confirm' }, { key: 'ussd.common.cancel' }],
+  handleInput: async (input, ctx) => {
+    if (input === '2') return { next: 'driver_active' };
+    if (input !== '1' || !ctx.driver) return invalid();
+    const jobId = ctx.data.drvActiveJobId as string | null;
+    if (!jobId) return invalid();
+    try {
+      const job = await releaseJob(jobId, ctx.driver.id);
+      return { end: [{ key: 'ussd.driver.release.done', params: { code: job.jobCode } }] };
+    } catch (err) {
+      if (err instanceof DomainError && err.code === 'INVALID_STATE') return { end: [{ key: 'ussd.driver.release.tooLate' }] };
+      throw err;
+    }
   },
 };
 

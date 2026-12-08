@@ -56,6 +56,7 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
               commodityName: t('en', commodity.nameKey),
               remainingKg: l.remainingKg,
               declaredBand: l.declaredBand,
+              qualityDeclared: l.qualityDeclared,
               regionCode: l.regionCode,
               regionName: t('en', getRegion(l.regionCode).nameKey),
               readyDate: l.readyDate,

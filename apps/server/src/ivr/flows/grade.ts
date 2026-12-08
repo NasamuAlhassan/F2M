@@ -7,7 +7,7 @@ import {
   getCommodityById,
   getContract,
   getFarmerByPhone,
-  listGradingsForContract,
+  finishedGradings,
   t,
   type I18nText,
 } from '@ftm/core';
@@ -23,7 +23,7 @@ async function gradeGuard(ctx: IvrCtx): Promise<I18nText[] | null> {
 async function gradeSay(ctx: IvrCtx): Promise<I18nText[]> {
   const contract = await getContract(ctx.call.contractId!);
   const commodity = getCommodityById(contract.commodityId);
-  const grading = (await listGradingsForContract(contract.id))[0];
+  const grading = (await finishedGradings(contract.id))[0];
   const reasons = grading?.reasons ? (JSON.parse(grading.reasons) as Array<{ observation: string }>) : [];
   return [
     {
@@ -33,10 +33,12 @@ async function gradeSay(ctx: IvrCtx): Promise<I18nText[]> {
         band: t(ctx.locale, `band.${contract.finalGrade}`),
         advance: formatGhs(advanceFor(contract)),
         rest: formatGhs(orderTotal(contract) - advanceFor(contract)),
+        // The whole sum, for the translations still worded around one figure (see ussd/screens/lots.ts).
+        amount: formatGhs(orderTotal(contract)),
         reason: reasons[0]?.observation ?? '',
       },
     },
-    { key: contract.state === 'GRADED' ? 'voice.grade.menu' : 'voice.grade.menuNoDispute' },
+    { key: contract.state === 'GRADED' && grading?.provider !== 'inspector' ? 'voice.grade.menu' : 'voice.grade.menuNoDispute' },
   ];
 }
 
@@ -54,7 +56,7 @@ async function gradeDigits(digits: string, ctx: IvrCtx): Promise<IvrResult> {
       outcome: { result: 'agreed' },
     };
   }
-  if (digits === '2' && contract.state === 'GRADED') {
+  if (digits === '2' && contract.state === 'GRADED' && (await finishedGradings(contractId))[0]?.provider !== 'inspector') {
     await disputeGrading(contractId, farmer.id);
     return { end: [{ key: 'voice.grade.disputed' }], outcome: { result: 'disputed' } };
   }
