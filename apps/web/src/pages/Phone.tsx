@@ -5,13 +5,14 @@ import { Handset, WaveBars, type SoftKey } from '../components/handset';
 import { Glyph } from '../components/engrave';
 import { intlLocale } from '../api';
 import { blobToWav } from '../lib/wav';
+import { beep, listen, playClip, sayAloud, stopSound, unlockSound, type Listening } from '../lib/handsetAudio';
 import { useT, type Translate } from '../lib/i18n';
 import { formatMsisdn, normalizeGh, phoneProblem } from '../lib/phone';
 import { SkipLink } from '../components/SkipLink';
 import { LangSwitch } from '../components/LangSwitch';
 import { OfflineBar } from '../components/OfflineBar';
 import { usePublicConfig } from '../components/publicConfig';
-import { AlertMark, backLinkCls, btnGhostCls, btnTintedCls, EmptyState, FieldError, inputCls, pillCls, textLinkCls } from '../components/ui';
+import { AlertMark, backLinkCls, btnCls, btnGhostCls, btnTintedCls, EmptyState, FieldError, inputCls, pillCls, textLinkCls } from '../components/ui';
 import { pillItemCls, SegmentedControl } from '../components/SlidingPill';
 import { useScrolled } from '../lib/useScrolled';
 
@@ -216,6 +217,9 @@ function useRingtone(active: boolean, muted: boolean) {
   }, [active, muted]);
 }
 
+/** One thing a call says: a recording to play, or text for a voice to read. */
+type Line = { url: string } | { text: string };
+
 /** What a call is waiting for after its last response, and where each kind of
  *  answer goes. A response can ask for one key, a number ended with #, speech,
  *  or a number or speech (PHASE2.md, "What a call can do"). */
@@ -237,25 +241,6 @@ function toPath(url: string): string {
 
 function newSessionId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-/** The short tone before a recording starts, as the gateway plays it. */
-function beep() {
-  const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctor) return;
-  try {
-    const ctx = new Ctor();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.frequency.value = 1000;
-    gain.gain.value = 0.06;
-    osc.connect(gain).connect(ctx.destination);
-    osc.onended = () => void ctx.close();
-    osc.start();
-    osc.stop(ctx.currentTime + 0.18);
-  } catch {
-    // No audio device: the screen still says the call is listening.
-  }
 }
 
 /** The record button: a 50px capsule, filled tint to start and red while recording (white text: 5.06 / 6.25). */
@@ -334,15 +319,16 @@ export function PhonePage() {
   useEffect(() => {
     msisdnRef.current = msisdn;
   }, [msisdn]);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
   const playTokenRef = useRef(0);
+  // What the call said last, to say it again if the browser wanted a tap first.
+  const linesRef = useRef<{ lines: Line[]; then: () => void } | null>(null);
+  const [needsTap, setNeedsTap] = useState(false);
   const redirectsRef = useRef(0);
   const [spoken, setSpoken] = useState('');
   const [transcript, setTranscript] = useState('');
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
+  const listeningRef = useRef<Listening | null>(null);
 
   // Composed reply — the line being typed for the current USSD prompt or DTMF
   // gather, built up over one or more keypad taps and sent as a whole on OK
@@ -363,6 +349,7 @@ export function PhonePage() {
     historyRef.current = [];
     callRef.current = null;
     callSessionRef.current = '';
+    cancelListening();
     stopVoice();
     setStep(NO_STEP);
     setMode('idle');
@@ -370,6 +357,17 @@ export function PhonePage() {
     setCompose('');
     tapRef.current = null;
   }, [persona]);
+
+  // Leaving the page hangs up: no voice or microphone carries on behind it.
+  useEffect(
+    () => () => {
+      callSessionRef.current = '';
+      listeningRef.current?.cancel();
+      listeningRef.current = null;
+      stopSound();
+    },
+    [],
+  );
 
   // A session just opened (dial, answer, the listing line): put focus on the
   // screen so a keyboard or screen reader user lands where the words are.
@@ -521,11 +519,7 @@ export function PhonePage() {
     const id = sessionRef.current;
     sessionRef.current = null;
     historyRef.current = [];
-    if (recorderRef.current) {
-      recorderRef.current.stop();
-      recorderRef.current = null;
-      setRecording(false);
-    }
+    cancelListening();
     endCall(false);
     setScreen('');
     setCompose('');
@@ -554,30 +548,42 @@ export function PhonePage() {
     );
   };
 
-  /** Plays a response's clips in order, as the gateway does. Resolves true
-   *  when they all finished, false when something newer cut in. */
-  const playClips = async (urls: string[]): Promise<boolean> => {
+  /** Says a response's lines in order, as the gateway does: its recordings, and its text in
+   *  the browser's voice. `then` runs once they have all been said. */
+  const speakLines = async (lines: Line[], then: () => void) => {
     const token = ++playTokenRef.current;
-    for (const url of urls) {
-      if (token !== playTokenRef.current) return false;
-      await new Promise<void>((resolve) => {
-        const audio = new Audio(url);
-        audioRef.current = audio;
-        for (const ev of ['ended', 'error', 'pause'] as const) audio.addEventListener(ev, () => resolve(), { once: true });
-        audio.play().catch(() => resolve());
-      });
+    linesRef.current = { lines, then };
+    setNeedsTap(false);
+    setSpeaking(true);
+    for (const line of lines) {
+      const how = 'url' in line ? await playClip(line.url) : await sayAloud(line.text);
+      if (token !== playTokenRef.current) return;
+      if (how === 'refused') {
+        setSpeaking(false);
+        setNeedsTap(true);
+        return;
+      }
     }
-    return token === playTokenRef.current;
+    setSpeaking(false);
+    then();
   };
 
   /** Cuts the voice off: the caller answered over it, or hung up. */
   const stopVoice = () => {
     playTokenRef.current += 1;
-    audioRef.current?.pause();
-    audioRef.current = null;
+    setSpeaking(false);
+    setNeedsTap(false);
+    stopSound();
+  };
+
+  const hearAgain = () => {
+    unlockSound();
+    const last = linesRef.current;
+    if (last) void speakLines(last.lines, last.then);
   };
 
   const endCall = (showEnded: boolean) => {
+    cancelListening();
     stopVoice();
     setStep(NO_STEP);
     setSpoken('');
@@ -591,6 +597,7 @@ export function PhonePage() {
   /** One leg of a call: post the answer, then act on the XML that comes back.
    *  Resolves true when the server answered. */
   const exchange = async (path: string, answerFields: Record<string, string>): Promise<boolean> => {
+    cancelListening();
     stopVoice();
     setStep(NO_STEP);
     setBusy(true);
@@ -614,23 +621,21 @@ export function PhonePage() {
 
   const speakXml = (xml: string) => {
     const doc = new DOMParser().parseFromString(xml, 'application/xml');
-    const said = [...doc.querySelectorAll('Say')].map((n) => n.textContent?.trim() ?? '').filter(Boolean);
-    const clips = [...doc.querySelectorAll('Play')].map((n) => n.getAttribute('url')).filter((u): u is string => Boolean(u));
+    const lines = [...doc.querySelectorAll('Say, Play')].flatMap((n): Line[] => {
+      if (n.tagName === 'Play') {
+        const url = n.getAttribute('url');
+        return url ? [{ url: toPath(url) }] : [];
+      }
+      const text = n.textContent?.trim();
+      return text ? [{ text }] : [];
+    });
+    const said = lines.flatMap((l) => ('text' in l ? [l.text] : []));
     const gather = doc.querySelector('GetDigits');
     const record = doc.querySelector('Record');
     const redirect = doc.querySelector('Redirect')?.textContent?.trim() || null;
 
-    // A real TTS voice sends audio rather than text (D-040), so a clip-only
-    // prompt shows that it is playing instead of going blank.
-    setScreen(
-      said.length
-        ? said.join('\n\n')
-        : redirect
-          ? t('web.phone.oneMoment', 'One moment please…')
-          : clips.length
-            ? `♪ ${t('web.phone.voicePlaying', 'The voice is speaking…')}`
-            : '…',
-    );
+    // A recorded voice sends audio rather than text (D-040): the screen then says whose turn it is.
+    setScreen(said.length ? said.join('\n\n') : redirect ? t('web.phone.oneMoment', 'One moment please…') : lines.length ? '' : '…');
     setStep({
       // No numDigits means a number ended with #; numDigits="1" is one key.
       digits: !gather ? 'none' : gather.getAttribute('numDigits') === '1' ? 'key' : 'number',
@@ -643,12 +648,9 @@ export function PhonePage() {
     tapRef.current = null;
     if (!redirect) redirectsRef.current = 0;
 
-    setSpeaking(true);
-    if (!clips.length) window.setTimeout(() => setSpeaking(false), 1200);
     const session = callSessionRef.current;
-    void playClips(clips).then((finished) => {
-      if (clips.length) setSpeaking(false);
-      if (!finished || callSessionRef.current !== session) return;
+    void speakLines(lines, () => {
+      if (callSessionRef.current !== session) return;
       if (redirect) {
         // "One moment" while the voice is prepared, then the gateway fetches
         // the same step again. A loop that never settles stops here.
@@ -659,7 +661,11 @@ export function PhonePage() {
         }
         void exchange(toPath(redirect), {});
       } else if (record) {
+        // The question has been asked: beep, and listen without being told to.
         if (record.getAttribute('playBeep') !== 'false') beep();
+        window.setTimeout(() => {
+          if (callSessionRef.current === session && stepRef.current.record) void listenForAnswer();
+        }, 300);
       } else if (!gather) {
         window.setTimeout(() => {
           if (callSessionRef.current === session) endCall(true);
@@ -675,6 +681,7 @@ export function PhonePage() {
     const url = digits !== undefined ? stepRef.current.digitsUrl : null;
     const path = url ? toPath(url) : call ? `/voice/answer?callId=${encodeURIComponent(call.id)}` : null;
     if (!path) return;
+    unlockSound();
     callSessionRef.current ||= newSessionId('ivr');
     setMode('incall');
     await exchange(path, digits === undefined ? {} : { dtmfDigits: digits });
@@ -714,6 +721,7 @@ export function PhonePage() {
    *  menu, and the call carries its own id from then on; with a transcript or
    *  recording it is the one-breath listing. */
   const openListingLine = (fields: Record<string, string>): Promise<boolean> => {
+    unlockSound();
     callSessionRef.current = newSessionId('ivr');
     redirectsRef.current = 0;
     setMode('incall');
@@ -734,47 +742,52 @@ export function PhonePage() {
   }, [spoken]);
 
   /** Real audio: record the mic, upload the clip, and let the ASR model
-   *  transcribe it. Speaking over the voice cuts it off, as on a real call. */
-  const startRecording = useCallback(async () => {
+   *  transcribe it. Starts by itself when a call asks a question, or from the
+   *  button; stops by itself when the speaker does. */
+  const listenForAnswer = async () => {
+    if (listeningRef.current) return;
     setMicError(null);
+    // A listing is a whole sentence: allow a longer breath in the middle of it.
+    const session = listen(stepRef.current.record ? {} : { quietMs: 2200 });
+    listeningRef.current = session;
+    setRecording(true);
+    let blob: Blob | null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      recordedChunksRef.current = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) recordedChunksRef.current.push(e.data);
-      };
-      recorder.onstop = () => {
-        stream.getTracks().forEach((track) => track.stop());
-      };
-      recorder.start();
-      recorderRef.current = recorder;
-      stopVoice();
-      setRecording(true);
+      blob = await session.done;
     } catch (err) {
+      if (listeningRef.current !== session) return;
+      listeningRef.current = null;
+      setRecording(false);
       setMicError(
         err instanceof DOMException && err.name === 'NotAllowedError'
           ? t('web.phone.micDenied', 'The browser did not allow the microphone. Allow it, or type what you would say.')
           : t('web.phone.micFailed', 'Could not reach the microphone. You can type what you would say instead.'),
       );
+      return;
     }
-  }, []);
-
-  const stopRecordingAndSpeak = useCallback(async () => {
-    const recorder = recorderRef.current;
-    if (!recorder) return;
+    if (listeningRef.current !== session) return; // answered another way, or hung up
+    listeningRef.current = null;
     setRecording(false);
+    if (blob) await uploadAndSend(blob);
+    else setMicError(t('web.phone.heardNothing', 'Nothing was heard. Tap to try again, or type what you would say.'));
+  };
 
-    const blob = await new Promise<Blob>((resolve) => {
-      recorder.addEventListener(
-        'stop',
-        () => resolve(new Blob(recordedChunksRef.current, { type: recorder.mimeType })),
-        { once: true },
-      );
-      recorder.stop();
-    });
-    recorderRef.current = null;
+  const cancelListening = () => {
+    const session = listeningRef.current;
+    listeningRef.current = null;
+    session?.cancel();
+    setRecording(false);
+  };
 
+  const startRecording = () => {
+    unlockSound();
+    stopVoice();
+    return listenForAnswer();
+  };
+
+  const stopRecordingAndSpeak = () => listeningRef.current?.finish();
+
+  const uploadAndSend = async (blob: Blob) => {
     if (!stepRef.current.record) {
       setMode('incall');
       setScreen(`… ${t('web.phone.callingLine', 'Calling the listing line')}`);
@@ -798,7 +811,7 @@ export function PhonePage() {
       return;
     }
     await sendSpeech({ recordingUrl });
-  }, []);
+  };
 
   /* ── Key routing: one keypad, three jobs ──
      Every tap composes onto the current line rather than sending straight
@@ -810,10 +823,24 @@ export function PhonePage() {
      real keypad gives you, not just single presses. */
   const composing = mode === 'ussd' || (mode === 'incall' && step.digits !== 'none');
   const numberEntry = mode === 'incall' && step.digits === 'number';
+  const oneKey = mode === 'incall' && step.digits === 'key';
+  const keysLive = composing || (mode === 'incall' && recording);
 
   const onKey = useCallback(
     (k: string, held: boolean) => {
+      if (listeningRef.current && mode === 'incall') {
+        // "Then press hash": ends the spoken answer. Any other key means they are typing it.
+        if (k === '#' && !compose) {
+          listeningRef.current.finish();
+          return;
+        }
+        cancelListening();
+      }
       if (!composing) return;
+      if (oneKey) {
+        void answer(k);
+        return;
+      }
       if (numberEntry) {
         // A number answer: digits and * build the line ("*" alone means
         // "say that again"), and # sends it without the #.
@@ -856,7 +883,7 @@ export function PhonePage() {
         tapRef.current = null;
       }, TAP_TIMEOUT_MS);
     },
-    [composing, numberEntry, compose, answer, inputMode],
+    [mode, composing, oneKey, numberEntry, compose, answer, inputMode],
   );
 
   const backspace = useCallback(() => {
@@ -890,11 +917,11 @@ export function PhonePage() {
         ? { label: t('web.phone.end', 'End'), onClick: () => void hangUp() }
         : undefined;
 
-  const softRight: SoftKey | undefined = composing
+  const softRight: SoftKey | undefined = composing && !oneKey
     ? { label: t('web.phone.clear', 'Clear'), onClick: backspace, disabled: busy || compose.length === 0 }
     : undefined;
 
-  const ok: SoftKey | undefined = composing
+  const ok: SoftKey | undefined = composing && !oneKey
     ? { label: t('web.phone.send', 'Send'), onClick: sendCompose, disabled: busy || compose.length === 0 }
     : undefined;
 
@@ -903,9 +930,9 @@ export function PhonePage() {
      handset: 0–9 * # are the keypad (Alt for the held digit), Enter is the
      green key (OK while composing), Escape is End/Reject, Backspace is Clear.
      The latest actions sit in a ref so the listener binds once. */
-  const keyboardRef = useRef({ composing, busy, onKey, ok, call, end, softRight });
+  const keyboardRef = useRef({ composing, keysLive, busy, onKey, ok, call, end, softRight });
   useEffect(() => {
-    keyboardRef.current = { composing, busy, onKey, ok, call, end, softRight };
+    keyboardRef.current = { composing, keysLive, busy, onKey, ok, call, end, softRight };
   });
   useEffect(() => {
     const press = (soft?: SoftKey) => {
@@ -920,7 +947,7 @@ export function PhonePage() {
       const h = keyboardRef.current;
 
       if (/^[0-9*#]$/.test(e.key)) {
-        if (!h.composing || h.busy) return;
+        if (!h.keysLive || h.busy) return;
         e.preventDefault();
         h.onKey(e.key, e.altKey);
         return;
@@ -954,7 +981,20 @@ export function PhonePage() {
             <WaveBars />{' '}
           </>
         )}
-        {screen}
+        {screen || (speaking ? `♪ ${t('web.phone.voicePlaying', 'The voice is speaking…')}` : '')}
+        {recording ? (
+          <span className="mt-2 block font-bold">● {t('web.phone.speakNow', 'Speak now')}</span>
+        ) : (
+          !speaking &&
+          !busy &&
+          step.digits !== 'none' && (
+            <span className="mt-2 block font-bold">
+              {step.digits === 'key'
+                ? t('web.phone.turnKey', 'Your turn: press a number')
+                : t('web.phone.turnNumber', 'Your turn: type the number, then #')}
+            </span>
+          )
+        )}
       </>
     ) : screen ? (
       screen
@@ -970,7 +1010,7 @@ export function PhonePage() {
 
   // The line being typed, live — a real handset always shows what you have
   // typed so far, plus which of abc/ABC/123 the `*` key would switch to.
-  const screenBody = composing ? (
+  const screenBody = composing && !oneKey ? (
     <>
       {promptBody}
       <div className="mt-2 flex items-baseline justify-between gap-2 border-t border-[#1a2005]/25 pt-1.5">
@@ -1170,7 +1210,7 @@ export function PhonePage() {
             softLeft={softLeft}
             softRight={softRight}
             onKey={onKey}
-            keysDisabled={busy || !composing}
+            keysDisabled={busy || !keysLive}
             call={call}
             end={end}
             ok={ok}
@@ -1178,7 +1218,27 @@ export function PhonePage() {
           >
             {screenBody}
           </Handset>
-          {numberEntry ? (
+          {needsTap && (
+            <button type="button" onClick={hearAgain} className={`mt-3 w-full max-w-[330px] ${btnCls}`}>
+              {t('web.phone.tapToHear', 'Tap to hear the voice')}
+            </button>
+          )}
+          {idle && (
+            <>
+              <button
+                type="button"
+                onClick={() => void openListingLine({})}
+                disabled={busy || recording || offline}
+                className={`mt-4 w-full max-w-[330px] ${btnCls}`}
+              >
+                {t('web.phone.callVoice', 'Call the voice line')}
+              </button>
+              <p className={handsetHintCls}>
+                {t('web.phone.dialSilent', 'The call speaks and listens. Dial opens the text menu, which is silent on any phone.')}
+              </p>
+            </>
+          )}
+          {oneKey ? null : numberEntry ? (
             <p className={handsetHintCls}>
               {t('web.phone.numberHint', 'Type the number, then press # to send it. * on its own hears the question again.')}
             </p>
@@ -1226,6 +1286,7 @@ export function PhonePage() {
                 {t('web.phone.listening', 'The call is listening')}
               </h2>
               <p className="mt-1 text-subhead leading-relaxed text-[var(--label-secondary)]">
+                {t('web.phone.stopsItself', 'It starts after the beep and stops when you stop speaking.')}{' '}
                 {step.digits === 'number'
                   ? t('web.phone.listeningOr', 'Type the number on the keypad and press #, or say it.')
                   : t('web.phone.listeningSay', 'Say your answer, or type what you would say.')}

@@ -514,3 +514,9 @@ A driver can switch "Share my location" on for a funded or on-road job: a fresh 
 - Reviewer Trips tab: every delivery under way, on one map, with a call link.
 - Prices: a day-by-day board with the change since the previous recorded day.
 - Looked at in the simulation: sign-in list, buyer map, Trips, price board. A whole trip tapped through by hand is still to do.
+
+## 2026-12-08 · Web: the practice phone speaks and listens
+
+- A call now has sound from the first line: text the server sends is read by the browser, recordings play through one element unlocked by the tap (mobile browsers refuse it otherwise).
+- After a spoken question the microphone opens by itself and closes when the speaker stops. A one-key answer is sent as it is pressed. "Call the voice line" sits under the handset.
+- Tried in desktop Chrome with a stand-in microphone: join and list maize in Twi, start to finish. Not yet on a real phone.
