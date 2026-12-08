@@ -3007,5 +3007,14 @@
   "web.track.mapFailed": "Piibu maa bi tooi dihi n-ti fooni ŋɔ saha ŋɔ.",
   "web.track.twoFingers": "Zaŋmi a nu'shili ayi ni a zaŋmi map maa",
   "web.track.showMap": "Wuhimi karindi ni",
-  "web.track.mapNoteFree": "Kaapu ŋɔ nyɛla din yi OpenFreeMap ni ka di zaŋ wuhibu shee."
+  "web.track.mapNoteFree": "Kaapu ŋɔ nyɛla din yi OpenFreeMap ni ka di zaŋ wuhibu shee.",
+  "web.phone.heardNothing": "Di bi niŋ ka di nyɛ shɛli. Kpɛhimi n-ti labisi, bee piimi a ni tooi yɛltɔɣa.",
+  "web.phone.speakNow": "Yɛlimi saha ŋɔ",
+  "web.phone.turnKey": "A ni tooi niŋ: dihi kalinli",
+  "web.phone.turnNumber": "A ni tooi: piimi kalinli maa, ka #",
+  "web.phone.tapToHear": "Kpɛhimi n-ti a taɣiri maa",
+  "web.phone.callVoice": "Zaŋmi soli maa",
+  "web.phone.dialSilent": "Zuliya yɛltɔɣili ŋɔ ka di nyɛla. Dial yoogi sabbu maa, shɛli ka di nyɛ shɛli a tifooni shɛli maa.",
+  "web.phone.stopsItself": "Di piligu n-ti naai beepu maa ka zani a yi ti tooi yɛltɔɣa.",
+  "web.phone.ussdSilent": "Sound shɛli din be di menu ŋɔ puuni. Zaŋmi n-ti paai"
 }
