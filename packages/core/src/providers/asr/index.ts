@@ -47,7 +47,13 @@ export class SpaceAsrProvider implements AsrProvider {
   constructor(private readonly baseUrl: string = config.SPACE_URL) {}
 
   async transcribe(opts: { audioRef?: string | null; hint?: string | null; locale: string }): Promise<string> {
-    if (!opts.audioRef) throw new Error('No recording to transcribe');
+    if (!opts.audioRef) {
+      // The practice phone lets a tester type what they would say. A real call
+      // carries a recording, so typed text counts only while the simulator is on.
+      const typed = opts.hint?.trim();
+      if (typed && config.simulatorEnabled) return typed;
+      throw new Error('No recording to transcribe');
+    }
     const lang = spaceLang(opts.locale); // throws for locales the Space lacks — an honest failure upstream
     const audio = await fetch(opts.audioRef);
     if (!audio.ok) throw new Error(`Recording fetch failed: ${audio.status}`);
