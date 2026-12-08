@@ -3017,5 +3017,6 @@
   "web.phone.tapToHear": "Tap to hear the voice",
   "web.phone.callVoice": "Call the voice line",
   "web.phone.dialSilent": "The call speaks and listens. Dial opens the text menu, which is silent on any phone.",
-  "web.phone.stopsItself": "It starts after the beep and stops when you stop speaking."
+  "web.phone.stopsItself": "It starts after the beep and stops when you stop speaking.",
+  "web.phone.ussdSilent": "No sound in this menu. Call to hear it"
 }
