@@ -170,7 +170,7 @@ export function ListRow({
           <span className={`block text-[var(--label)] ${record ? 'text-headline' : 'text-body'}`}>{title}</span>
           {subtitle && <span className="block text-subhead text-[var(--label-secondary)]">{subtitle}</span>}
         </span>
-        {trailingNode && <span className="flex shrink-0 items-center gap-2">{trailingNode}</span>}
+        {trailingNode && <span className="flex max-w-full shrink-0 items-center gap-2">{trailingNode}</span>}
       </span>
       {acc !== undefined && acc !== null && <Accessory kind={acc} />}
     </>

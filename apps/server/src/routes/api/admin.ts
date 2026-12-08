@@ -2,6 +2,7 @@ import {
   addInspector,
   listDriverStrikes,
   pilotSummary,
+  liveTrips,
   waiveStrike,
   assignInspection,
   cancelInspection,
@@ -87,6 +88,8 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
 
   // How the pilot is going, in a handful of numbers.
   app.get('/admin/summary', { preHandler: [app.authAdmin] }, async () => pilotSummary());
+  // Deliveries on the road now, with the driver's last shared position.
+  app.get('/admin/trips', { preHandler: [app.authAdmin] }, async () => ({ trips: await liveTrips() }));
 
   // The pilot rail (PAYMENT_PROVIDER=manual): money a person must look for or send by hand.
   app.get('/admin/driver-strikes', { preHandler: [app.authAdmin] }, async () => ({ strikes: await listDriverStrikes() }));

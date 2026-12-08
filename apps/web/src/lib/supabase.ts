@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { simSession } from './sim';
 
 /**
  * The Supabase client — web logins only (D-047): phone + password. Everything
@@ -54,11 +55,13 @@ function storedSession(): string | null {
 
 /** True when this browser holds a saved login, read straight from storage. */
 export function hasStoredSession(): boolean {
-  return storedSession() !== null;
+  return simSession() !== null || storedSession() !== null;
 }
 
 /** That login's id. Read without renewing anything, so it works with no signal. */
 export function storedUserId(): string | null {
+  const sim = simSession();
+  if (sim) return `sim:${sim.token}`;
   try {
     return (JSON.parse(storedSession() ?? 'null') as { user?: { id?: string } } | null)?.user?.id ?? null;
   } catch {

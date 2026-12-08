@@ -1,14 +1,15 @@
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { DealView } from '../lib/deal';
 import { useT, type Translate } from '../lib/i18n';
-import { startSharing, stopSharing, useLocationShare, type ShareProblem } from '../lib/locationShare';
+import { resumeSharing, startSharing, stopSharing, useLocationShare, type ShareProblem } from '../lib/locationShare';
 import { useNowClock } from '../lib/time';
 import { api, intlLocale } from '../api';
 import { Glyph } from './engrave';
-import { ListRow, ListSection, RowIcon, Switch } from './list';
+import { LazyMap, type MapPoint } from './LazyMap';
+import { ListCell, ListRow, ListSection, RowIcon, Switch } from './list';
 import { ConfirmSheet } from './Sheets';
-import { errorText, toast } from './ui';
+import { errorText, quietBtnCls, toast } from './ui';
 
 const turnOff = (t: Translate) =>
   void stopSharing().catch(() => toast(t('web.track.notCleared', 'Sharing is off. Your last position may still show for a while.'), 'info'));
@@ -38,9 +39,9 @@ export function ShareLocation({ jobId, className = '' }: { jobId: string; classN
     mine && share.problem
       ? problemText(share.problem, t)
       : !on
-        ? t('web.track.offHint', 'While this is on, the buyer and the farmer on this sale can see where you are.')
+        ? t('web.track.offHintTrip', 'Switches on when the goods are loaded. While it is on, the buyer, the farmer and F2M can see where you are.')
         : share.sentAt
-          ? t('web.track.onSent', 'The buyer and the farmer can see you. Sent at {time}. Keep F2M open and your screen on.', {
+          ? t('web.track.onSentAll', 'The buyer, the farmer and F2M can see you. Sent at {time}. Keep F2M open and your screen on.', {
               time: new Date(share.sentAt).toLocaleTimeString(intlLocale(code), { hour: '2-digit', minute: '2-digit' }),
             })
           : t('web.track.getting', 'Finding your position…');
@@ -60,9 +61,13 @@ export function ShareLocation({ jobId, className = '' }: { jobId: string; classN
 export function SharingBar() {
   const { t } = useT();
   const { on } = useLocationShare();
+  useEffect(resumeSharing, []);
   if (!on) return null;
   return (
-    <div className="fixed bottom-[calc(76px+env(safe-area-inset-bottom))] left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-full bg-[var(--hud)] py-1 pl-4 pr-1 text-subhead font-medium text-white shadow-[var(--shadow-raised)] lg:bottom-4 lg:left-4 lg:translate-x-0">
+    <div
+      data-sharing
+      className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-full bg-[var(--hud)] py-1 pl-4 pr-1 text-subhead font-medium text-white shadow-[var(--shadow-raised)] lg:bottom-4 lg:left-4 lg:translate-x-0`}
+    >
       <span aria-hidden className="inline-block h-2 w-2 flex-shrink-0 rounded-full bg-[#ff9230]" />
       <span>{t('web.track.sharingNow', 'Sharing your location')}</span>
       <button type="button" className="min-h-11 rounded-full px-4 font-semibold underline underline-offset-4" onClick={() => turnOff(t)}>
@@ -99,9 +104,34 @@ function howFar(km: number, towards: 'pickup' | 'dropoff', buyer: boolean, t: Tr
 export function DriverWhereabouts({ view }: { view: DealView }) {
   const { t } = useT();
   const now = useNowClock();
+  const [mapOpen, setMapOpen] = useState(false);
   const tracking = view.viewer === 'driver' ? null : view.tracking;
-  if (!tracking) return null;
+  if (!tracking) {
+    if (view.viewer === 'driver' || !view.sharingStoppedAt) return null;
+    return (
+      <ListSection header={t('web.track.header', 'Where the driver is')}>
+        <ListRow
+          leading={
+            <RowIcon>
+              <Glyph name="route" strokeWidth={2} />
+            </RowIcon>
+          }
+          title={t('web.track.stopped', 'The driver stopped sharing their position')}
+          subtitle={seen(Math.max(0, now - view.sharingStoppedAt), t)}
+        />
+      </ListSection>
+    );
+  }
   const km = tracking.distanceKm;
+  const age = Math.max(0, now - tracking.at);
+  const points: MapPoint[] = [];
+  if (tracking.lat != null && tracking.lng != null) {
+    points.push({ id: 'driver', kind: 'driver', lat: tracking.lat, lng: tracking.lng, label: t('web.track.driverPin', 'Driver') });
+    if (view.spot?.lat != null && view.spot.lng != null) {
+      const label = view.viewer === 'buyer' ? t('web.track.deliveryPin', 'Delivery place') : t('web.track.farmPin', 'Farm');
+      points.push({ id: 'mine', kind: 'place', lat: view.spot.lat, lng: view.spot.lng, label });
+    }
+  }
   return (
     <ListSection
       header={t('web.track.header', 'Where the driver is')}
@@ -117,9 +147,35 @@ export function DriverWhereabouts({ view }: { view: DealView }) {
             <Glyph name="route" strokeWidth={2} />
           </RowIcon>
         }
-        title={km === null ? t('web.track.sharing', 'The driver is sharing their position') : howFar(km, tracking.towards, view.viewer === 'buyer', t)}
-        subtitle={seen(Math.max(0, now - tracking.at), t)}
+        title={
+          km !== null
+            ? howFar(km, tracking.towards, view.viewer === 'buyer', t)
+            : age > STALE_MS
+              ? t('web.track.sharedEarlier', 'The driver shared their position earlier')
+              : t('web.track.sharing', 'The driver is sharing their position')
+        }
+        subtitle={seen(age, t)}
       />
+      {points.length > 0 && (
+        <ListCell>
+          {mapOpen ? (
+            <LazyMap
+              points={points}
+              loading={t('web.track.mapLoading', 'Loading the map')}
+              label={t('web.track.mapLabel', 'Map of where the driver is')}
+              failed={t('web.track.mapFailed', 'The map could not be drawn on this phone just now.')}
+              twoFingers={t('web.track.twoFingers', 'Use two fingers to move the map')}
+            />
+          ) : (
+            <>
+              <button type="button" className={quietBtnCls} onClick={() => setMapOpen(true)}>
+                {t('web.track.showMap', 'Show on a map')}
+              </button>
+              <p className="text-footnote text-[var(--label-secondary)]">{t('web.track.mapNoteFree', 'The map comes from OpenFreeMap and uses some mobile data.')}</p>
+            </>
+          )}
+        </ListCell>
+      )}
     </ListSection>
   );
 }
@@ -191,7 +247,7 @@ export function SaveSpot({ view, queryKey }: { view: DealView; queryKey: QueryKe
       {asking && (
         <ConfirmSheet
           title={farmer ? t('web.spot.farmerTitle', 'Save this as the pickup place?') : t('web.spot.buyerTitle', 'Save this as the delivery place?')}
-          body={t('web.spot.body', 'Only do this while you are standing there. The agreed fee does not change.')}
+          body={t('web.spot.bodyOnce', 'Only do this while you are standing there. You can save it once, and it cannot be changed. The agreed fee does not change.')}
           confirm={t('web.spot.confirm', 'Save where I am')}
           busy={save.isPending}
           error={
@@ -204,7 +260,11 @@ export function SaveSpot({ view, queryKey }: { view: DealView; queryKey: QueryKe
           onConfirm={() => {
             if (!save.isPending) save.mutate();
           }}
-          onClose={() => setAsking(false)}
+          onClose={() => {
+            setAsking(false);
+            // Refused, perhaps because it was saved from another phone: look again.
+            if (save.error) void queryClient.invalidateQueries({ queryKey });
+          }}
         />
       )}
     </ListSection>

@@ -1056,7 +1056,7 @@ export function ContractDetailPage() {
               <div key={g.id} className="mb-5 border-b border-[var(--separator)] pb-5 last-of-type:mb-0 last-of-type:border-b-0 last-of-type:pb-0">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                   <span className="flex min-w-0 items-center gap-3">
-                    <GradeBadge grade={g.gradeBand ?? '…'} />
+                    <GradeBadge grade={g.gradeBand ?? '…'} decorative />
                     <span className="text-headline text-[var(--label)]">
                       {g.gradeBand ? gradeWord(g.gradeBand, t) : t('web.contract.gradePending', 'Grade not given yet')}
                     </span>

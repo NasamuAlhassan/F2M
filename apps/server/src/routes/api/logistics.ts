@@ -251,8 +251,8 @@ export async function logisticsRoutes(app: FastifyInstance): Promise<void> {
   // The driver's own choice to let the buyer and farmer follow them; the page posts while it is open.
   app.post('/jobs/:id/location', { preHandler: [app.authDriver] }, async (req) => {
     const { id } = req.params as { id: string };
-    const point = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).parse(req.body ?? {});
-    await shareDriverLocation(id, req.user.sub, point);
+    const { start, ...point } = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), start: z.boolean().optional() }).parse(req.body ?? {});
+    await shareDriverLocation(id, req.user.sub, point, { start });
     return { ok: true };
   });
   app.delete('/jobs/:id/location', { preHandler: [app.authDriver] }, async (req) => {

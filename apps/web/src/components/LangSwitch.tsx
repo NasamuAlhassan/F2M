@@ -17,7 +17,8 @@ const ENGLISH_ONLY: LocaleInfo[] = [{ code: 'en', label: 'English', endonym: 'En
  *   the chosen language carries a trailing --tint check, and a language whose
  *   translation is still machine-made says so under its name.
  * - the default inline row of capsules, for a public page's bar or footer.
- *   `compact` keeps it on one short line that scrolls sideways if it must.
+ *   `compact` is for a bar: one dropdown on a phone, where six names do not fit,
+ *   and one short line of capsules from sm up.
  */
 export function LangSwitch({ compact = false, variant = 'inline' }: { compact?: boolean; variant?: 'inline' | 'rows' }) {
   const { code, setCode, t, loadFailed } = useT();
@@ -54,8 +55,22 @@ export function LangSwitch({ compact = false, variant = 'inline' }: { compact?: 
 
   return (
     <div className={compact ? 'min-w-0' : ''}>
+      {compact && (
+        <select
+          className="min-h-11 max-w-full rounded-full bg-[var(--fill)] px-3 text-subhead font-semibold text-[var(--label)] sm:hidden"
+          aria-label={t('web.language.switch', 'Language')}
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+        >
+          {locales.map((l) => (
+            <option key={l.code} value={l.code} lang={l.code}>
+              {l.endonym}
+            </option>
+          ))}
+        </select>
+      )}
       <div
-        className={`flex items-center ${compact ? 'gap-x-0.5 overflow-x-auto' : 'flex-wrap gap-x-1 gap-y-1'}`}
+        className={`items-center ${compact ? 'hidden gap-x-0.5 overflow-x-auto sm:flex' : 'flex flex-wrap gap-x-1 gap-y-1'}`}
         role="group"
         aria-label={t('web.language.switch', 'Language')}
       >

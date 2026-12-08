@@ -160,7 +160,7 @@ function Produce({ lot, from }: { lot: MarketLot; from: string }) {
         value={
           hasDeclaredGrade(lot) ? (
             <span className="inline-flex items-center gap-2">
-              <GradeBadge grade={lot.declaredBand} />
+              <GradeBadge grade={lot.declaredBand} decorative />
               {gradeWord(lot.declaredBand, t)}
             </span>
           ) : (

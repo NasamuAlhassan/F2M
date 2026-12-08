@@ -664,7 +664,7 @@ function DoneJob({ job, name }: { job: InspectorJob; name: string }) {
       {f && (
         <>
           <ListSection header={t('web.inspector.judged', 'Judged by eye')}>
-            <ListRow title={gradeWord(f.gradeBand, t)} leading={<GradeBadge grade={f.gradeBand} />} />
+            <ListRow title={gradeWord(f.gradeBand, t)} leading={<GradeBadge grade={f.gradeBand} decorative />} />
             <ListCell>
               <p className="whitespace-pre-wrap break-words text-body text-[var(--label)]">{f.observations}</p>
               {f.sampleNote && <p className="mt-1 text-subhead text-[var(--label-secondary)]">{f.sampleNote}</p>}

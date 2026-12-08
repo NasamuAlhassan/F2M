@@ -11,7 +11,8 @@
  *  - english:   the "translation" is the English sentence, word for word;
  *  - leftover:  English instruction words still inside it (press, type, hash…);
  *  - repeated:  a menu in which two numbered options have the same wording;
- *  - params:    a {placeholder} the English has and the translation lost.
+ *  - params:    a {placeholder} the English has and the translation lost;
+ *  - outdated:  English was rewritten after it was drafted (i18n:draft redoes these).
  *
  * Voice prompts by default, since a caller cannot re-read them; pass a prefix
  * to look elsewhere: `npm run i18n:check -- ussd.` or `-- sms.`. Add `--all`
@@ -22,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AVAILABLE_LOCALES } from './index';
+import { isOutOfDate, loadDraftSources } from './draftSources';
 
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'catalogs');
 const load = (code: string): Record<string, string> => JSON.parse(fs.readFileSync(path.join(DIR, `${code}.json`), 'utf8'));
@@ -47,9 +49,11 @@ const en = load('en');
 const keys = Object.keys(en).filter((k) => k.startsWith(prefix));
 console.log(`${keys.length} "${prefix}" phrases in English.\n`);
 
+const sources = loadDraftSources();
+
 for (const { code } of AVAILABLE_LOCALES.filter((l) => l.code !== 'en')) {
   const catalog = load(code);
-  const found: Record<string, string[]> = { missing: [], english: [], leftover: [], repeated: [], params: [] };
+  const found: Record<string, string[]> = { missing: [], english: [], leftover: [], repeated: [], params: [], outdated: [] };
   for (const key of keys) {
     const text = catalog[key];
     if (text === undefined) {
@@ -61,6 +65,7 @@ for (const { code } of AVAILABLE_LOCALES.filter((l) => l.code !== 'en')) {
     const options = optionWordings(text);
     if (options.length >= 2 && new Set(options).size < options.length) found.repeated!.push(key);
     if (placeholders(text).join() !== placeholders(en[key]!).join()) found.params!.push(key);
+    if (isOutOfDate(sources, code, key, en[key]!)) found.outdated!.push(key);
   }
   const total = new Set(Object.values(found).flat()).size;
   console.log(`${code}: ${total} of ${keys.length} need a look`);

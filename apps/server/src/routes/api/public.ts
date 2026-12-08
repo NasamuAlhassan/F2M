@@ -15,6 +15,7 @@ import {
 } from '@ftm/core';
 import { desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import { simMode } from '../../simMode';
 
 // What a QR-scanning consumer may see per event type (D-033): the journey and
 // the quality story — never phone numbers, MoMo details, or money amounts.
@@ -71,8 +72,9 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
   // Public facts about this deployment: whether the phone simulator (and its
   // demo-only shortcuts) is switched on. Nothing secret from config leaves here.
   // And one rule every screen quotes: how long a buyer has to confirm a delivery or report a problem.
+  // payments: 'mock' (no money moves) or 'manual' (people send it and a reviewer records it), so screens say the right thing.
   // platformFeePercent: F2M's fee on top of an order's goods total, 0 when none (a guide for the bid form; the order itself carries the frozen fee).
-  app.get('/public/config', async () => ({ simulator: config.simulatorEnabled, receiptWindowHours: config.RECEIPT_WINDOW_HOURS, platformFeePercent: config.PLATFORM_FEE_PERCENT }));
+  app.get('/public/config', async () => ({ simulator: config.simulatorEnabled, receiptWindowHours: config.RECEIPT_WINDOW_HOURS, platformFeePercent: config.PLATFORM_FEE_PERCENT, payments: config.PAYMENT_PROVIDER, ...(simMode() ? { sim: true } : {}) }));
 
   app.get('/public/trace/:lotId', async (req) => {
     const { lotId } = req.params as { lotId: string };

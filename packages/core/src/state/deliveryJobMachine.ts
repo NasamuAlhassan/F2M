@@ -114,7 +114,7 @@ export async function transitionJob(
     }
     if (TERMINAL_STATES.includes(to) && to !== 'PAID') updates.closedAt = now;
     // The driver's position is for the road only; it goes when the job arrives, ends or changes hands.
-    if (to !== 'FUNDS_HELD' && to !== 'PICKED_UP') Object.assign(updates, { driverLat: null, driverLng: null, driverSeenAt: null });
+    if (to !== 'FUNDS_HELD' && to !== 'PICKED_UP') Object.assign(updates, { driverLat: null, driverLng: null, driverSeenAt: null, driverStoppedAt: null });
 
     // Moved only from the state we just checked: of two drivers accepting at the same
     // moment, or two servers settling the same fee, the second matches no row and stops.

@@ -12,7 +12,7 @@ import { acceptJob, confirmJobPickup, driverArrived, driverAtPickup, driverDepar
 import { registerLot } from './lots';
 import { pollPaymentsOnce } from './paymentFlow';
 import { exportData } from './privacy';
-import { driverTracking, forgetStaleLocations, pinDealSpot, shareDriverLocation, stopSharingLocation, TRACKING_STALE_MS } from './tracking';
+import { driverTracking, forgetStaleLocations, liveTrips, pinDealSpot, shareDriverLocation, stopSharingLocation, TRACKING_STALE_MS } from './tracking';
 
 const DAY = 24 * 60 * 60 * 1000;
 const KUMASI = { lat: 6.69, lng: -1.62 };
@@ -49,14 +49,14 @@ async function onTheRoad() {
 const seenBy = async (contractId: string, viewer: 'buyer' | 'farmer' | 'driver') => (await getDealView(contractId, viewer)).tracking;
 
 describe('following the driver', () => {
-  it('tells the buyer and farmer, and only them, without the coordinates', async () => {
+  it('shows the buyer and farmer the latest position, and only them', async () => {
     const t = await onTheRoad();
     expect(await seenBy(t.contractId, 'buyer')).toBeNull(); // nothing until the driver turns it on
     await shareDriverLocation(t.jobId, t.driver.id, KUMASI);
     await shareDriverLocation(t.jobId, t.driver.id, NEAR_KUMASI);
     expect(await getJob(t.jobId)).toMatchObject({ driverLat: NEAR_KUMASI.lat }); // the latest only
     for (const viewer of ['buyer', 'farmer'] as const) {
-      expect(Object.keys((await seenBy(t.contractId, viewer))!).sort()).toEqual(['at', 'distanceKm', 'towards']);
+      expect(await seenBy(t.contractId, viewer)).toMatchObject(NEAR_KUMASI);
     }
     expect((await seenBy(t.contractId, 'buyer'))!.towards).toBe('pickup');
     expect(await seenBy(t.contractId, 'driver')).toBeNull();
@@ -66,11 +66,12 @@ describe('following the driver', () => {
     const t = await onTheRoad();
     await shareDriverLocation(t.jobId, t.driver.id, NEAR_KUMASI);
     expect((await seenBy(t.contractId, 'farmer'))!.distanceKm).toBeNull();
-    expect((await getDealView(t.contractId, 'farmer')).spot).toEqual({ pinned: false });
+    expect((await getDealView(t.contractId, 'farmer')).spot).toEqual({ pinned: false, lat: null, lng: null });
     const fee = (await getJob(t.jobId)).quoteAmount;
     await pinDealSpot(t.contractId, 'farmer', KUMASI);
     expect((await seenBy(t.contractId, 'farmer'))!.distanceKm).toBeCloseTo(10, 0);
-    expect((await getDealView(t.contractId, 'farmer')).spot).toEqual({ pinned: true });
+    expect((await getDealView(t.contractId, 'farmer')).spot).toEqual({ pinned: true, ...KUMASI });
+    expect((await getDealView(t.contractId, 'buyer')).spot!.pinned).toBe(false); // the farm's point is not the buyer's to see
     expect(await getJob(t.jobId)).toMatchObject({ pickupLat: KUMASI.lat, quoteAmount: fee }); // the agreed fee stands
     // Saved once: moving it about would give away where the driver is.
     await expect(pinDealSpot(t.contractId, 'farmer', NEAR_KUMASI)).rejects.toMatchObject({ code: 'ALREADY_PINNED' });
@@ -97,9 +98,16 @@ describe('following the driver', () => {
     expect(await driverTracking(await getJob(t.jobId), later)).toBeNull();
     await forgetStaleLocations(later);
     expect(await getJob(t.jobId)).toMatchObject({ driverLat: null, driverSeenAt: null });
+    await shareDriverLocation(t.jobId, t.driver.id, KUMASI);
+    expect((await liveTrips()).find((x) => x.jobId === t.jobId)).toMatchObject({ towards: 'pickup', position: KUMASI });
     await stopSharingLocation(t.jobId, t.driver.id);
     expect(await seenBy(t.contractId, 'buyer')).toBeNull();
-    await shareDriverLocation(t.jobId, t.driver.id, KUMASI);
+    expect((await getDealView(t.contractId, 'buyer')).sharingStoppedAt).toEqual(expect.any(Number)); // and they are told
+    // A page left open elsewhere cannot turn it back on; only the driver can.
+    await expect(shareDriverLocation(t.jobId, t.driver.id, KUMASI)).rejects.toMatchObject({ code: 'SHARING_OFF' });
+    expect(await seenBy(t.contractId, 'buyer')).toBeNull();
+    await shareDriverLocation(t.jobId, t.driver.id, KUMASI, { start: true });
+    expect((await getDealView(t.contractId, 'buyer')).sharingStoppedAt).toBeNull();
     await releaseJob(t.jobId, t.driver.id);
     expect(await getJob(t.jobId)).toMatchObject({ driverLat: null });
   });

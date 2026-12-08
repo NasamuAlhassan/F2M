@@ -6,6 +6,7 @@ import { AUTH_LOST_EVENT, type Role } from './api';
 import { keepScreens, registerShell } from './lib/offline';
 import { startOutbox } from './lib/outbox';
 import { Layout } from './components/Layout';
+import { SharingBar } from './components/Tracking';
 import { PublicShell } from './components/PublicShell';
 import { RouteError } from './components/RouteError';
 import { btnCls, BusyLabel, ErrorStamp, isRetryable, Skeleton, Toaster } from './components/ui';
@@ -199,6 +200,8 @@ function Root() {
     <>
       <ScrollRestoration />
       <Outlet />
+      {/* On every page, so location is never shared without a Stop in sight. */}
+      <SharingBar />
     </>
   );
 }

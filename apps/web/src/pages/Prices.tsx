@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, cropWord, ghs, intlLocale, shortDate, type Registries } from '../api';
+import { DailyBoard } from '../components/DailyBoard';
 import { cropAccent, CropMark, Glyph } from '../components/engrave';
 import { ListRow, RowIcon } from '../components/list';
 import { PriceChart, type SeriesPoint } from '../components/PriceChart';
@@ -231,6 +232,8 @@ export function PricesPage() {
             : t('web.prices.noLiveReadings', 'No live readings yet. Showing reference prices.')}
         </p>
       </div>
+
+      <DailyBoard regionCode={regionCode} onPick={pick} />
 
       <section aria-label={t('web.prices.glance', 'At a glance')} className="certificate mb-8 grid grid-cols-2 gap-x-4 gap-y-5 p-4 sm:p-5 lg:grid-cols-4">
         <Kpi

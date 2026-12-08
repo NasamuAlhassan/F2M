@@ -94,7 +94,7 @@ function InspectionRows({ inspection: i, view }: { inspection: Inspection; view:
       <ListCell>
         <p className="text-footnote font-semibold text-[var(--label-secondary)]">{t('web.inspect.byEye', "Inspector's judgement")}</p>
         <div className="mt-2 flex items-center gap-2">
-          <GradeBadge grade={f.gradeBand} />
+          <GradeBadge grade={f.gradeBand} decorative />
           <span className="text-body text-[var(--label)]">{gradeWord(f.gradeBand, t)}</span>
         </div>
         <p className="mt-2 text-pretty text-callout leading-relaxed text-[var(--label)]">“{f.observations}”</p>

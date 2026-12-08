@@ -3,7 +3,7 @@
  * Space (D-040, D-045). Keyless — it always uses the Space, whatever
  * MT_PROVIDER says, so it works from a mock-mode checkout.
  *
- *   npm run i18n:draft                        # all non-en locales, missing keys only
+ *   npm run i18n:draft                        # all non-en locales: missing, or English rewritten since
  *   npm run i18n:draft -- --locale tw,ee      # specific locales
  *   npm run i18n:draft -- --only voice.       # only keys with this prefix (several: voice.,sms.)
  *   npm run i18n:draft -- --except web.       # everything but these (the phone's words first)
@@ -24,6 +24,10 @@
  *  - **The phone's words first**: USSD, SMS and voice phrases are drafted before
  *    the web's, so the lines a farmer hears are never the ones left undone.
  *
+ * A phrase whose English has changed since it was drafted is drafted again (see
+ * draftSources.ts); if that fails, the old translation is removed, because
+ * English is better than a sentence that no longer says the same thing.
+ *
  * Writing merges into the catalog as it is on disk at that moment, so a run of
  * `i18n:extract` in the meantime is not undone.
  *
@@ -39,7 +43,8 @@ import { fileURLToPath } from 'node:url';
 import { SpaceMtProvider, type MtProvider } from '../providers/mt/index';
 import { LOCALE_TO_SPACE } from '../providers/space';
 import { AVAILABLE_LOCALES } from './index';
-import { isPurePlaceholder, protectPlaceholders, restorePlaceholders } from './draftPlaceholders';
+import { isPurePlaceholder, protectPlaceholders, restorePlaceholders, splitMenuNumber } from './draftPlaceholders';
+import { englishStamp, isOutOfDate, loadDraftSources, saveDraftSources } from './draftSources';
 
 const CATALOG_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'catalogs');
 const CHECKPOINT_EVERY = 25;
@@ -146,22 +151,26 @@ for (const code of locales) {
   }
 
   const before = loadCatalog(code);
-  const todo = enKeys.filter((key) => all || before[key] === undefined);
+  const sources = loadDraftSources();
+  const outdated = new Set(enKeys.filter((key) => before[key] !== undefined && isOutOfDate(sources, code, key, en[key]!)));
+  const todo = enKeys.filter((key) => all || before[key] === undefined || outdated.has(key));
   const kept = enKeys.length - todo.length;
   if (todo.length === 0) {
     console.log(`  nothing to draft: all ${enKeys.length} phrases are there already.`);
     continue;
   }
   console.log(`  ${todo.length} to draft, ${kept} already there.`);
+  if (outdated.size > 0) console.log(`  ${outdated.size} of them because the English has changed since.`);
 
   const fresh: Record<string, string> = {}; // drafted since the last save
   const dropped: string[] = [];
+  const retired = new Set<string>(); // old translations of rewritten English that could not be redrafted
   let drafted = 0;
   let copied = 0;
 
   /** Merge what is new into the catalog as it is on disk now, in the English catalog's order. */
   const save = () => {
-    if (Object.keys(fresh).length === 0) return;
+    if (Object.keys(fresh).length === 0 && retired.size === 0) return;
     const onDisk = loadCatalog(code);
     const merged: Record<string, string> = {
       _note: `${label} — machine-drafted from en.json (${engine}). Native-speaker review required before farmer-facing use (D-040): set _reviewed when signed off.`,
@@ -170,14 +179,20 @@ for (const code of locales) {
     };
     const current = loadCatalog('en');
     for (const key of Object.keys(current)) {
-      if (key.startsWith('_')) continue;
+      if (key.startsWith('_') || retired.has(key)) continue;
       const value = fresh[key] ?? onDisk[key];
       if (value !== undefined) merged[key] = value;
     }
     // Anything on disk that English no longer lists is kept as it was: removing phrases is extract's job.
-    for (const [key, value] of Object.entries(onDisk)) if (!key.startsWith('_') && merged[key] === undefined) merged[key] = value;
+    for (const [key, value] of Object.entries(onDisk)) if (!key.startsWith('_') && !retired.has(key) && merged[key] === undefined) merged[key] = value;
     fs.writeFileSync(catalogFile(code), JSON.stringify(merged, null, 2) + '\n', 'utf8');
+    const stamps = loadDraftSources();
+    const mine = (stamps[code] ??= {});
+    for (const key of Object.keys(fresh)) mine[key] = englishStamp(en[key]!);
+    for (const key of retired) delete mine[key];
+    saveDraftSources(stamps);
     for (const key of Object.keys(fresh)) delete fresh[key];
+    retired.clear();
   };
 
   const startedAt = Date.now();
@@ -192,11 +207,13 @@ for (const code of locales) {
       continue;
     }
     let restored: string | null = null;
+    const { number, body } = splitMenuNumber(template);
     try {
       for (let family = 0; family < 2 && restored === null; family++) {
-        const { masked, tokens } = protectPlaceholders(template, family);
+        const { masked, tokens } = protectPlaceholders(body, family);
         const translated = await translatePatiently(mt, masked, code);
-        restored = restorePlaceholders(translated, tokens);
+        const words = restorePlaceholders(translated, tokens);
+        restored = words === null ? null : number + splitMenuNumber(words).body;
         await sleep(300); // stay polite to the free API
       }
     } catch (err) {
@@ -211,6 +228,7 @@ for (const code of locales) {
     }
     if (restored === null) {
       dropped.push(key); // runtime falls back to English — safe by construction
+      if (outdated.has(key)) retired.add(key);
     } else {
       fresh[key] = restored;
       drafted++;

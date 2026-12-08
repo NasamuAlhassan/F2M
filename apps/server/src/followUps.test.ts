@@ -365,7 +365,7 @@ describe('what the lists now carry', () => {
 
   it('the public config says how long a buyer has to confirm a delivery', async () => {
     const res = (await app.inject({ method: 'GET', url: '/api/public/config' })).json();
-    expect(res).toEqual({ simulator: true, receiptWindowHours: 24, platformFeePercent: 0 });
+    expect(res).toEqual({ simulator: true, receiptWindowHours: 24, platformFeePercent: 0, payments: 'mock' });
   });
 });
 

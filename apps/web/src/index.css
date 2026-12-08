@@ -1415,6 +1415,44 @@ html.lite .photo-fade {
        more while the market search strip is pinned ([data-pinned-search]). */
     scroll-padding-top: calc(var(--navbar-h) + env(safe-area-inset-top) + 16px);
   }
+  /* The driver map. `isolate` keeps the map's own layers under the app's bars. */
+  .f2m-map {
+    isolation: isolate;
+    border-radius: 12px;
+  }
+  .f2m-map .f2m-pin {
+    display: block;
+    width: 18px;
+    height: 18px;
+    border: 3px solid #fff;
+    border-radius: 999px;
+    background: #1f6f43;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.45);
+  }
+  .f2m-map .f2m-pin-driver {
+    background: #c75d0a;
+  }
+  .f2m-map .f2m-pin > span {
+    position: absolute;
+    top: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--bg-cell);
+    color: var(--label);
+    font: 600 12px/1.4 var(--font-sans, sans-serif);
+    white-space: nowrap;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+  }
+  /* The "sharing your location" pill floats over the page: the end of the page
+     clears it, and keyboard focus never lands behind it. */
+  html:has([data-sharing]) {
+    scroll-padding-bottom: calc(144px + env(safe-area-inset-bottom));
+  }
+  html:has([data-sharing]) #main > footer {
+    padding-bottom: 4rem;
+  }
   html:has([data-pinned-search]) {
     scroll-padding-top: calc(var(--navbar-h) + env(safe-area-inset-top) + 68px);
   }
@@ -1555,5 +1593,20 @@ img[src*='/images/crops/'] {
   a[href^='http']::after {
     content: ' (' attr(href) ')';
     font-size: 0.8em;
+  }
+}
+
+/* Unlayered on purpose: these must beat the map library's own sheet and the utility classes. */
+.f2m-map.maplibregl-map .maplibregl-ctrl-attrib {
+  background: var(--bg-cell);
+  color: var(--label-secondary);
+}
+.f2m-map.maplibregl-map .maplibregl-ctrl-attrib a {
+  color: inherit;
+}
+@media (max-width: 63.99rem) {
+  /* Above the tab bar where there is one. */
+  html:has(.vt-tabbar:not(.hidden)) [data-sharing] {
+    bottom: calc(76px + env(safe-area-inset-bottom));
   }
 }

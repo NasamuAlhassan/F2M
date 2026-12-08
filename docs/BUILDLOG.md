@@ -497,3 +497,20 @@ A driver can switch "Share my location" on for a funded or on-road job: a fresh 
 - `GET /api/admin/summary`; repeated driver steps are harmless; the privacy notice is version 2026-12.2.
 - Price check on WFP's file: no better than "last month", seasonal line no better than chance, data ends July 2023 (docs/PILOT.md).
 - Web: terms draft, offline shell and queued driver steps, first-run help, pilot numbers, location screens.
+
+## 2026-12-08 · Web: honest money line, phone-width pass
+
+- Footers and the public record follow the payment mode (`payments` in /api/public/config): "simulated" only for mock.
+- Listing, inspection and grading screens no longer have the grade read out twice.
+- At 360px: reviewer tabs stand in two rows; the language row on public pages is one dropdown; the location-sharing pill no longer hides the end of a page or keyboard focus.
+- An old driver position no longer says the driver "is sharing".
+- Checked headless with made-up data, dark and keyboard. Not yet on a real phone.
+
+## 2026-12-08 · Web: simulation sign-in, driver map, day-by-day prices
+
+- In `npm run sim` the sign-in page lists the made-up people; the choice is kept per tab, with no Supabase and no passwords.
+- Driver map with MapLibre on OpenFreeMap tiles (the approach CampusLink uses), repainted light and dark. Loaded only when asked; a map that cannot load never takes the page down.
+- Location sharing switches on at "Goods loaded", survives a reload, and ends at arrival; the driver can switch it off and the others are told.
+- Reviewer Trips tab: every delivery under way, on one map, with a call link.
+- Prices: a day-by-day board with the change since the previous recorded day.
+- Looked at in the simulation: sign-in list, buyer map, Trips, price board. A whole trip tapped through by hand is still to do.

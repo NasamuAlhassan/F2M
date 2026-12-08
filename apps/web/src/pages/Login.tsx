@@ -26,9 +26,11 @@ import {
 import { pillItemCls, SegmentedControl } from '../components/SlidingPill';
 import { LangSwitch } from '../components/LangSwitch';
 import { AuthError, HOME_FOR, isAdminNext, isInspectorNext, safeNext, signIn, signOut, signUp, useAccount, type AccountView } from '../lib/session';
+import { useMoneyLine, usePublicConfig } from '../components/publicConfig';
 import { useT, type Translate } from '../lib/i18n';
 import { phoneProblem } from '../lib/phone';
 import { supabaseConfigured } from '../lib/supabase';
+import { SimPicker } from '../components/SimPicker';
 import { SkipLink } from '../components/SkipLink';
 
 /**
@@ -103,6 +105,7 @@ function authText(err: unknown, t: Translate): string {
  */
 function Frame({ title, note, children }: { title?: string; note?: string; children: React.ReactNode }) {
   const { t } = useT();
+  const moneyLine = useMoneyLine();
   return (
     <div className="flex min-h-dvh flex-col bg-[var(--bg-grouped)]">
       <SkipLink />
@@ -139,7 +142,7 @@ function Frame({ title, note, children }: { title?: string; note?: string; child
           {t('web.terms.title', 'Terms of use')}
         </Link>
         {/* Honesty (PRODUCT.md): this stays visible before anyone signs in. */}
-        <p className="mt-6 text-center text-footnote text-[var(--label-secondary)]">{t('web.login.prototype', 'Prototype · all payments are simulated')}</p>
+        <p className="mt-6 text-center text-footnote text-[var(--label-secondary)]">{moneyLine}</p>
       </main>
     </div>
   );
@@ -728,6 +731,7 @@ function FinishSignUp() {
 export function LoginPage() {
   const { t } = useT();
   const { loading, signedIn, account, error } = useAccount();
+  const sim = usePublicConfig()?.sim;
   // The tab lives in the URL so the landing page can link straight to
   // "create an account" (/login?mode=signup).
   const [params, setParams] = useSearchParams();
@@ -754,6 +758,13 @@ export function LoginPage() {
     }
   }, []);
 
+  if (import.meta.env.DEV && sim && !loading && !account) {
+    return (
+      <Frame title="Simulation" note="Pick who you are in this tab. Everyone here is made up and there are no passwords.">
+        <SimPicker />
+      </Frame>
+    );
+  }
   if (!supabaseConfigured) {
     return (
       <Frame title={t('web.login.titleSignin', 'Sign in')}>
