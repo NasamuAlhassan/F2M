@@ -57,6 +57,8 @@ export interface IvrNode {
   back?: string;
   /** This step uses 9 itself (a long menu), so 9 is not "hear again" here. */
   ownsNine?: boolean;
+  /** Another step to go to instead of this one, decided when the call arrives here (a flow with two ways in). */
+  redirect?(ctx: IvrCtx): string | null | Promise<string | null>;
   /** Return lines to say-and-hang-up instead of prompting (flow is moot / terminal). */
   guard?(ctx: IvrCtx): I18nText[] | null | Promise<I18nText[] | null>;
   say(ctx: IvrCtx): I18nText[] | Promise<I18nText[]>;
@@ -93,6 +95,8 @@ export interface VoiceAnswerRequest {
   transcript?: string;
   /** Coming back from a "one moment" hold: replay the step, it is not a missed answer. */
   hold?: boolean;
+  /** The gateway says the call is over: nobody is on the line to hear a reply or a "one moment". */
+  final?: boolean;
   /** Where the gateway should POST the next answer, for this call. */
   callbackUrl: (callId: string, extra?: string) => string;
 }
@@ -111,6 +115,8 @@ const MAX_HOLDS = 2;
  */
 const HEARING_WAIT_MS = 4000;
 const MAX_HEARING_HOLDS = 6;
+/** How long a recording that came with the end of the call is listened to before it is given up on. */
+const FINAL_HEARING_WAIT_MS = 30_000;
 const hearings = new Map<string, { node: string; heard: Promise<Heard | null>; holds: number }>();
 
 /** A hearing's progress in the database, for the instance the redirect reaches (docs/HOSTING.md). */
@@ -187,6 +193,12 @@ export async function handleVoiceAnswer(req: VoiceAnswerRequest): Promise<string
   };
 
   const prompt = async (node: IvrNode): Promise<string> => {
+    const elsewhere = await node.redirect?.(ctx);
+    const other = elsewhere && elsewhere !== node.key ? nodes.get(elsewhere) : undefined;
+    if (other) {
+      await setCallNode(call.id, other.key);
+      return prompt(other);
+    }
     const gate = await node.guard?.(ctx);
     if (gate) return end(gate, { result: 'gone' });
     const { xml, pending } = await promptResponse(speak(await node.say(ctx)), call.locale, req.callbackUrl(call.id), node.input);
@@ -281,6 +293,13 @@ export async function handleVoiceAnswer(req: VoiceAnswerRequest): Promise<string
         .catch(() => {}),
     );
     hearings.set(call.id, { node: node.key, heard, holds: 0 });
+    if (req.final) {
+      // The farmer spoke and hung up. There is no line to say "one moment" on and no
+      // redirect to come back by, so the recording is heard out here, and what it
+      // answers (a voice note kept with a listing) is saved before the call is closed.
+      const result = await within(heard, FINAL_HEARING_WAIT_MS);
+      return answered(node, result.done ? result.value : null);
+    }
     return awaitHearing();
   }
 

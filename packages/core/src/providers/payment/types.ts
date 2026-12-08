@@ -15,7 +15,9 @@ export interface PaymentStatusResult {
 }
 
 export interface PaymentProvider {
-  readonly name: 'mock';
+  readonly name: 'mock' | 'manual';
+  /** How long a payment may stay pending before it counts as failed; the app's default when absent. */
+  readonly timeoutMs?: number;
   /** The currency that actually moves on the wire. */
   readonly settlementCurrency: string;
   requestHold(p: PaymentParams): Promise<PaymentStatusResult>;

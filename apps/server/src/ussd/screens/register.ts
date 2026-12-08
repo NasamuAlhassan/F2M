@@ -1,4 +1,4 @@
-import { DomainError, listRegions, registerFarmer, t } from '@ftm/core';
+import { PRIVACY_VERSION, recordConsent, DomainError, listRegions, personName, registerFarmer, t } from '@ftm/core';
 import type { UssdScreen } from '../machine';
 import { invalid, listLines, paginate, parseSelection } from './common';
 
@@ -26,8 +26,10 @@ export const regName: UssdScreen = {
   key: 'reg_name',
   render: () => [{ key: 'ussd.reg.name' }],
   handleInput: (input, ctx) => {
-    if (!input || input.length < 2) return invalid();
-    ctx.data.regName = input;
+    // A name, not a menu choice typed one step late or a phone number (core: personName).
+    const name = personName(input);
+    if (!name) return { error: { key: 'ussd.reg.nameInvalid' } };
+    ctx.data.regName = name;
     ctx.data.regPage = 0;
     return { next: 'reg_region' };
   },
@@ -80,6 +82,7 @@ export const regConfirm: UssdScreen = {
         region: t(ctx.locale, `region.${String(ctx.data.regRegion)}`),
       },
     },
+    { key: 'ussd.reg.consent' }, // pressing 1 agrees to it, and that is recorded
     { key: 'ussd.common.confirm' },
     { key: 'ussd.common.cancel' },
   ],
@@ -94,6 +97,7 @@ export const regConfirm: UssdScreen = {
               district: (ctx.data.regDistrict as string | null) ?? undefined,
               locale: typeof ctx.data.locale === 'string' ? ctx.data.locale : undefined, // the lang_welcome choice persists here
             });
+      await recordConsent({ kind: 'farmer', id: farmer.id }, PRIVACY_VERSION, 'ussd');
       return { end: [{ key: 'ussd.reg.done', params: { name: farmer.name } }] };
     } catch (err) {
       if (err instanceof DomainError && err.code === 'FARMER_EXISTS') {

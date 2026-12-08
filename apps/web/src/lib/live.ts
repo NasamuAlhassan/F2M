@@ -24,6 +24,12 @@ const REFRESH: Record<string, string[]> = {
   alerts: ['notifications', 'farmer-dashboard', 'price-overview'],
 };
 
+/** Whether the stream is connected right now, for code outside React (poll.ts). */
+let liveUp = false;
+export function isLiveUp(): boolean {
+  return liveUp;
+}
+
 function refresh(queryClient: QueryClient, topics: string[]): void {
   const keys = new Set(topics.flatMap((t) => REFRESH[t] ?? []));
   for (const key of keys) void queryClient.invalidateQueries({ queryKey: [key] });
@@ -77,6 +83,7 @@ export function useLiveUpdates(enabled: boolean): boolean {
           const res = await fetch('/api/stream', { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
           if (!res.ok || !res.body) throw new Error(`stream refused (${res.status})`);
           attempt = 0;
+          liveUp = true;
           setLive(true);
           // On every (re)connect, catch up on whatever changed while we were away.
           refresh(queryClient, ['market', 'prices', 'offers', 'notifications', 'demands']);
@@ -84,6 +91,7 @@ export function useLiveUpdates(enabled: boolean): boolean {
         } catch {
           // dropped, refused or offline — fall through to the pause below
         }
+        liveUp = false;
         setLive(false);
         if (controller.signal.aborted) return;
         attempt += 1;
@@ -94,7 +102,10 @@ export function useLiveUpdates(enabled: boolean): boolean {
       }
     }
     void run();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      liveUp = false;
+    };
   }, [enabled, queryClient]);
 
   // The fallback: refetch whatever the open page is showing.

@@ -21,10 +21,16 @@ import {
   type OrderClaim,
 } from '../db/schema';
 import { t } from '../i18n';
+import { finishedGradings } from './gradingFlow';
+import { inspectionAhead } from './inspectionHold';
+import { inspectionsForContract, canAskForInspection } from './inspections';
 import { getJobForContract } from './logistics';
 import { notFound } from './errors';
 import { getCommodityById, getRegion } from './registries';
-import { advanceFor, farmerPaid, orderTotal, stillHeld } from './settlement';
+import { advanceFor, buyerPays, claimForParty, farmerPaid, orderTotal, stillHeld } from './settlement';
+import { paidByHand, refundOwedOn, manualPayInstructions } from './paymentFlow';
+import { reputationOf, ratingsForDeal } from './ratings';
+import { verificationOf } from './verification';
 import { getTrace } from './trace';
 import { mediaUrl } from '../storage/index';
 
@@ -57,6 +63,7 @@ export interface NextStep {
     | 'confirm_receipt'
     | 'answer_claim'
     | 'review_claim'
+    | 'await_inspection'
     | 'paying_balance';
   dueAt: number | null;
   ref?: string;
@@ -102,11 +109,15 @@ export async function dealNextStep(contract: Contract): Promise<NextStep | null>
       return { actor: 'driver', action: 'go_to_pickup', dueAt: null, ref: liveJob.id };
     }
     case 'PICKUP_CONFIRMED':
-      return { actor: 'buyer', action: 'grade', dueAt: null }; // pickup photos, then the AI grade
-    case 'DISPUTED':
-      return { actor: 'buyer', action: 'regrade', dueAt: null };
+    case 'DISPUTED': {
+      const coming = await inspectionAhead(contract);
+      if (coming) return { actor: 'f2m', action: 'await_inspection', dueAt: coming.until, ref: coming.id };
+      return { actor: 'buyer', action: contract.state === 'DISPUTED' ? 'regrade' : 'grade', dueAt: null }; // pickup photos, then the AI grade
+    }
     case 'GRADED': {
-      const window = contract.gradedAt ? contract.gradedAt + config.DISPUTE_WINDOW_MINUTES * 60_000 : null;
+      // An inspector's grade is final, so there is nothing for the farmer to review.
+      const final = (await finishedGradings(contract.id))[0]?.provider === 'inspector';
+      const window = !final && contract.gradedAt ? contract.gradedAt + config.DISPUTE_WINDOW_MINUTES * 60_000 : null;
       if (window && Date.now() < window) return { actor: 'farmer', action: 'review_grade', dueAt: window };
       if (liveJob && (liveJob.state === 'PICKED_UP' || liveJob.state === 'FUNDS_HELD')) return { actor: 'driver', action: 'deliver', dueAt: null, ref: liveJob.id };
       return { actor: 'system', action: 'deliver', dueAt: null };
@@ -144,6 +155,8 @@ const CONTRACT_KINDS: Record<string, string> = {
   DELIVERED: 'delivered',
   RECEIPT_CONFIRMED: 'received',
   CLAIM_RAISED: 'claim_opened',
+  INSPECTION_REQUESTED: 'inspection_requested',
+  INSPECTED: 'inspected',
   REFUNDED: 'refunded',
   CANCELLED: 'cancelled',
   SETTLED: 'settled',
@@ -188,8 +201,15 @@ async function timeline(contract: Contract, job: DeliveryJob | undefined, viewer
     const p = (ev.payload ?? {}) as Record<string, unknown>;
     const ofThisDeal = p.contractId === contract.id || (job && p.jobId === job.id);
     if (!ofThisDeal) continue;
-    const kind = CONTRACT_KINDS[ev.type] ?? JOB_KINDS[ev.type];
+    // A payment that arrived with no order to pay for is owed back, not returned: nothing has
+    // been sent to the buyer yet, and the order itself may be alive and well. Its own kind, so
+    // no screen says "your money was returned". It is between the buyer and F2M: the farmer
+    // and the driver do not see the buyer's payments.
+    const lateHold = ev.type === 'REFUNDED' && p.reason === 'hold_after_close';
+    if (lateHold && viewer !== 'buyer') continue;
+    const kind = lateHold ? 'late_payment_owed' : (CONTRACT_KINDS[ev.type] ?? JOB_KINDS[ev.type]);
     if (!kind) continue;
+    if (viewer === 'driver' && (kind === 'inspection_requested' || kind === 'inspected')) continue; // between buyer and farmer
     const actor: TimelineItem['actor'] = p.driverActor || p.driverId ? 'driver' : (ev.actorType as TimelineItem['actor']);
     add({
       id: ev.id,
@@ -198,11 +218,14 @@ async function timeline(contract: Contract, job: DeliveryJob | undefined, viewer
       actor,
       channel: null,
       data: {
-        ...(p.grade ? { grade: p.grade } : {}),
+        ...(p.grade || p.gradeBand ? { grade: p.grade ?? p.gradeBand } : {}),
         ...(p.reason ? { reason: p.reason } : {}),
         ...(p.deduction !== undefined ? { deduction: p.deduction } : {}),
         ...(p.finalAmount !== undefined ? { amount: p.finalAmount } : {}),
+        // The buyer's figure includes F2M's fee; the farmer's is the price of the goods.
+        ...(kind === 'funds_held' ? { amount: viewer === 'buyer' ? p.amount : contract.holdAmount } : {}),
         ...(p.refunded !== undefined ? { refunded: p.refunded } : {}),
+        ...(lateHold && p.amount !== undefined ? { amount: p.amount, ...(p.jobId ? { transportFee: true } : {}) } : {}),
       },
     });
   }
@@ -245,6 +268,11 @@ async function timeline(contract: Contract, job: DeliveryJob | undefined, viewer
     .sort((a, b) => a.at - b.at);
 }
 
+/** The two sides see each other's phone number only while a paid-for order is live. */
+export function phonesVisible(state: string): boolean {
+  return !['OFFERED', 'ACCEPTED', 'FUNDING_FAILED', 'SETTLED', 'CANCELLED', 'CANCELLED_REFUNDED', 'DECLINED', 'EXPIRED'].includes(state);
+}
+
 /**
  * The deal as one party sees it. The driver sees no prices, money or
  * negotiation; nobody sees anyone's MoMo number; phone numbers show only
@@ -261,13 +289,12 @@ export async function getDealView(contractId: string, viewer: DealRole) {
   const buyer = (await db.select().from(buyers).where(eq(buyers.id, contract.buyerId)))[0];
   const job = await getJobForContract(contract.id);
   const driver = job?.driverId ? (await db.select().from(drivers).where(eq(drivers.id, job.driverId)))[0] : undefined;
-  const closed = ['SETTLED', 'CANCELLED', 'CANCELLED_REFUNDED', 'DECLINED', 'EXPIRED'].includes(contract.state);
-  const paidFor = !['OFFERED', 'ACCEPTED', 'FUNDING_FAILED'].includes(contract.state);
-  const phonesLive = paidFor && !closed;
+  const phonesLive = phonesVisible(contract.state);
   const jobLive = Boolean(job && ['ASSIGNED', 'FUNDS_HELD', 'PICKED_UP', 'ARRIVED'].includes(job.state));
   const total = orderTotal(contract) || contract.holdAmount;
   const { landed, pending } = await farmerPaid(contract.id);
   const isDriver = viewer === 'driver';
+  const viewerId = viewer === 'buyer' ? contract.buyerId : viewer === 'farmer' ? contract.farmerId : (job?.driverId ?? '');
 
   return {
     viewer,
@@ -289,6 +316,8 @@ export async function getDealView(contractId: string, viewer: DealRole) {
       farmer: farmer
         ? {
             name: farmer.name,
+            verification: await verificationOf('farmer', farmer.id),
+            rating: await reputationOf('farmer', farmer.id),
             district: farmer.district,
             region: t('en', getRegion(farmer.regionCode).nameKey),
             locale: farmer.locale,
@@ -296,16 +325,21 @@ export async function getDealView(contractId: string, viewer: DealRole) {
           }
         : null,
       buyer: buyer
-        ? { name: buyer.name, company: buyer.company, phone: viewer !== 'buyer' && (phonesLive || (isDriver && jobLive)) ? buyer.phone : null }
+        ? { name: buyer.name, company: buyer.company, verification: await verificationOf('buyer', buyer.id), rating: await reputationOf('buyer', buyer.id), phone: viewer !== 'buyer' && (phonesLive || (isDriver && jobLive)) ? buyer.phone : null }
         : null,
       driver: driver
-        ? { name: driver.name, vehicle: driver.vehicleClassCode, phone: viewer !== 'driver' && jobLive ? driver.phone : null }
+        ? { name: driver.name, verification: await verificationOf('driver', driver.id), rating: await reputationOf('driver', driver.id), vehicle: driver.vehicleClassCode, phone: viewer !== 'driver' && jobLive ? driver.phone : null }
         : null,
     },
     money: isDriver
       ? null
       : {
           total,
+          platformFee: viewer === 'buyer' ? contract.platformFee : 0,
+          buyerPays: viewer === 'buyer' ? buyerPays(contract) : null,
+          // Pilot rail: whether money here moves by hand, and what is owed back to the buyer but not yet sent.
+          manualRail: await paidByHand(contract.id),
+          refundOwed: viewer === 'buyer' ? await refundOwedOn(contract) : 0,
           advance: advanceFor(contract),
           paidToFarmer: landed,
           onTheWay: pending,
@@ -315,11 +349,18 @@ export async function getDealView(contractId: string, viewer: DealRole) {
           deliveredAt: contract.deliveredAt,
           receivedAt: contract.receivedAt,
         },
+    // The buyer's to-do on the pilot rail (PAYMENT_PROVIDER=manual): where to send the MoMo payment.
+    payInstructions: viewer === 'buyer' ? await manualPayInstructions(contract.id) : [],
     transport: job
       ? { jobId: job.id, jobCode: job.jobCode, state: job.state, ...(isDriver || viewer === 'buyer' ? { fee: job.quoteAmount } : {}) }
       : null,
-    claims: isDriver ? [] : (await db.select().from(orderClaims).where(eq(orderClaims.contractId, contract.id))),
+    claims: isDriver ? [] : (await db.select().from(orderClaims).where(eq(orderClaims.contractId, contract.id))).map(claimForParty),
     photos: (await db.select({ id: photos.id, path: photos.path }).from(photos).where(eq(photos.contractId, contract.id))).map((p) => ({ id: p.id, url: mediaUrl(p.path) })),
+    // What this person has rated here, and who they can still rate (only once the produce is received).
+    ratings: await ratingsForDeal(contract.id, { kind: viewer, id: viewerId }),
+    // Independent inspections, newest first (buyer and farmer only).
+    inspections: isDriver ? [] : await inspectionsForContract(contract.id),
+    canRequestInspection: !isDriver && (await canAskForInspection(contract, viewer as 'buyer' | 'farmer')),
     next: await dealNextStep(contract),
     timeline: await timeline(contract, job, viewer),
   };

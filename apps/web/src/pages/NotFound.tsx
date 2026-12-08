@@ -1,40 +1,46 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { F2MSeal } from '../components/engrave';
-import { btnCls, btnGhostCls } from '../components/ui';
+import { Glyph } from '../components/engrave';
+import { btnTintedCls, EmptyState } from '../components/ui';
 import { useT } from '../lib/i18n';
+import { popNav } from '../lib/nav';
 import { HOME_FOR, useAccount } from '../lib/session';
 
-/** A wrong turn, said kindly, with the two ways back. */
+/**
+ * A wrong turn, said kindly (D-060: an EmptyState with one way back). A
+ * signed-in person goes back to their desk; anyone else to the home page,
+ * where signing in is one tap away.
+ */
 export function NotFoundPage() {
   const { t } = useT();
   const { account } = useAccount();
   useEffect(() => {
     document.title = `${t('web.notFound.tab', 'Page not found')} · Farm to Market`;
   }, [t]);
+  const back = account
+    ? { to: HOME_FOR[account.role], label: t('web.notFound.desk', 'Back to your desk') }
+    : { to: '/', label: t('web.notFound.home', 'Home page') };
   return (
-    <main id="main" tabIndex={-1} className="flex min-h-screen flex-col items-center justify-center bg-[var(--paper)] px-6 text-center">
-      <F2MSeal className="h-14 w-14" />
-      <h1 className="headline mt-8 max-w-lg text-4xl text-[var(--ink)] sm:text-5xl">
-        {t('web.notFound.heading', 'We can’t find that page')}
-      </h1>
-      <p className="mt-4 max-w-md text-[15px] leading-relaxed text-[var(--ink-7)]">
-        {t('web.notFound.bodyPlain', 'The link may be old or mistyped. Your listings and orders are where you left them.')}
-      </p>
-      <div className="mt-8 flex flex-wrap justify-center gap-3">
-        {account ? (
-          <Link to={HOME_FOR[account.role]} className={`${btnCls} inline-flex items-center px-6`}>
-            {t('web.notFound.desk', 'Back to your desk')}
+    <main
+      id="main"
+      tabIndex={-1}
+      className="flex min-h-dvh flex-col items-center justify-center bg-[var(--bg-grouped)] px-gutter pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(2rem,env(safe-area-inset-top))] outline-none"
+    >
+      <EmptyState
+        icon={<Glyph name="search" />}
+        // The page's one heading: EmptyState draws its title as a paragraph.
+        title={
+          <span role="heading" aria-level={1}>
+            {t('web.notFound.heading', 'We can’t find that page')}
+          </span>
+        }
+        body={t('web.notFound.bodyPlain', 'The link may be old or mistyped. Your listings and orders are where you left them.')}
+        action={
+          <Link to={back.to} viewTransition onClick={popNav} className={`${btnTintedCls} inline-flex items-center justify-center`}>
+            {back.label}
           </Link>
-        ) : (
-          <Link to="/login" className={`${btnCls} inline-flex items-center px-6`}>
-            {t('web.notFound.signIn', 'Sign in')}
-          </Link>
-        )}
-        <Link to="/" className={`${btnGhostCls} inline-flex items-center px-6`}>
-          {t('web.notFound.home', 'Home page')}
-        </Link>
-      </div>
+        }
+      />
     </main>
   );
 }

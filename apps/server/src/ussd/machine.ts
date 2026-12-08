@@ -1,4 +1,4 @@
-import { db, getDriverByPhone, getFarmerByPhone, liveLocales, resolveText, schema, type Driver, type Farmer, type I18nText } from '@ftm/core';
+import { db, DomainError, getDriverByPhone, getFarmerByPhone, liveLocales, resolveText, schema, type Driver, type Farmer, type I18nText } from '@ftm/core';
 import { eq } from 'drizzle-orm';
 
 const SESSION_TTL_MS = 5 * 60 * 1000; // a stale session restarts at home on re-dial
@@ -100,9 +100,12 @@ export async function handleUssdRequest(req: UssdRequest): Promise<string> {
   try {
     result = await screen.handleInput(input, ctx);
   } catch (err) {
-    // A domain error mid-flow becomes a terse error line, not a dead session.
-    const message = err instanceof Error ? err.message : 'error';
-    result = { error: { key: 'ussd.common.error', params: { message } } };
+    // A domain error mid-flow becomes a terse error line, not a dead session. Only those: they
+    // are written for people. Anything else (a database error, a bug) carries text no farmer
+    // should read on her screen, table names included; it goes to the route, which logs it and
+    // ends the session with the plain "service unavailable" line.
+    if (!(err instanceof DomainError)) throw err;
+    result = { error: { key: 'ussd.common.error', params: { message: err.message } } };
   }
 
   if ('end' in result) {

@@ -1,4 +1,4 @@
-import type { VerifiedLogin } from '@ftm/core';
+import type { Inspector, VerifiedLogin } from '@ftm/core';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 export type Role = 'buyer' | 'driver' | 'farmer';
@@ -12,6 +12,10 @@ declare module 'fastify' {
     authBuyerOrFarmer: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
     /** Any signed-in role: farmer, buyer or driver. */
     authAnyRole: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
+    /** F2M's own reviewers: a verified login whose Supabase user id is in ADMIN_USER_IDS. */
+    authAdmin: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
+    /** An inspector a reviewer appointed (sets `req.inspector`). */
+    authInspector: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
     /** A valid web login, with or without an F2M profile yet (signup's second step). */
     authLogin: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
   }
@@ -20,6 +24,8 @@ declare module 'fastify' {
     user: { sub: string; kind: Role; authUserId: string };
     /** Set by authLogin and the role guards: the verified Supabase login. */
     login: VerifiedLogin;
+    /** Set by authInspector. */
+    inspector: Inspector;
   }
 }
 

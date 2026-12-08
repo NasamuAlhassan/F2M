@@ -398,3 +398,63 @@ Chronological record of what was built, changed, or edited, and why. One section
 - **Deploy:** `apps/server/vercel.json` (`vercel-build`), `apps/web/vercel.json` rewrites to the server project, and `docs/HOSTING.md` with the step-by-step.
 - **Tests:** PGlite in memory, one migrated and seeded snapshot per run (setup time halved). One new test covers a hearing picked up by another instance.
 - **Verified:** typecheck clean (core, server); promise lint clean; 403 tests green on Postgres; `npm run demo` exit 0.
+
+## 2026-12-01 · Web: F2M, Apple-style, the system stream (D-060)
+
+- **Design authority:** `apps/web/DESIGN.md` is now the D-060 system (from `data/DESIGN-apple.md`), with the type section rewritten for the owner's system-font override. `PRODUCT.md`'s brand line and `docs/DECISIONS.md` (D-060) point to it.
+- **Tokens and type (`index.css`):** Apple's grouped surfaces, solid-hex labels, F2M green as the one tint, status hues with washes, two identical more-contrast blocks (the system setting and the Outdoor contrast switch), a dark preview for S6, and the Dynamic Type ramp at Large and xLarge with the D-048 names repointed. System font stack only (0 KB); SF tracking only on `html.sf`. The unused Hanken Grotesk and Newsreader files are deleted from `public/fonts/`.
+- **Primitives and chrome:** buttons, fields, `StateBadge` (now a check on green and a cross on red, refunded in grey), `PageHeader` (the bar title appears once the large title passes under the measured bar height), grouped lists (`list.tsx`), sheets (8px inset, 48px clear at the top, the primary action pinned in the footer, the sheet behind a "Discard changes" question made inert), the sidebar, nav bar and floating tab bar, and the farmer and driver inbox on `/api/messages`.
+- **Fixed from review:** the global focus ring moved into `@layer base`, so grouped rows draw it inside themselves and affix inputs hand it to their wrapper; the desk 44px row override now beats the xLarge block; printing keeps a page's own `PageHeader`; one `markNav` (lib/nav.ts); segmented-control segments are 44px.
+- **Tests:** `apps/web/src/lib/tokens.test.ts` recomputes every contrast pair DESIGN.md lists from `index.css` (198 checks across light, more contrast and the dark preview, alpha composited and rounded to 8 bits as painted) and scans the source for the known traps. The root vitest config now includes `apps/web/src/**/*.test.ts`.
+- **Verified:** `npx tsc --noEmit -p apps/web` clean; `npx vitest run apps/web/src/lib/tokens.test.ts` 198 passed; `npm run build -w @ftm/web` green.
+
+## 2026-12-01 · Web: the Apple restyle lands, clean-up and dark mode (D-060)
+
+The whole web app now follows `apps/web/DESIGN.md` (D-060, which supersedes D-048's visual sections): a grouped grey page, white inset groups, the system font on Apple's Dynamic Type ramp (xLarge in the farmer and driver shells), F2M green as the only tint, and a material only on the bars. No font downloads and no new dependencies. The handset (`components/handset.tsx`) is a frozen prop and is not restyled.
+
+- **Page streams (wave 2):** buyer market, buyer records, deal and driver, farmer and login, and public pages moved to `PageHeader`, grouped lists, status cards in place of the dark plates, money in `--label` `.serial`, and sentence-case section labels. They also wired the server follow-ups that already existed: the farmer and driver inbox on `/api/messages`, `qualityDeclared` shown as "Not yet graded", `late_payment_owed` on the deal timeline, contracts grouped by `nextActor`, the farmer's `paidSoFar`, `transportSuggested`, the demand match's `farmerDistrict`, localised price trends (`?locale=`), and the offer's `REQUEST_CLOSED` / `STATE_CHANGED` answers. Behaviour from the previous pass is kept: the error boundary, the `?next` return path, `ConfirmSheet` on money steps, `MoneyState`, `OfferThread`, i18n, the "payments are simulated" note and the machine-translation flag.
+- **Clean-up (S5):**
+  - Deleted the D-048 alias tokens (`--paper*`, `--ink*`, `--forest*`, `--gold*`, `--stamp*`, `--info*`, `--transit*`, `--success*`, `--field-border`), the `.plate`, `.plate-inset`, `.on-dark` and `.smallcaps` classes, and the `plateBtnCls` alias. A grep over `apps/web/src` showed no users left.
+  - The handset was the last user. Its keys now carry the same colours as literals (`#efe9df`, `#d97a1f`, `#bcbdb1`) and the tracked capitals as utilities, so it looks exactly as before and dark mode can never reach it. The `[class*='#0a1c17']` selector hack is gone.
+  - The design-detector rules in `apps/web/.impeccable/design.json` now name `--label-secondary` instead of `--ink-6`.
+  - `manifest.webmanifest` still carried the cream `#efe9df`. It is now `#F2F2F7`.
+- **Dark mode (S6):**
+  - The dark set moved from the `dark-preview` attribute to `@media screen and (prefers-color-scheme: dark)` on `:root:not([data-theme="light"])`, with dark more contrast for both the system setting and the Outdoor contrast switch.
+  - `color-scheme: light dark` in the CSS and the meta, plus two `theme-color` metas (`#F2F2F7` / `#000000`).
+  - Print is always light: the media query is `screen` only and print sets `color-scheme: light`. Before this, a contract printed from a dark-mode phone would have come out as white text.
+  - Three new tokens carry text on fills, because the dark hues are light:
+    - `--red-fill`, `#C4001A` / `#D70015`: the badges, the danger button, the record button and the photo-remove hover. White text on the dark `--red` would be 2.67.
+    - `--on-hue`, white / black: the glyph on the timeline, price-hint and machine-translation marks.
+    - `--tint-fill-hover`: filled buttons used to hover on `--tint-strong`, which is light green in dark mode.
+  - The dark `--tint-pressed` is `#0E5C31`, not the spec's `#2BAA68` (white text 2.98).
+  - The crop accents became `--crop-<code>-wash` / `--crop-<code>-ink` tokens with dark pairs. The ink holds 3:1 or more on its wash in both modes.
+  - The landing's apple.com colours became `--landing-*` tokens with dark pairs.
+  - The printed QR label gets an explicit white background.
+  - Kept fixed on purpose: the QR tile (white), photos (never dimmed), the handset and the landing's USSD card (device props), the `GradeBadge` fills, the photo capsules (`rgba(0,0,0,.6)`) and the HUD's fixed hues.
+- **Tests:** `tokens.test.ts` now runs 384 checks.
+  - Every contrast pair in light, light with more contrast, dark, and dark with more contrast; shared pairs cover the new fills, every crop tile and the landing.
+  - Structure checks: no dark-only token, a dark pair for every crop and landing colour, shadows off in dark except the tab bar, `color-scheme` and the metas, and light print.
+  - Source scans: no alias token or legacy class anywhere in `apps/web/src`, and no white text on a status hue that turns light in dark mode.
+- **Verified:** `npx tsc --noEmit -p apps/web` clean; `npx vitest run apps/web/src/lib/tokens.test.ts` 384 passed; `npm run build -w @ftm/web` green.
+
+## 2026-12-08 · Web: back to the Harvest Journal, in light and dark (D-061)
+
+- New values for the same tokens in `index.css`, the two faces restored, the glass removed, a second dark block for the chosen "Dark" (`lib/theme.ts`, `ThemeSwitch.tsx`).
+- Shell: top header and pill nav on desk, docked tab bar on phones, the rosette seal.
+- Fixed from review: the reviewer desk read "1,250" as 1.25 and an empty box as 0; buyers were shown the amount without the fee, and told to enter a PIN on the manual rail; a cancelled sale's refund left out the fee.
+- Verified: `tsc` clean, `tokens.test.ts` 374 passed, web build green, browser check in both modes at desk and 360px.
+
+## 2026-12-08 · Web: privacy screens, refunds and deletion desks
+
+- `/privacy` (public): the notice, and for a signed-in person agreeing to it, downloading their data, and asking for or cancelling deletion. A quiet reminder shows in the app until they agree.
+- Reviewer desk: refunds to send (under Payments) and deletion requests (under People); a repeated MoMo reference needs a second, explicit tap.
+- Follows the new payment fields (`dueBy`, `overdue`).
+- Verified: `tsc`, `tokens.test.ts` 374 passed, build; the privacy page against the dev server, the reviewer screens against stubbed responses (the desk answers 403 until `ADMIN_USER_IDS` is set).
+
+## 2026-12-08 · Web: fixes from the money and privacy review
+
+The refund sheet keeps the amount it opened with and refuses to record it if the sum owed has changed. The claims desk shows accepted claims by default and says when marking one reviewed releases a driver fee. On the manual rail, a sale record says money is owed back until the refund is recorded as sent. Still saying "refunded" too early: the orders list and the sale page, which need a server field (asked for). Open on the server: deleting an account can remove the number an unsent refund is due to.
+
+## 2026-12-08 · Web: independent inspection screens, unsent refunds
+
+The sale page can ask for an inspector and shows the finding, with the inspector judgement and the measured values in separate blocks. Inspectors have their own page at /inspector, reachable by a login with no farmer, buyer or driver profile. The reviewer desk gained an Inspections tab (send, cancel, add inspectors) and findings in the claim sheet. Orders, sales and lot records say money is owed back, not returned, while a manual-rail refund is unsent. Checked in the browser at 360px with stubbed data; not yet run against a real appointed inspector.

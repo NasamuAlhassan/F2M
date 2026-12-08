@@ -40,6 +40,64 @@ miss the call plays a short "one moment" in the farmer's language and returns
 to the same step (`<Redirect>`), when the clip is usually ready. After two
 misses the text is spoken by the gateway voice.
 
+## The short listing (the default since 2026-12-01)
+
+The owner's decision, after research into voice lines for farmers in languages
+with weak speech recognition: **every answer that decides money is a key
+press**, and the call is four answers long. `VOICE_LISTING_MODE=keypad` (the
+default); `speech` brings back the guided listing described in the next section.
+
+1. **Crop:** a returning farmer hears "Are you selling maize again? For yes,
+   press 1. For another crop, press 2." Otherwise the crop list, three at a
+   time, with the crops this farmer has listed before read first. Someone
+   listing for the first time is told once that the call is answered with the
+   number keys.
+2. **How many:** typed, ended with hash. The unit is named in the question: the
+   one this farmer used last for the crop, or the crop's largest standard unit.
+3. **Price for one unit, in Ghana cedis:** typed; 0 lets buyers make offers. A
+   price more than eight times the usual one, or under an eighth of it, is asked
+   about once ("The usual price is about… Press 1 to keep your price, 2 to type
+   it again"): the old-cedi slip and the extra zero. The farmer's word stands.
+4. **Read-back and 1 to publish.** 2 changes the crop, the number, the price or
+   the unit; 3 cancels.
+
+Not asked: harvest and ready dates (listed as ready now), place (where the
+farmer registered), and **quality**. The listing is saved with
+`quality_declared = false` and screens show "not yet graded"; the grade band on
+the row is a neutral placeholder for matching, and the grade at pickup decides
+the payout as always.
+
+**The voice note.** Once the listing is live the farmer may say it in their own
+words after the beep, or hang up. The recording and what was heard are kept
+with the listing (`voice_listings`) and compared with what was typed, field by
+field. A difference never changes the listing: it marks it for a person to
+listen (`listVoiceNotesToReview`), because the recording is the weaker
+witness. The pairs of recording and typed answer are also the labelled data
+the speech models need to get better.
+
+**How the prompts are written** (from the field studies of voice lines for
+farmers): one question at a time; what to do before which key ("To keep your
+price, press 1"); two or three choices per prompt; an example with each typed
+answer ("For twenty, press 2, then 0, then hash"); and money said as money
+("350 Ghana cedis", never "GHS 350.00", which a voice spells out, and the
+currency word is what guards against old cedis).
+
+A note spoken and followed by a hang-up, with no hash, still counts: the
+gateway sends the recording with its "call ended" notice, and it is heard out
+before the call is closed.
+
+`npm run i18n:check` lists, per language, the phone prompts that certainly
+need a native speaker: missing, still English, English instruction words left
+inside, or a menu whose options are worded the same.
+
+Why not speech: with trained farmers in Gujarat, keypad input completed 74% of
+tasks against 61% for speech at 94% recognition accuracy, and one recognition
+error cut speech completion to 42% (Patel et al., CHI 2009). Published models
+for Akan and Ewe sit near 30% word error. Still to do before farmers hear this
+in their own language: the new prompts (`voice.short.*`) exist in English only,
+and the confirmation prompts need a native speaker's review and, ideally, a
+native speaker's recorded voice.
+
 ## Listing by voice (§5.2)
 
 Reached by calling the listing line, or from USSD "Sell → 8. Speak your listing — we call you back"

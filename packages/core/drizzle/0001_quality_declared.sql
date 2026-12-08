@@ -1,0 +1,1 @@
+ALTER TABLE "f2m"."lots" ADD COLUMN "quality_declared" boolean DEFAULT true NOT NULL;

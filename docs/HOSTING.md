@@ -68,6 +68,7 @@ timers. Tests use an in-memory PGlite. No Docker, no cloud account.
   | `STORAGE_PROVIDER` | `supabase` |
   | `CRON_SECRET` | a long random string (32+ characters) |
   | `CARRIER_WEBHOOK_TOKEN` | another long random string |
+  | `ADMIN_USER_IDS` | the reviewers' Supabase user ids, comma-separated (who decides refused claims) |
   | `I18N_DRAFT_LOCALES_LIVE` | `true` |
   | `PUBLIC_BASE_URL` | leave for now; set in step 4 |
 
@@ -92,6 +93,72 @@ the `media` bucket and the two scheduled jobs.
 minute `select * from net._http_response order by created desc limit 3;` in
 Supabase shows `200` answers from the sweep.
 
+Then ask the server what is working. One call checks the database, the login
+keys, file storage, the sweep, the carrier, the language Space and the model
+hosts, each with a small real request, and says what it found in plain words:
+
+```bash
+curl -H "Authorization: Bearer $CRON_SECRET" https://f2m-server.vercel.app/api/cron/diagnostics
+```
+
+It answers `200` when nothing failed and `503` when something did, so an
+uptime monitor can watch it. `off` in the list means a provider is still the
+mock. Locally, `npm run doctor` prints the same report from `.env` (stop
+`npm run dev` first: the local database opens for one process at a time).
+The server also logs a `[settings]` warning at start for each setting that
+will start but not work.
+
+## Before real farmers use it
+
+The steps above give a working test deployment. These are the settings that
+separate it from a live one. `diagnostics` reports every one of them.
+
+| Setting | Why |
+|---|---|
+| `SIMULATOR_ENABLED=false` | While it is `true`, `/ussd` and `/voice` take anyone's word for which phone is calling, `CARRIER_WEBHOOK_TOKEN` is not checked, and `/api/dev` is open: anyone can move the test clock, decide a claim, or read any phone's SMS. |
+| `ADMIN_USER_IDS` | The only way to decide a refused claim once `/api/dev` is closed is `GET /api/admin/claims` and `POST /api/admin/claims/:id/resolve`, open to a signed-in login whose Supabase user id is on this list. Empty, a disputed order keeps its money held. |
+| `CARRIER_WEBHOOK_TOKEN` on every callback URL | Africa's Talking does not sign its requests. Give it `…/ussd?token=…`, `…/voice/answer?token=…` and `…/voice/events?token=…`. |
+| `PUBLIC_BASE_URL` = the web address | QR codes, voice callbacks and voice clip URLs are built from it. |
+| `NOTIFY_PROVIDER=at`, a live `AT_USERNAME`/`AT_API_KEY`, and `AT_SENDER_ID` | Ghana has no default sender ID. Without an approved one in `AT_SENDER_ID` a live account accepts the request and delivers nothing. |
+| `VOICE_PROVIDER=at` with a live username and `AT_VOICE_NUMBER` | Africa's Talking has no working voice sandbox. |
+| Supabase: new JWT signing keys | The server checks logins against the project's published keys. A project still on the legacy shared secret publishes none, and every signed-in request is refused. |
+| Supabase: "Confirm phone" on once SMS works, or the invite list back on | Signup is open (D-062), so nothing proves a person owns their number: anyone who knows it can open that person's account (`supabase/README.md`). |
+
+Still simulated whatever the settings: **payments**. Holds and payouts run on
+the mock provider; no money moves until a licensed provider is added
+(`docs/COSTS.md` §6). On serverless the mock also forgets its test numbers
+between instances, so the "payment fails" and "payment stuck" test numbers
+only behave on a single always-on server.
+
+## Several instances at once
+
+Serverless means any two requests may run on different instances at the same
+moment. What keeps that safe:
+
+- **One sweep at a time.** The minute sweep and the 20-second fast lane share
+  one lease, a row in `settings` taken in a single statement
+  (`acquireLease`, `jobs/sweep.ts`). Without it both lanes sent the same SMS.
+  A fast lane that finds a sweep going skips its turn (`"ran": false` in the
+  answer); the minute sweep waits up to 20 s for the lease instead, because the
+  two schedules share a beat and a minute sweep that skipped once would skip
+  every time. Each SMS is also claimed (`sending`) before it is sent, and each
+  step of the sweep runs even if an earlier one failed.
+- **A state changes once.** An order or a transport job moves only from the
+  state that was just checked; a payment settles only while still pending; a
+  claim is answered only while still waiting. The second of two simultaneous
+  attempts finds nothing to change and stops, so the ledger is posted once.
+  A payment's own status is written in the same transaction as the ledger
+  lines it causes (`paymentClaim`, `domain/payments.ts`): if that work fails
+  the payment is still pending and the next poll tries again.
+- **Lot history numbers** are handed out under a per-lot lock, so two events
+  for one lot at the same moment each get their own.
+- **The connection limit.** Each instance holds one database connection, and
+  Supabase's session pooler allows as many clients as its pool size (15 on the
+  smallest plan). More than that many busy instances at once and the extra
+  ones wait, then fail. That is the first ceiling a busy pilot would meet;
+  raise the pool size in Supabase's Database settings, or move to a larger
+  compute, before it does.
+
 ## Limits to know
 
 - Vercel's Hobby plan is for **personal, non-commercial** use: fine for the
@@ -99,4 +166,9 @@ Supabase shows `200` answers from the sweep.
 - Supabase Free: 500 MB database, 1 GB files, 5 GB transfer a month. A project
   with no database activity for 7 days pauses; the every-minute sweep keeps it active.
 - Functions on Hobby run up to 300 s; nothing in F2M runs that long.
-- Live updates arrive by polling (every 20–60 s) rather than instantly.
+- Live updates arrive by polling (every 20–60 s) rather than instantly. An
+  unchanged answer costs almost nothing to send: every `GET /api/*` reply
+  carries an `ETag`, and the browser gets a bare `304` when it already has it.
+- A voice clip not yet made is made in the background and kept for the next
+  caller (`waitUntil`); the first caller to hear a new phrase in a language may
+  get "one moment" or the carrier's English voice.

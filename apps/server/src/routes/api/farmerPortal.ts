@@ -18,6 +18,7 @@ import {
   registerLot,
   schema,
   suggestTransport,
+  contractsWithTransportSuggested,
   t,
   markLotSold,
   updateFarmerProfile,
@@ -27,10 +28,12 @@ import {
   listOpenOffersForLot,
   answerClaim,
   getClaim,
+  claimForParty,
   listClaimsForFarmer,
   mediaUrl,
+  getUnitById,
 } from '@ftm/core';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { offerView } from './offers';
@@ -83,6 +86,7 @@ export async function farmerPortalRoutes(app: FastifyInstance): Promise<void> {
             remainingKg: l.remainingKg,
             unitName: unit ? t('en', unit.nameKey) : 'unit',
             declaredBand: l.declaredBand,
+            qualityDeclared: l.qualityDeclared,
             askingPricePerKg: l.askingPricePerKg,
             askingPricePerUnit: l.askingPricePerUnit,
             harvestedAt: l.harvestedAt,
@@ -97,7 +101,28 @@ export async function farmerPortalRoutes(app: FastifyInstance): Promise<void> {
           };
         }));
 
-    const contracts = await Promise.all((await listContractsForFarmer(farmer.id)).map(async (c) => {
+    const farmerContracts = await listContractsForFarmer(farmer.id);
+    const transportSuggested = await contractsWithTransportSuggested(farmerContracts);
+    // What each order has paid her and what is on its way, and the unit it was listed in:
+    // two queries for the whole list, not two per row.
+    const orderIds = farmerContracts.map((c) => c.id);
+    const orderPayouts = orderIds.length
+      ? (await db.select().from(schema.payments).where(and(inArray(schema.payments.contractId, orderIds), eq(schema.payments.direction, 'disbursement')))).filter((pay) => pay.jobId === null)
+      : [];
+    const orderLots = orderIds.length
+      ? await db.select({ id: schema.lots.id, unitId: schema.lots.unitId }).from(schema.lots).where(inArray(schema.lots.id, [...new Set(farmerContracts.map((c) => c.lotId))]))
+      : [];
+    const paidOn = (orderId: string, status: 'successful' | 'pending') =>
+      orderPayouts.filter((pay) => pay.contractId === orderId && pay.status === status).reduce((sum, pay) => sum + pay.amount, 0);
+    const unitOfOrder = (lotId: string) => {
+      const unitId = orderLots.find((l) => l.id === lotId)?.unitId;
+      try {
+        return unitId ? getUnitById(unitId) : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const contracts = await Promise.all(farmerContracts.map(async (c) => {
           const commodity = getCommodityById(c.commodityId);
           const buyer = (await db.select().from(schema.buyers).where(eq(schema.buyers.id, c.buyerId)))[0];
           const terms = contractPriceTerms(c);
@@ -116,6 +141,15 @@ export async function farmerPortalRoutes(app: FastifyInstance): Promise<void> {
             lotId: c.lotId,
             expiresAt: match.expiresAt,
             createdAt: c.createdAt,
+            // The farmer already asked for a driver on this order: no need to offer the button again.
+            transportSuggested: transportSuggested.has(c.id),
+            // One price per grade (what the buyer pays for A, B, C), pesewas per kg.
+            priceTerms: terms,
+            // Pesewas: landed on her phone, and sent but not yet confirmed.
+            paidSoFar: paidOn(c.id, 'successful'),
+            payingNow: paidOn(c.id, 'pending'),
+            unitCode: unitOfOrder(c.lotId)?.code ?? null,
+            kgPerUnit: unitOfOrder(c.lotId)?.kgPerUnit ?? null,
           };
         }));
 
@@ -204,7 +238,7 @@ export async function farmerPortalRoutes(app: FastifyInstance): Promise<void> {
   // Accept/decline an incoming bid — the exact calls USSD "My offers" makes.
   // Phase 3: a buyer's claims on this farmer's orders, and the answer (same move as USSD My lots).
   app.get('/farmer/claims', { preHandler: [app.authFarmer] }, async (req) => ({
-    claims: (await listClaimsForFarmer(req.user.sub)).map(({ contract, ...claim }) => ({ ...claim, lotId: contract.lotId, contractState: contract.state })),
+    claims: (await listClaimsForFarmer(req.user.sub)).map(({ contract, ...claim }) => ({ ...claimForParty(claim), lotId: contract.lotId, contractState: contract.state })),
   }));
 
   app.post('/farmer/claims/:id/answer', { preHandler: [app.authFarmer] }, async (req) => {

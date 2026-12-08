@@ -39,6 +39,8 @@ export interface RegisterLotInput {
   unitCode: string;
   unitQty: number;
   declaredBand: GradeBand;
+  /** False when the farmer was not asked about quality: `declaredBand` is then a placeholder, and screens say "not yet graded". */
+  qualityDeclared?: boolean;
   /** ms epoch; defaults to now. A future date on a storable commodity is a forward listing. */
   readyDate?: number;
   askingPricePerKg?: number; // pesewas
@@ -100,6 +102,7 @@ export async function registerLot(input: RegisterLotInput): Promise<Lot> {
                     unitId: unit.id,
                     unitQty: input.unitQty,
                     declaredBand,
+                    qualityDeclared: input.qualityDeclared ?? true,
                     channel: input.channel ?? 'ussd',
                     readyDate,
                     ...prices,

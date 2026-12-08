@@ -201,7 +201,7 @@ describe('public trace (M24, D-033)', () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.lot.lotCode).toBe(lot.lotCode);
-    expect(body.farmer.name).toBe('Trace Farmer');
+    expect(body.farmer.name).toBe('Trace F.'); // first name + initial: no full names on a public page
     expect(body.farmer.phone).toBeUndefined();
     const types = body.events.map((e: { type: string }) => e.type);
     expect(types).toEqual(expect.arrayContaining(['LOT_REGISTERED', 'MATCHED', 'CONTRACT_ACCEPTED'])); // registered, bid on, agreed

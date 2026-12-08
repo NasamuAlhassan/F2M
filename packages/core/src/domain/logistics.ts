@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, lt } from 'drizzle-orm';
+import type { PaymentClaim } from './payments';
 import { config } from '../config';
 import { db } from '../db/client';
 import {
@@ -15,6 +16,8 @@ import {
   type DeliveryJobOffer,
   type Payment,
   type VehicleClass,
+  lotEvents,
+  type Contract,
 } from '../db/schema';
 import { t } from '../i18n';
 import { getPaymentProvider } from '../providers/payment/index';
@@ -22,7 +25,7 @@ import { transitionContract } from '../state/contractMachine';
 import { transitionJob } from '../state/deliveryJobMachine';
 import { queueBuyerNotification } from './buyerNotifications';
 import { driverRouteRegions, getDriverById, getVehicleClass, listVehicleClasses } from './drivers';
-import { DomainError, notFound } from './errors';
+import { DomainError, eachOnItsOwn, notFound } from './errors';
 import { getFarmerById } from './farmers';
 import { generateJobCode } from './ids';
 import { haversineKm, resolvePoint, type GeoPoint } from './geo';
@@ -426,15 +429,18 @@ export async function initiateJobHold(jobId: string): Promise<Payment> {
       note: `FTM transport ${job.jobCode}`,
     });
     if (result.status === 'failed') {
-      (await db.update(payments)
+      // Only while still pending, and only then is it ours to follow up: the poll may have settled it already.
+      const failed = (await db.update(payments)
                 .set({ status: 'failed', raw: JSON.stringify(result.raw ?? null), updatedAt: Date.now() })
-                .where(eq(payments.id, payment.id)));
-      await handleJobFundingFailure(job.id);
+                .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending')))
+                .returning({ id: payments.id }));
+      if (failed.length > 0) await handleJobFundingFailure(job.id);
     }
   } catch (err) {
+    // A note on a payment still pending only: one already settled keeps the provider's own answer.
     (await db.update(payments)
             .set({ raw: JSON.stringify({ initiateError: String(err) }), updatedAt: Date.now() })
-            .where(eq(payments.id, payment.id)));
+            .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending'))));
   }
   return payment;
 }
@@ -612,40 +618,78 @@ export async function initiateJobRelease(jobId: string): Promise<Payment> {
     if (result.status === 'failed') {
       (await db.update(payments)
                 .set({ status: 'failed', raw: JSON.stringify(result.raw ?? null), updatedAt: Date.now() })
-                .where(eq(payments.id, payment.id)));
+                .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending'))));
     }
   } catch (err) {
+    // A note on a payment still pending only: one already settled keeps the provider's own answer.
     (await db.update(payments)
             .set({ raw: JSON.stringify({ initiateError: String(err) }), updatedAt: Date.now() })
-            .where(eq(payments.id, payment.id)));
+            .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending'))));
   }
   return payment;
 }
 
-/** Payment-status resolution for job payments — called from pollPaymentsOnce. */
-export async function resolveJobPayment(payment: Payment, status: 'successful' | 'failed'): Promise<void> {
+/**
+ * Payment-status resolution for job payments — called from pollPaymentsOnce.
+ * `claim` writes the payment's own status (payments.ts): inside the job's
+ * transition when the outcome moves money in the ledger, so the two land
+ * together; on its own when there is nothing to post.
+ */
+export async function resolveJobPayment(payment: Payment, status: 'successful' | 'failed', claim: PaymentClaim): Promise<void> {
   if (!payment.jobId) return;
   const job = await getJob(payment.jobId);
 
   if (payment.direction === 'collection') {
-    if (status === 'successful' && job.state === 'ASSIGNED') {
-      await transitionJob(job.id, 'FUNDS_HELD', { type: 'system' }, {
-                payload: { paymentId: payment.id, amount: payment.amount },
-                also: async (tx) => {
-                  await postJournal(
-                                tx,
-                                job.contractId,
-                                [
-                                  { account: ACCOUNTS.external, debit: job.quoteAmount, memoKey: 'ledger.transportHold' },
-                                  { account: ACCOUNTS.escrowJob(job.id), credit: job.quoteAmount, memoKey: 'ledger.transportHold' },
-                                ],
-                                job.id,
-                              );
-                },
-              });
-    } else if (status === 'failed') {
-      await handleJobFundingFailure(job.id);
+    // Waiting for this money: ASSIGNED, or FUNDING_FAILED (between a failed hold and its retry).
+    // A hold that lands then is the fee the job needs, whichever attempt it came from.
+    if (status === 'successful' && (job.state === 'ASSIGNED' || job.state === 'FUNDING_FAILED')) {
+      await db.transaction(async () => {
+        if (job.state === 'FUNDING_FAILED') await transitionJob(job.id, 'ASSIGNED', { type: 'system' });
+        await transitionJob(job.id, 'FUNDS_HELD', { type: 'system' }, {
+                  payload: { paymentId: payment.id, amount: payment.amount },
+                  also: async (tx) => {
+                    await claim(tx);
+                    await postJournal(
+                                  tx,
+                                  job.contractId,
+                                  [
+                                    { account: ACCOUNTS.external, debit: job.quoteAmount, memoKey: 'ledger.transportHold' },
+                                    { account: ACCOUNTS.escrowJob(job.id), credit: job.quoteAmount, memoKey: 'ledger.transportHold' },
+                                  ],
+                                  job.id,
+                                );
+                  },
+                });
+      });
+      return;
     }
+    if (status === 'failed') {
+      await claim(db);
+      await handleJobFundingFailure(job.id);
+      return;
+    }
+    // The buyer was charged the fee, and the job is not waiting for it: cancelled, or already
+    // funded by an earlier hold. Received, and owed back to the buyer, in one step with the
+    // payment's status (the same rule as an order's hold, paymentFlow.ts).
+    await db.transaction(async (tx) => {
+      await claim(tx);
+      await postJournal(tx, job.contractId, [
+        { account: ACCOUNTS.external, debit: payment.amount, memoKey: 'ledger.transportHold' },
+        { account: ACCOUNTS.escrowJob(job.id), credit: payment.amount, memoKey: 'ledger.transportHold' },
+      ], job.id);
+      await postJournal(tx, job.contractId, [
+        { account: ACCOUNTS.escrowJob(job.id), debit: payment.amount, memoKey: 'ledger.transportRefund' },
+        { account: ACCOUNTS.buyerRefunds(job.buyerId), credit: payment.amount, memoKey: 'ledger.transportRefund' },
+      ], job.id);
+      await appendLotEvent(tx, { lotId: job.lotId, type: 'REFUNDED', actorType: 'system', payload: { contractId: job.contractId, jobId: job.id, paymentId: payment.id, amount: payment.amount, reason: 'hold_after_close' } });
+    });
+    await queueBuyerNotification({
+      buyerId: job.buyerId,
+      templateKey: 'notif.lateFeeRefunded',
+      params: { amount: formatGhs(payment.amount), jobCode: job.jobCode },
+      contractId: job.contractId,
+      jobId: job.id,
+    });
     return;
   }
 
@@ -653,6 +697,7 @@ export async function resolveJobPayment(payment: Payment, status: 'successful' |
     await transitionJob(job.id, 'PAID', { type: 'system' }, {
             payload: { paymentId: payment.id, amount: job.quoteAmount },
             also: async (tx) => {
+              await claim(tx);
               await postJournal(
                           tx,
                           job.contractId,
@@ -681,7 +726,69 @@ export async function resolveJobPayment(payment: Payment, status: 'successful' |
                 jobId: job.id,
               });
     }
+    return;
   }
+  // A payout that failed (initiateJobRelease sends it again), or one with nothing left to post.
+  await claim(db);
+}
+
+/**
+ * Pick a failed fee hold's follow-up up where it stopped: the same rule as an
+ * order's (paymentFlow.ts). An attempt is counted only for a failure not yet
+ * counted; one already counted gets just the step that was to follow it.
+ */
+async function resumeJobFundingFailure(job: DeliveryJob, failedHolds: number): Promise<void> {
+  if (failedHolds > job.fundingAttempts) return handleJobFundingFailure(job.id);
+  if (job.fundingAttempts < MAX_JOB_FUNDING_ATTEMPTS) {
+    if (job.state === 'FUNDING_FAILED') await transitionJob(job.id, 'ASSIGNED', { type: 'system' });
+    await initiateJobHold(job.id);
+  } else {
+    if (job.state === 'ASSIGNED') await transitionJob(job.id, 'FUNDING_FAILED', { type: 'system' });
+    await transitionJob(job.id, 'CANCELLED', { type: 'system' }, { payload: { reason: 'funding_failed' } });
+    await notifyDriverCancelled(job.id);
+  }
+}
+
+/** How long a job's funding may sit with nothing in flight before the sweep picks it up again. */
+const STUCK_FUNDING_MS = 2 * 60_000;
+
+/**
+ * Sweep: a transport job whose fee hold failed, or was never started, with
+ * nothing on its way. That happens when the server handling the failure stopped
+ * before its follow-up (try once more, or cancel the job) ran. Left alone the
+ * job would wait at "securing transport" for ever, the driver with it.
+ */
+export async function recoverStuckJobFunding(now = Date.now()): Promise<number> {
+  let recovered = 0;
+  const items = eachOnItsOwn();
+  for (const job of (await db.select().from(deliveryJobs).where(inArray(deliveryJobs.state, ['ASSIGNED', 'FUNDING_FAILED'])))) {
+    await items.run(async () => {
+      // The produce order died: its transport is cancelled (cancelStaleJobs), never charged again.
+      const order = (await db.select({ state: contracts.state }).from(contracts).where(eq(contracts.id, job.contractId)))[0];
+      if (order?.state === 'CANCELLED' || order?.state === 'CANCELLED_REFUNDED') return;
+      const holds = (await db
+          .select()
+          .from(payments)
+          .where(and(eq(payments.jobId, job.id), eq(payments.direction, 'collection')))
+          .orderBy(desc(payments.createdAt)));
+      if (holds.some((p) => p.status === 'pending')) return;
+      const latest = holds[0];
+      if (!latest) {
+        // Assigned, and the hold was never started.
+        if (job.state === 'ASSIGNED' && job.assignedAt !== null && now - job.assignedAt > STUCK_FUNDING_MS) {
+          await initiateJobHold(job.id);
+          recovered += 1;
+        }
+        return;
+      }
+      if (latest.status === 'failed' && now - latest.updatedAt > STUCK_FUNDING_MS) {
+        await resumeJobFundingFailure(job, holds.filter((p) => p.status === 'failed').length);
+        recovered += 1;
+      }
+    }, { stillDue: async () => (await getJob(job.id)).state === job.state });
+  }
+  items.done();
+  return recovered;
 }
 
 /** Sweep: cancel jobs whose produce contract died; refund the fee if it was held. */
@@ -719,7 +826,8 @@ export async function cancelStaleJobs(now = Date.now()): Promise<number> {
     } else if (job.state === 'REQUESTED' || job.state === 'NO_DRIVER' || job.state === 'ASSIGNED') {
       await transitionJob(job.id, 'CANCELLED', { type: 'system' }, { payload: { reason: 'contract_dead' } });
     } else {
-      continue; // FUNDING_FAILED resolves through its own retry/cancel path
+      // FUNDING_FAILED: nothing is held and nothing should be retried.
+      await transitionJob(job.id, 'CANCELLED', { type: 'system' }, { payload: { reason: 'contract_dead' } });
     }
     await notifyDriverCancelled(job.id);
   }
@@ -777,6 +885,55 @@ export async function listAvailableDrivers(): Promise<Array<{
 }
 
 /**
+ * A job the farmer's ask is still riding on. "No driver" is not one: the search came to
+ * nothing, and a farmer left waiting must be able to ask again (the buyer is told, and can
+ * look for a driver again or collect it themselves).
+ */
+const ASK_STILL_LIVE = LIVE_JOB_STATES.filter((state) => state !== 'NO_DRIVER') as readonly string[];
+
+/** An ask the buyer has not acted on is taken as waiting for this long; after it the farmer may ask again. */
+const SUGGESTION_WAITS_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Which of these orders have a transport request from the farmer still in play
+ * (D-037), so a screen does not offer "ask for transport" again after every
+ * refresh, and does offer it again when asking came to nothing. True when:
+ *  - the farmer asked within the last day and no transport job has been made
+ *    since (the buyer has not answered yet), or
+ *  - the job made after the ask is still alive (not cancelled, not "no driver").
+ * From the lot's own history: a TRANSPORT_SUGGESTED event naming the order, or
+ * (events written before they carried the order's id) one on its lot made
+ * after the order was.
+ */
+export async function contractsWithTransportSuggested(orders: Array<Pick<Contract, 'id' | 'lotId' | 'createdAt'>>, now = Date.now()): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (orders.length === 0) return out;
+  const events = (await db
+      .select()
+      .from(lotEvents)
+      .where(and(eq(lotEvents.type, 'TRANSPORT_SUGGESTED'), inArray(lotEvents.lotId, [...new Set(orders.map((o) => o.lotId))]))));
+  const askedAt = new Map<string, number>(); // order → the latest ask
+  for (const ev of events) {
+    let about: string | undefined;
+    try {
+      about = ev.payload ? (JSON.parse(ev.payload) as { contractId?: string }).contractId : undefined;
+    } catch {
+      about = undefined;
+    }
+    for (const o of orders) {
+      if (about ? about === o.id : ev.lotId === o.lotId && ev.createdAt >= o.createdAt) askedAt.set(o.id, Math.max(askedAt.get(o.id) ?? 0, ev.createdAt));
+    }
+  }
+  if (askedAt.size === 0) return out;
+  const jobs = (await db.select().from(deliveryJobs).where(inArray(deliveryJobs.contractId, [...askedAt.keys()])));
+  for (const [orderId, asked] of askedAt) {
+    const since = jobs.filter((j) => j.contractId === orderId && j.createdAt >= asked).sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (since ? ASK_STILL_LIVE.includes(since.state) : now - asked < SUGGESTION_WAITS_MS) out.add(orderId);
+  }
+  return out;
+}
+
+/**
  * Seller-arranged delivery (D-037): the FARMER asks for a driver; nothing moves
  * until the buyer approves and funds it. A trace event + a buyer alert with the
  * cheapest quote — no schema, no money.
@@ -789,7 +946,7 @@ export async function suggestTransport(contractId: string, farmerId: string): Pr
     throw new DomainError('Delivery can be arranged once the buyer hold is secured', 'INVALID_STATE', 409);
   }
   const existing = await getJobForContract(contractId);
-  if (existing && (LIVE_JOB_STATES as readonly string[]).includes(existing.state)) {
+  if (existing && ASK_STILL_LIVE.includes(existing.state)) {
     throw new DomainError('A transport job already exists for this contract', 'JOB_EXISTS', 409);
   }
 
@@ -802,9 +959,10 @@ export async function suggestTransport(contractId: string, farmerId: string): Pr
                 type: 'TRANSPORT_SUGGESTED',
                 actorType: 'farmer',
                 actorId: farmerId,
+                // contractId: a lot can be sold in parts, so the event says which order it is about.
                 payload: cheapest
-                  ? { vehicleClass: cheapest.vehicleClass.code, distanceKm: cheapest.distanceKm, quoteAmount: cheapest.quoteAmount }
-                  : {},
+                  ? { contractId, vehicleClass: cheapest.vehicleClass.code, distanceKm: cheapest.distanceKm, quoteAmount: cheapest.quoteAmount }
+                  : { contractId },
               });
       });
   await queueBuyerNotification({

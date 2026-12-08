@@ -14,11 +14,13 @@
     "dev": "concurrently -n server,web -c blue,green \"npm run dev -w @ftm/server\" \"npm run dev -w @ftm/web\"",
     "db:reset": "npm run db:reset -w @ftm/core",
     "db:inspect": "npm run db:inspect -w @ftm/core",
+    "doctor": "npm run doctor -w @ftm/core",
     "demo": "npm run demo -w @ftm/server",
     "test": "vitest run",
     "check": "tsc --noEmit -p packages/core && tsc --noEmit -p apps/server && tsc --noEmit -p apps/web",
     "i18n:draft": "npm run i18n:draft -w @ftm/core",
-    "i18n:extract": "npm run i18n:extract -w @ftm/core"
+    "i18n:extract": "npm run i18n:extract -w @ftm/core",
+    "i18n:check": "npm run i18n:check -w @ftm/core --"
   },
   "devDependencies": {
     "@types/node": "^26.2.0",

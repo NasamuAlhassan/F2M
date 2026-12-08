@@ -1,4 +1,6 @@
 import {
+  reputationMap,
+  verificationMap,
   acceptJob,
   confirmJobDelivery,
   confirmJobPickup,
@@ -8,8 +10,13 @@ import {
   declineJob,
   DomainError,
   driverRouteRegions,
+  getBuyerById,
   getContract,
+  getDemand,
   getDriverById,
+  getFarmerById,
+  getLot,
+  getRegion,
   getJobForContract,
   jobSummary,
   listAvailableDrivers,
@@ -37,9 +44,41 @@ const profileSchema = z.object({
   locale: z.string().optional(), // SMS + call language (D-040)
 });
 
-async function jobView(job: DeliveryJob) {
+// States in which a driver is carrying (or about to collect) this load.
+const WORKING_STATES = new Set<DeliveryJob['state']>(['ASSIGNED', 'FUNDS_HELD', 'PICKED_UP', 'ARRIVED']);
+
+/**
+ * Where the load starts and ends, in words a driver can judge an offer by.
+ * District, region and community are fine on an offer the driver has not
+ * taken; the landmark ("behind the Methodist school") finds one farmer's
+ * gate, so only the driver the job is assigned to sees it, and only while
+ * the job is live.
+ */
+async function jobPlaces(job: DeliveryJob, viewerDriverId?: string) {
+  const lot = await getLot(job.lotId).catch(() => undefined);
+  const farmer = lot ? await getFarmerById(lot.farmerId) : undefined;
+  const contract = await getContract(job.contractId).catch(() => undefined);
+  const demand = contract?.demandId ? await getDemand(contract.demandId).catch(() => undefined) : undefined;
+  const buyer = !demand && contract ? await getBuyerById(contract.buyerId) : undefined;
+  const regionName = (code: string | null | undefined) => (code ? t('en', getRegion(code).nameKey) : null);
+  const assignedToViewer = Boolean(viewerDriverId && job.driverId === viewerDriverId && WORKING_STATES.has(job.state));
+  return {
+    pickup: lot
+      ? {
+          regionName: regionName(lot.regionCode),
+          district: farmer?.district ?? null,
+          community: lot.community ?? null,
+          landmark: assignedToViewer ? (lot.landmark ?? null) : null,
+        }
+      : null,
+    dropoff: { regionName: regionName(demand?.regionCode ?? buyer?.regionCode) },
+  };
+}
+
+async function jobView(job: DeliveryJob, viewerDriverId?: string) {
   const driver = job.driverId ? await getDriverById(job.driverId) : undefined;
   const { commodityCode, quantityKg } = await jobSummary(job);
+  const places = await jobPlaces(job, viewerDriverId);
   return {
     id: job.id,
     jobCode: job.jobCode,
@@ -58,6 +97,8 @@ async function jobView(job: DeliveryJob) {
     deliveredAt: job.deliveredAt,
     paidAt: job.paidAt,
     createdAt: job.createdAt,
+    pickup: places.pickup,
+    dropoff: places.dropoff,
   };
 }
 
@@ -92,11 +133,16 @@ export async function logisticsRoutes(app: FastifyInstance): Promise<void> {
   // sellers — call to inquire, or hire directly on a funded contract.
   app.get('/drivers/available', { preHandler: [app.authBuyerOrFarmer] }, async () => {
     const classes = new Map((await listVehicleClasses()).map((v) => [v.code, v]));
+    const available = await listAvailableDrivers();
+    const standing = await verificationMap('driver', available.map((d) => d.id));
+    const reputation = await reputationMap('driver', available.map((d) => d.id));
     return {
-      drivers: (await listAvailableDrivers()).map((d) => {
+      drivers: available.map((d) => {
         const vc = classes.get(d.vehicleClassCode);
         return {
           ...d,
+          verification: standing.get(d.id),
+          rating: reputation.get(d.id),
           vehicleClassName: vc ? t('en', vc.nameKey) : d.vehicleClassCode,
           capacityKg: vc?.capacityKg ?? 0,
         };
@@ -130,12 +176,12 @@ export async function logisticsRoutes(app: FastifyInstance): Promise<void> {
       offers: await Promise.all((await listOffersForDriver(driverId)).map(async (o) => ({
                 jobId: o.jobId,
                 expiresAt: o.expiresAt,
-                ...await jobView(o.job),
+                ...await jobView(o.job, driverId),
               }))),
       // Read-only queue behind the sequential dispatcher (D-023) — the board's
       // "open requests" section.
-      openRequests: await Promise.all((await listOpenRequestsForDriver(driverId)).map(jobView)),
-      jobs: await Promise.all((await listJobsForDriver(driverId)).map(jobView)),
+      openRequests: await Promise.all((await listOpenRequestsForDriver(driverId)).map((j) => jobView(j, driverId))),
+      jobs: await Promise.all((await listJobsForDriver(driverId)).map((j) => jobView(j, driverId))),
     };
   });
 
@@ -174,7 +220,7 @@ export async function logisticsRoutes(app: FastifyInstance): Promise<void> {
   app.post('/jobs/:id/accept', { preHandler: [app.authDriver] }, async (req) => {
     const { id } = req.params as { id: string };
     const job = await acceptJob(id, req.user.sub);
-    return { job: await jobView(job) };
+    return { job: await jobView(job, req.user.sub) };
   });
 
   app.post('/jobs/:id/decline', { preHandler: [app.authDriver] }, async (req) => {
@@ -186,20 +232,20 @@ export async function logisticsRoutes(app: FastifyInstance): Promise<void> {
   app.post('/jobs/:id/pickup', { preHandler: [app.authDriver] }, async (req) => {
     const { id } = req.params as { id: string };
     const job = await confirmJobPickup(id, req.user.sub);
-    return { job: await jobView(job) };
+    return { job: await jobView(job, req.user.sub) };
   });
 
   // Phase 3 (vision §10.4): the driver's other milestones.
   app.post('/jobs/:id/at-pickup', { preHandler: [app.authDriver] }, async (req) => {
     const { id } = req.params as { id: string };
-    return { job: await jobView(await driverAtPickup(id, req.user.sub)) };
+    return { job: await jobView(await driverAtPickup(id, req.user.sub), req.user.sub) };
   });
   app.post('/jobs/:id/departed', { preHandler: [app.authDriver] }, async (req) => {
     const { id } = req.params as { id: string };
-    return { job: await jobView(await driverDeparted(id, req.user.sub)) };
+    return { job: await jobView(await driverDeparted(id, req.user.sub), req.user.sub) };
   });
   app.post('/jobs/:id/arrived', { preHandler: [app.authDriver] }, async (req) => {
     const { id } = req.params as { id: string };
-    return { job: await jobView(await driverArrived(id, req.user.sub)) };
+    return { job: await jobView(await driverArrived(id, req.user.sub), req.user.sub) };
   });
 }

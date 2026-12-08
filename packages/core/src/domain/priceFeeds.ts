@@ -181,12 +181,12 @@ export async function importWfpCsv(csv: string): Promise<ImportResult> {
 /** Download WFP's Ghana file from HDX (CC BY-IGO) and import it. */
 export async function fetchAndImportWfp(): Promise<ImportResult> {
   const headers = { 'User-Agent': 'F2M-price-import' };
-  const meta = (await (await fetch(HDX_PACKAGE, { headers })).json()) as {
+  const meta = (await (await fetch(HDX_PACKAGE, { headers, signal: AbortSignal.timeout(15_000) })).json()) as {
     result?: { resources?: Array<{ format?: string; url?: string; name?: string }> };
   };
   const resource = meta.result?.resources?.find((r) => /csv/i.test(r.format ?? '') && /food prices/i.test(r.name ?? ''));
   if (!resource?.url) throw new Error('HDX has no Ghana food-price CSV listed');
-  const res = await fetch(resource.url, { headers });
+  const res = await fetch(resource.url, { headers, signal: AbortSignal.timeout(30_000) });
   if (!res.ok) throw new Error(`HDX download failed: ${res.status}`);
   return importWfpCsv(await res.text());
 }
@@ -283,6 +283,7 @@ export async function refreshPriceFeeds(now = Date.now()): Promise<{ feedAccepte
       await setSetting(LAST_FEED_PULL, String(now));
       const res = await fetch(config.PRICE_FEED_URL, {
         headers: config.PRICE_FEED_TOKEN ? { Authorization: `Bearer ${config.PRICE_FEED_TOKEN}` } : {},
+        signal: AbortSignal.timeout(15_000), // a feed that hangs must not hold the sweep
       });
       if (!res.ok) throw new Error(`price feed answered ${res.status}`);
       feedAccepted = (await ingestFeed(await res.json())).accepted;

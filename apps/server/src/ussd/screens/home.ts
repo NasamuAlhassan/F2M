@@ -36,7 +36,7 @@ export const home: UssdScreen = {
         ctx.data.pricesPage = 0;
         return { next: 'prices_commodity' };
       case '6':
-        return { end: [{ key: 'ussd.help' }] };
+        return { next: 'help' };
       case '7':
         return { next: 'lang_settings' };
       case '8':

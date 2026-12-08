@@ -58,6 +58,21 @@ export interface MatchRow {
   contractState: string | null;
 }
 
+export interface ContractSettlement {
+  total: number;
+  advance: number;
+  paidToFarmer: number;
+  onTheWay: number;
+  stillHeld: number;
+  deduction: number;
+  receiptDueAt: number | null;
+  deliveredAt: number | null;
+  receivedAt: number | null;
+  /** F2M's service fee on this order (0 unless the pilot charges one) and what the buyer pays in all. */
+  platformFee?: number | null;
+  buyerPays?: number | null;
+}
+
 export interface ContractDetail {
   contract: {
     id: string;
@@ -75,10 +90,14 @@ export interface ContractDetail {
     gradedAt: number | null;
     settledAt: number | null;
     lotId: string;
+    deliveredAt?: number | null;
+    receivedAt?: number | null;
+    agreedTotal?: number | null;
+    deductionAmount?: number | null;
   };
   match: { score: number; expiresAt: number | null; breakdown: MatchRow['breakdown'] };
   lot: { id: string; lotCode: string; quantityKg: number; declaredBand: string; status: string };
-  farmer: { id: string; name: string; phone: string; regionCode: string; district: string | null } | null;
+  farmer: { id: string; name: string; phone: string; regionCode: string; district: string | null; regionName?: string } | null;
   commodity: { code: string; name: string };
   payments: Array<{
     id: string;
@@ -91,7 +110,15 @@ export interface ContractDetail {
     providerRef: string;
     jobId: string | null;
     createdAt: number;
+    kind?: 'advance' | 'balance' | null;
+    /** A real network name, once a live provider records one. */
+    network?: string | null;
   }>;
+  /** Where the money stands, in pesewas; newer servers only. */
+  settlement?: ContractSettlement;
+  /** How to pay on the manual rail while a hold is waiting; empty otherwise. */
+  payInstructions?: PayInstruction[];
+  claims?: Array<{ id: string; createdAt: number; status?: string }>;
   ledger: Array<{ id: string; journalId: string; account: string; debit: number; credit: number; memoKey: string | null }>;
   photos: Array<{ id: string; url: string; createdAt: number }>;
   gradings: Array<{
@@ -132,6 +159,8 @@ export interface FarmerDashboard {
   stats: { activeListings: number; matchedContracts: number; totalEarned: number };
   offers: FarmerContractRow[];
   contracts: FarmerContractRow[];
+  /** The negotiations on this farmer's lots (newer servers). */
+  offerThreads?: OfferThread[];
   lots: Array<{
     id: string;
     lotCode: string;
@@ -142,6 +171,7 @@ export interface FarmerDashboard {
     unitName: string;
     declaredBand: string;
     askingPricePerKg: number | null;
+    askingPricePerUnit?: number | null;
     status: string;
     channel: 'web' | 'ussd' | 'ivr';
     photoUrl: string | null;
@@ -174,9 +204,17 @@ export interface FarmerContractRow {
   lotId: string;
   expiresAt: number | null;
   createdAt: number;
+  /** One price per grade, once the server sends it; until then the best-grade price stands alone. */
+  priceTerms?: Partial<PriceTerms> | null;
+  /** What of this sale has reached the farmer's MoMo. */
+  paidSoFar?: number;
+  /** What is on its way to the farmer's MoMo (not sent yet). */
+  payingNow?: number;
 }
 
 export interface ContractListRow {
+  /** Manual rail: pesewas booked back to the buyer and not yet sent. 0 otherwise. */
+  refundOwed?: number;
   id: string;
   state: string;
   quantityKg: number;
@@ -187,6 +225,18 @@ export interface ContractListRow {
   farmerName: string | null;
   finalGrade: string | null;
   createdAt: number;
+  /** The contract row is spread into each list row, so these always come. */
+  holdAmount: number;
+  finalAmount: number | null;
+  priceTerms: PriceTerms;
+  agreedTotal?: number | null;
+  deductionAmount?: number | null;
+  /** Set when the farmer's advance lands (at grading): that much has left the hold. */
+  advanceAmount?: number | null;
+  /** F2M's fee on the sale, which a cancelled sale returns with the rest. */
+  platformFee?: number | null;
+  /** Set once the produce is delivered: the buyer's window to confirm or report a problem. */
+  receiptDueAt?: number | null;
 }
 
 export interface PublicTrace {
@@ -222,6 +272,13 @@ export interface JobView {
   commodityCode: string;
   quantityKg: number;
   driver: { name: string; phone: string } | null;
+  /**
+   * Where the load is collected and where it goes (logistics.ts jobView). Any part may be
+   * null. `landmark` ("behind the Methodist school") is non-null only for the driver the
+   * job is assigned to while it is live; never show a missing one as "unknown place".
+   */
+  pickup?: JobPickupPlace | null;
+  dropoff?: { regionName: string | null } | null;
   assignedAt: number | null;
   pickedUpAt: number | null;
   deliveredAt: number | null;
@@ -248,6 +305,9 @@ export interface MarketLot {
   priceSource: 'asking' | 'market' | null;
   fairPrice: boolean;
   farmerName: string | null;
+  /** What F2M has checked about the seller; null or 'unverified' shows nothing. */
+  farmerVerification?: Verification | null;
+  farmerRating?: Rating | null;
   channel: 'web' | 'ussd' | 'ivr';
   photoUrl: string | null;
   farmerPhone: string | null;
@@ -257,6 +317,15 @@ export interface MarketLot {
   distanceKm: number;
   readyDate: number;
   createdAt: number;
+  /** The farmer's own price per unit (null when they left it to the market). */
+  askingPricePerUnit?: number | null;
+  /** This buyer's live offer on the lot, if any. */
+  myOffer?: { id: string; status: string; turn: string | null } | null;
+  /** How many offer threads are open on the lot. */
+  openBids?: number;
+  community?: string | null;
+  landmark?: string | null;
+  expiresAt?: number | null;
 }
 
 export interface AvailableDriver {
@@ -269,6 +338,8 @@ export interface AvailableDriver {
   capacityKg: number;
   routeRegions: string[];
   busy: boolean;
+  verification?: Verification | null;
+  rating?: Rating | null;
 }
 
 export interface TransportQuoteView {
@@ -281,6 +352,340 @@ export interface TransportQuoteView {
   quoteAmount: number;
 }
 
+/**
+ * One negotiation thread between a buyer and a farmer about one listing, as
+ * the server's describeOffer (packages/core/src/domain/offers.ts) draws it.
+ * Prices are integer pesewas per unit of the listing (a bag, a crate).
+ */
+export type OfferParty = 'buyer' | 'farmer';
+export interface OfferThread {
+  id: string;
+  status: 'open' | 'accepted' | 'rejected' | 'withdrawn' | 'expired';
+  /** Who must act next; null once the thread is closed. */
+  turn: OfferParty | null;
+  lot: {
+    id: string;
+    lotCode: string;
+    commodityCode: string;
+    commodityName: string;
+    unitCode: string;
+    unitName: string;
+    kgPerUnit: number;
+    askingPricePerUnit: number | null;
+    unitsAvailable: number;
+    declaredBand: string;
+    community: string | null;
+    regionName: string;
+    photoUrl: string | null;
+  };
+  buyer: { id: string; name: string; company: string | null };
+  farmer: { id: string; name: string; regionName: string };
+  requestId: string | null;
+  current: { units: number; pricePerUnit: number; total: number; by: OfferParty; at: number };
+  expiresAt: number | null;
+  contractId: string | null;
+  history: Array<{
+    by: OfferParty | 'system';
+    action: 'bid' | 'counter' | 'accept' | 'reject' | 'withdraw' | 'expire';
+    units: number | null;
+    pricePerUnit: number | null;
+    total: number | null;
+    /** The price before this move (counters only), so a screen can say "up GHS 20". */
+    previousPricePerUnit: number | null;
+    channel: 'web' | 'ussd' | 'ivr' | 'system';
+    at: number;
+  }>;
+  createdAt: number;
+}
+
+/**
+ * What F2M has checked about a person (same shape on farmers, buyers and drivers). `meaning` is
+ * plain words including what the checks do NOT guarantee; show it with the badge. Everyone is
+ * 'unverified' until a reviewer acts; `at` is when the latest standing was set.
+ */
+export type VerificationCheck = 'phone' | 'identity' | 'momo_name' | 'location' | 'references';
+export type VerificationLevel = 'unverified' | 'partly' | 'verified';
+export interface Verification {
+  level: VerificationLevel;
+  checks: VerificationCheck[];
+  meaning: string;
+  at: number | null;
+}
+
+/** A person's reputation. `average` is null until there are three ratings: never show a lone score. */
+export interface Rating {
+  average: number | null;
+  count: number;
+}
+export type RatingParty = 'farmer' | 'buyer' | 'driver';
+/** On GET /api/deals/:id for the signed-in person. `canRate` is empty until the order is received. */
+export interface DealRatings {
+  given: Array<{ about: RatingParty; stars: number; comment: string | null; at: number }>;
+  canRate: Array<{ about: RatingParty; name: string }>;
+}
+
+/**
+ * A support case: a person telling F2M something went wrong (/api/cases, apps/server). It never
+ * moves money; a delivery money dispute is the order claim on the sale page.
+ */
+export type CaseCategory = 'payment' | 'quality' | 'delivery' | 'fraud' | 'cancellation' | 'other';
+export type CaseStatus = 'open' | 'in_review' | 'escalated' | 'resolved';
+export interface SupportCase {
+  id: string;
+  /** What the person quotes when they call, like F2M-C-7KQ4M. */
+  reference: string;
+  category: CaseCategory;
+  status: CaseStatus;
+  contractId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+/** The reporter's view of the story: private reviewer notes and names never appear. */
+export interface SupportCaseEvent {
+  at: number;
+  from: 'you' | 'f2m';
+  kind: 'opened' | 'note' | 'status';
+  text: string | null;
+  status: CaseStatus | null;
+}
+export interface AdminCase {
+  id: string;
+  reference: string;
+  reporterKind: 'farmer' | 'buyer' | 'driver';
+  reporterId: string;
+  category: CaseCategory;
+  contractId: string | null;
+  channel: 'web' | 'ussd';
+  status: CaseStatus;
+  assignee: string | null;
+  createdAt: number;
+  updatedAt: number;
+  overdue: boolean;
+  reporter: { name: string; phone: string | null } | null;
+  order: { id: string; state: string; commodity: string; quantityKg: number } | null;
+}
+export interface AdminCaseEvent {
+  id: string;
+  /** 'reporter', or 'admin:233…'. */
+  actor: string;
+  kind: string;
+  text: string | null;
+  toStatus: CaseStatus | null;
+  visibleToReporter: boolean;
+  createdAt: number;
+}
+
+/**
+ * Independent inspection. Weight and moisture are only ever what was measured;
+ * the grade and observations are what the inspector judged. Keep the two apart on screen.
+ */
+export type InspectionBand = 'A' | 'B' | 'C' | 'REJECT';
+export type InspectionStatus = 'requested' | 'assigned' | 'done' | 'cancelled';
+export interface InspectionFinding {
+  gradeBand: InspectionBand;
+  measuredKg: number | null;
+  moisturePercent: number | null;
+  sampleNote: string | null;
+  observations: string;
+}
+export interface Inspection {
+  id: string;
+  status: InspectionStatus;
+  requestedBy: 'buyer' | 'farmer';
+  requestedAt: number;
+  dueAt: number;
+  completedAt: number | null;
+  /** The finding became the order's grade (otherwise it is evidence for a claim). */
+  appliedAsGrade: boolean | null;
+  cancelReason: string | null;
+  /** The phone is given only while the inspector is expected. */
+  inspector: { name: string; credentials: string; phone: string | null } | null;
+  finding: InspectionFinding | null;
+}
+/** GET /api/inspector/me: 403 for a login that is not an appointed inspector. */
+export interface InspectorSelf {
+  id: string;
+  name: string;
+  regionCode: string;
+  credentials: string;
+}
+export interface InspectorJob {
+  id: string;
+  status: 'assigned' | 'done';
+  dueAt: number;
+  completedAt: number | null;
+  reason: string | null;
+  requestedBy: 'buyer' | 'farmer';
+  order: { id: string; state: string; commodity: string; quantityKg: number; declaredBand: string | null };
+  rubric: {
+    gradeBands: string[];
+    criteria: Array<{ key: string; labelKey: string; visualCues: string; bandDescriptors: Record<string, string> }>;
+  };
+  findingBecomesGrade: boolean;
+  place: { region: string; community: string | null; landmark: string | null; lat: number | null; lng: number | null } | null;
+  farmer: { name: string; phone: string | null } | null;
+  buyer: { name: string; phone: string | null } | null;
+  photos: Array<{ id: string; url: string; createdAt: number }>;
+  finding: InspectionFinding | null;
+}
+export interface AdminInspector {
+  id: string;
+  authUserId: string;
+  name: string;
+  phone: string;
+  regionCode: string;
+  credentials: string;
+  active: boolean;
+  inspectionsDone: number;
+}
+export interface AdminInspection {
+  id: string;
+  status: 'requested' | 'assigned';
+  requestedBy: 'buyer' | 'farmer';
+  channel: 'web' | 'ussd';
+  reason: string | null;
+  requestedAt: number;
+  dueAt: number;
+  overdue: boolean;
+  inspectorId: string | null;
+  order: { id: string; state: string; commodity: string; quantityKg: number; region: string; community: string | null };
+  farmer: { name: string; phone: string | null } | null;
+  buyer: { name: string; phone: string | null } | null;
+}
+
+/**
+ * The reviewer's side (/api/admin/*, apps/server routes/api/admin). Open only to a login whose
+ * user id is in ADMIN_USER_IDS: anyone else gets 403 and the page says so.
+ */
+export interface AdminClaim {
+  id: string;
+  contractId: string;
+  reason: string;
+  note: string | null;
+  proposedDeduction: number;
+  status: string;
+  farmerAnswer: string | null;
+  answerDueAt: number | null;
+  finalDeduction: number | null;
+  reviewStatus: string | null;
+  reviewNote: string | null;
+  reviewedBy: string | null;
+  reviewedAt: number | null;
+  createdAt: number;
+}
+export interface AdminClaimCase {
+  claim: AdminClaim;
+  inspections?: Inspection[];
+  order: {
+    id: string;
+    state: string;
+    commodity: string;
+    quantityKg: number;
+    total: number;
+    advancePaid: number;
+    paidToFarmer: number;
+    stillHeld: number;
+    deliveredAt: number | null;
+  };
+  buyer: { id: string; name: string; phone: string | null } | null;
+  farmer: { id: string; name: string; phone: string | null } | null;
+}
+export type AdminPersonKind = 'farmer' | 'buyer' | 'driver';
+export interface AdminPerson {
+  id: string;
+  name: string;
+  phone: string | null;
+  createdAt: number;
+  verification: Verification;
+}
+
+/** One manual MoMo job for a person at F2M (the pilot rail, PAYMENT_PROVIDER=manual). */
+export interface AdminPaymentTask {
+  id: string;
+  task: 'collect' | 'send';
+  party: 'buyer' | 'farmer' | 'driver';
+  /** The reference the payer writes, like F2M-3FA9C1. */
+  reference: string;
+  amount: number;
+  msisdn: string;
+  contractId: string;
+  jobId: string | null;
+  kind: 'advance' | 'balance' | null;
+  createdAt: number;
+  /** When it counts as overdue. Nothing happens to it then; a person decides. */
+  dueBy: number;
+  overdue: boolean;
+}
+
+/** Money a cancelled or settled sale owes back to a buyer, to be sent by hand. */
+export interface AdminRefund {
+  contractId: string;
+  buyerId: string;
+  name: string;
+  msisdn: string;
+  amount: number;
+}
+
+export interface AdminDeletion {
+  id: string;
+  kind: AdminPersonKind;
+  name: string;
+  phone: string | null;
+  channel: 'web' | 'ussd';
+  requestedAt: number;
+  /** Why it cannot be done yet, in the server's words. */
+  blockers: string[];
+}
+
+export interface PrivacyNotice {
+  version: string;
+  notice: string[];
+}
+
+export interface PrivacyStatus {
+  version: string;
+  acceptedVersion: string | null;
+  deletion: { requestedAt: number; blockers: string[] } | null;
+}
+
+/**
+ * How a buyer pays on the pilot's manual rail: send `amount` to `payTo` and write `reference`.
+ * Empty unless the server is on that rail and a hold is waiting (deals and contracts both carry it).
+ */
+export interface PayInstruction {
+  amount: number;
+  payTo: string;
+  payToName: string | null;
+  reference: string;
+  dueBy: number;
+  forTransport: boolean;
+}
+
+/**
+ * `AbortSignal.timeout` where the browser has it; a timer-driven controller where it
+ * does not (Safari before 16, Chrome before 103 — older Android phones), so those
+ * phones get a slow-network message instead of every request failing outright.
+ */
+export function timeoutSignal(ms: number): AbortSignal {
+  if (typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(new DOMException('The request timed out.', 'TimeoutError')), ms);
+  return controller.signal;
+}
+
+/**
+ * A failed API call. `status` 0 means no answer came back (code 'NETWORK' or
+ * 'TIMEOUT'); 401 carries code 'AUTH'; 500 and above, or an answer that was
+ * not the API's JSON, carries code 'SERVER'. Otherwise `code` is the server's
+ * own error code. Turn one into words with errorText() from components/ui.
+ */
+export interface JobPickupPlace {
+  regionName: string | null;
+  district: string | null;
+  community: string | null;
+  landmark: string | null;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -291,10 +696,17 @@ export class ApiError extends Error {
   }
 }
 
+/** The message of a 4xx that came back without the server's own words. errorText() skips it. */
+export const NO_SERVER_MESSAGE = 'Request failed';
+
+/** Fired on window when an API call comes back 401: main.tsx re-checks the account. */
+export const AUTH_LOST_EVENT = 'f2m:auth-lost';
+
 /**
  * Call the F2M API as the signed-in person (D-047): the Supabase access token
  * goes along as a bearer token, and the server maps it to their farmer, buyer
- * or driver profile. A 401 means the login is gone — back to the login screen.
+ * or driver profile. A 401 means the login is gone: the account is checked
+ * again and RequireAuth sends the person to /login?next=… without a reload.
  */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
@@ -302,33 +714,103 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (token) headers.Authorization = `Bearer ${token}`;
   if (init.body && !(init.body instanceof FormData)) headers['Content-Type'] = 'application/json';
 
-  const res = await fetch(path, { ...init, headers });
-  if (res.status === 401) {
-    window.location.href = '/login';
-    throw new ApiError('Login required', 401);
+  // A request that never answers (a phone between masts) must end, or its spinner never
+  // does. Reads get 20 s; writes get longer, because grading a photo can take most of a
+  // minute; uploads longest. A caller's own `signal` wins.
+  const method = (init.method ?? 'GET').toUpperCase();
+  const limitMs = init.body instanceof FormData ? 90_000 : method === 'GET' ? 20_000 : 60_000;
+  const signal = init.signal ?? timeoutSignal(limitMs);
+  const isAbort = (err: unknown) =>
+    err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError');
+  const slow = () => new ApiError('The network is slow. Try again.', 0, 'TIMEOUT');
+  let res: Response;
+  try {
+    res = await fetch(path, { ...init, headers, signal });
+  } catch (err) {
+    if (init.signal?.aborted) throw err; // the caller cancelled it: theirs to handle
+    // status 0 = no answer came back at all; `code` says why.
+    throw isAbort(err) ? slow() : new ApiError('Could not reach F2M. Check your connection and try again.', 0, 'NETWORK');
   }
-  const body = await res.json().catch(() => null);
+  if (res.status === 401) {
+    // Public and phrase-catalog calls never mean "your login is gone".
+    if (!path.startsWith('/api/public') && !path.startsWith('/api/i18n')) {
+      window.dispatchEvent(new Event(AUTH_LOST_EVENT));
+    }
+    throw new ApiError('Login required', 401, 'AUTH');
+  }
+  const serverFailed = () =>
+    new ApiError('F2M had a problem. Nothing was changed. Try again in a minute.', res.status || 500, 'SERVER');
+  // The same timer also covers reading the body: headers can arrive at 18 s and the
+  // body still be on its way at 20 s. That is a timeout, never a successful `null`.
+  let text = '';
+  try {
+    text = await res.text();
+  } catch (err) {
+    if (isAbort(err)) {
+      if (init.signal?.aborted) throw err;
+      throw slow();
+    }
+    throw new ApiError('Could not reach F2M. Check your connection and try again.', 0, 'NETWORK');
+  }
+  let body: unknown = null;
+  if (text.trim()) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      // Not the API's JSON: a proxy's HTML error page, or a host serving the app shell
+      // where the API should be. Never hand that to a page as data.
+      throw serverFailed();
+    }
+  }
+  if (res.status >= 500) throw serverFailed();
   if (!res.ok) {
-    const err = (body as { error?: { message?: string; code?: string } })?.error;
-    throw new ApiError(err?.message ?? `Request failed (${res.status})`, res.status, err?.code);
+    const err = (body as { error?: { message?: string; code?: string } } | null)?.error;
+    throw new ApiError(err?.message ?? NO_SERVER_MESSAGE, res.status, err?.code);
   }
   return body as T;
 }
 
 // Voice/USSD parsing can mis-capture identity fields; never print raw parser
-// output as a person. Anything without letters falls back honestly.
-export const sellerName = (name: string | null): string =>
-  name && /[a-z]/i.test(name) ? name : 'Verified farmer';
+// output as a person. Anything without letters falls back honestly, and the
+// fallback claims nothing (no "verified": F2M verifies nobody yet).
+export const sellerName = (name: string | null, t?: (key: string, english: string) => string): string =>
+  name && /\p{L}/u.test(name) ? name : (t ?? ((_k: string, en: string) => en))('web.common.farmerUnnamed', 'A farmer');
+/** The same, for use inside a sentence ("Grown by a farmer in Tamale"). */
+export const sellerNameInline = (name: string | null, t?: (key: string, english: string) => string): string =>
+  name && /\p{L}/u.test(name) ? name : (t ?? ((_k: string, en: string) => en))('web.common.farmerUnnamedInline', 'a farmer');
+/**
+ * A name (a crop, a unit, a claim reason) inside a sentence ("500 kg maize").
+ * English lower-cases it; other languages keep their own spelling, where case
+ * can carry meaning.
+ */
+export const cropWord = (name: string, code?: string | null): string => (!code || code === 'en' ? name.toLowerCase() : name);
 export const placeName = (place: string | null): string | null =>
   place && /[a-z]/i.test(place) ? place : null;
 
-export const ghs = (pesewas: number): string =>
-  `GHS ${(pesewas / 100).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/**
+ * The Intl locale for one of the app's language codes ('en', 'tw', 'ee'…).
+ * A code the browser has no data for (or an invalid one) falls back to en-GB,
+ * so figures never switch to another country's separators by accident.
+ */
+export function intlLocale(code?: string | null): string {
+  if (!code || code === 'en') return 'en-GB';
+  try {
+    return Intl.DateTimeFormat.supportedLocalesOf([code])[0] ?? 'en-GB';
+  } catch {
+    return 'en-GB';
+  }
+}
 
-export const shortDate = (ms: number | null): string =>
-  ms ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '—';
+/** Pesewas as "GHS 1,234.50". Pass the UI language code (useT().code) to localise the figure. */
+export const ghs = (pesewas: number, locale?: string | null): string =>
+  `GHS ${(pesewas / 100).toLocaleString(locale ? intlLocale(locale) : 'en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export const dateTime = (ms: number | null): string =>
+/** "2 Dec". Pass the UI language code to localise the month. */
+export const shortDate = (ms: number | null, locale?: string | null): string =>
+  ms ? new Date(ms).toLocaleDateString(intlLocale(locale), { day: 'numeric', month: 'short' }) : '—';
+
+/** "2 Dec, 15:00". Pass the UI language code to localise the month. */
+export const dateTime = (ms: number | null, locale?: string | null): string =>
   ms
-    ? new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+    ? new Date(ms).toLocaleString(intlLocale(locale), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
     : '—';

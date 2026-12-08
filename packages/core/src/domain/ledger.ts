@@ -17,6 +17,10 @@ export const ACCOUNTS = {
   escrowJob: (jobId: string) => `escrow:job:${jobId}`,
   farmerPayable: (farmerId: string) => `farmer:${farmerId}:payable`,
   driverPayable: (driverId: string) => `driver:${driverId}:payable`,
+  /** The fee collected with the buyer's payment, held until the order settles (refunded if it is cancelled). */
+  platformFeeHeld: (contractId: string) => `fee:contract:${contractId}:held`,
+  /** F2M's earned fees. */
+  platformRevenue: 'f2m:revenue:fees',
   buyerRefunds: (buyerId: string) => `buyer:${buyerId}:refunds`,
 };
 

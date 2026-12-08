@@ -5,6 +5,9 @@ import {
   carrierRequestAllowed,
   config,
   DomainError,
+  endCallFromGateway,
+  findOutboundCall,
+  getLiveCallForSession,
   finishVoiceCall,
   getFarmerByPhone,
   getInboundCallForSession,
@@ -32,7 +35,29 @@ const answerSchema = z.object({
   recordingUrl: z.string().optional(),
   // Mock-mode stand-in for the recording (the IVR tester types the speech).
   transcript: z.string().optional(),
+  // What a real gateway also sends: which way the call goes, and the number it was made to.
+  direction: z.string().optional(),
+  destinationNumber: z.string().optional(),
 });
+
+const eventSchema = z.object({
+  sessionId: z.string().optional(),
+  isActive: z.string().optional(),
+  clientRequestId: z.string().optional(),
+});
+
+/** Nothing to say: the answer to a notice, where any spoken reply would go unheard. */
+const EMPTY_RESPONSE = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
+
+/** A gateway's number in the form the database keeps, or null when it is not a phone number we know how to read. */
+function e164(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    return normalizePhone(raw);
+  } catch {
+    return null;
+  }
+}
 
 export async function voiceRoutes(app: FastifyInstance): Promise<void> {
   // Only the carrier (or, while it is on, the simulator) may drive calls (D-047).
@@ -63,8 +88,35 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/voice/answer', async (req, reply) => {
     const body = answerSchema.parse(req.body ?? {});
-    const { callId, hold } = req.query as { callId?: string; hold?: string };
-    const phone = body.callerNumber ?? body.phoneNumber ?? '';
+    const query = req.query as { callId?: string; hold?: string };
+    const hold = query.hold;
+    let placedId: string | undefined;
+    let phone = body.callerNumber ?? body.phoneNumber ?? '';
+
+    // The gateway's "this call is over" notice (isActive=0). It comes to this same URL, not
+    // only to /voice/events, and it is not an answer: nothing is prompted, the call is closed.
+    // One carrying a recording is still heard below (a farmer who says her listing and hangs up).
+    if (body.isActive === '0' && !body.recordingUrl && body.transcript === undefined) {
+      const ended = (query.callId ? await getVoiceCall(query.callId) : undefined) ?? (await getLiveCallForSession(body.sessionId));
+      if (ended) await endCallFromGateway(ended);
+      return reply.type('application/xml').send(EMPTY_RESPONSE);
+    }
+
+    // A call F2M placed: a real gateway's first POST comes to the one callback URL set on its
+    // dashboard, without our call id. Found by the gateway's session id, or (when the gateway
+    // says the call is outbound) by the number it is ringing. Otherwise it would be taken for
+    // a farmer calling the listing line and answered with the wrong menu.
+    if (!query.callId) {
+      const placed = await findOutboundCall({
+        sessionId: body.sessionId,
+        phones: /^outbound$/i.test(body.direction ?? '') ? [e164(body.callerNumber), e164(body.destinationNumber), e164(body.phoneNumber)] : [],
+      });
+      if (placed) {
+        placedId = placed.id;
+        phone = placed.phone;
+      }
+    }
+    const callId = query.callId ?? placedId;
     const callbackUrl = (id: string, extra?: string) => carrierCallbackUrl(`/voice/answer?callId=${id}${extra ? `&${extra}` : ''}`);
     const answer = (id: string) =>
       handleVoiceAnswer({
@@ -75,6 +127,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
         recordingUrl: body.recordingUrl,
         transcript: body.transcript,
         hold: hold === '1',
+        final: body.isActive === '0',
         callbackUrl,
       });
 
@@ -83,7 +136,14 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     // the leg hangs. /ussd has had the same guard from the start; this is the
     // twin surface catching up, degrading to a spoken apology like it does.
     try {
-      return await answerCall();
+      const answered = await answerCall();
+      // A recording that came with the end of the call has now been heard and put where it
+      // belongs; the call itself is over, so it is closed rather than left to time out.
+      if (body.isActive === '0') {
+        const over = callId ? await getVoiceCall(callId) : await getLiveCallForSession(body.sessionId);
+        if (over) await endCallFromGateway(over);
+      }
+      return answered;
     } catch (err) {
       req.log.error(err, 'voice answer handler failed');
       const locale = (await getFarmerByPhone(phone))?.locale ?? 'en';
@@ -149,6 +209,15 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       if (call && ['placing', 'in_progress'].includes(call.status)) {
         await finishVoiceCall(callId, 'no_answer');
       }
+      return reply.code(200).send({ ok: true });
+    }
+    // A real gateway posts to the events URL set on its dashboard, with its own session id
+    // (and our id as clientRequestId when it echoes it), and only a finished call matters here.
+    const body = eventSchema.parse(req.body ?? {});
+    if (body.isActive !== '1') {
+      const call =
+        (body.clientRequestId ? await getVoiceCall(body.clientRequestId) : undefined) ?? (body.sessionId ? await getLiveCallForSession(body.sessionId) : undefined);
+      if (call) await endCallFromGateway(call);
     }
     return reply.code(200).send({ ok: true });
   });

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '../db/client';
 import { deliveryJobs, type DeliveryJob, type DeliveryJobState, type LotEventType } from '../db/schema';
 import { DomainError, notFound } from '../domain/errors';
@@ -98,7 +98,10 @@ export async function transitionJob(
     }
     if (TERMINAL_STATES.includes(to) && to !== 'PAID') updates.closedAt = now;
 
-    const updated = (await tx.update(deliveryJobs).set(updates).where(eq(deliveryJobs.id, jobId)).returning())[0]!;
+    // Moved only from the state we just checked: of two drivers accepting at the same
+    // moment, or two servers settling the same fee, the second matches no row and stops.
+    const updated = (await tx.update(deliveryJobs).set(updates).where(and(eq(deliveryJobs.id, jobId), eq(deliveryJobs.state, job.state))).returning())[0];
+    if (!updated) throw new DomainError(`Cannot move job to ${to}: it has just changed`, 'STATE_CHANGED', 409);
     // Awaited inside the transaction: the ledger lines commit with the state change, or neither does.
     await extra.also?.(tx, updated);
 
