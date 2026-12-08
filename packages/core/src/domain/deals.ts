@@ -33,6 +33,7 @@ import { reputationOf, ratingsForDeal } from './ratings';
 import { verificationOf } from './verification';
 import { getTrace } from './trace';
 import { mediaUrl } from '../storage/index';
+import { driverTracking, pinnedSpot } from './tracking';
 
 /**
  * One page per sale — "the deal" — for its buyer, farmer and driver alike
@@ -170,6 +171,7 @@ const JOB_KINDS: Record<string, string> = {
   IN_TRANSIT: 'loaded',
   DRIVER_DEPARTED: 'departed',
   DRIVER_ARRIVED: 'arrived',
+  DRIVER_RELEASED: 'driver_released',
   TRANSPORT_CANCELLED: 'transport_cancelled',
 };
 
@@ -210,7 +212,8 @@ async function timeline(contract: Contract, job: DeliveryJob | undefined, viewer
     const kind = lateHold ? 'late_payment_owed' : (CONTRACT_KINDS[ev.type] ?? JOB_KINDS[ev.type]);
     if (!kind) continue;
     if (viewer === 'driver' && (kind === 'inspection_requested' || kind === 'inspected')) continue; // between buyer and farmer
-    const actor: TimelineItem['actor'] = p.driverActor || p.driverId ? 'driver' : (ev.actorType as TimelineItem['actor']);
+    // A driver who never came did nothing: F2M took the job back.
+    const actor: TimelineItem['actor'] = (p.driverActor || p.driverId) && p.reason !== 'no_show' ? 'driver' : (ev.actorType as TimelineItem['actor']);
     add({
       id: ev.id,
       at: ev.createdAt,
@@ -354,6 +357,10 @@ export async function getDealView(contractId: string, viewer: DealRole) {
     transport: job
       ? { jobId: job.id, jobCode: job.jobCode, state: job.state, ...(isDriver || viewer === 'buyer' ? { fee: job.quoteAmount } : {}) }
       : null,
+    // Where the driver is, if they are sharing it: for the two waiting on the truck, not for the driver.
+    tracking: job && !isDriver ? await driverTracking(job) : null,
+    // Whether this person has pinned their end of the trip, so distances can be given.
+    spot: isDriver ? null : { pinned: (await pinnedSpot(contract.id, viewer as 'buyer' | 'farmer')) !== null },
     claims: isDriver ? [] : (await db.select().from(orderClaims).where(eq(orderClaims.contractId, contract.id))).map(claimForParty),
     photos: (await db.select({ id: photos.id, path: photos.path }).from(photos).where(eq(photos.contractId, contract.id))).map((p) => ({ id: p.id, url: mediaUrl(p.path) })),
     // What this person has rated here, and who they can still rate (only once the produce is received).

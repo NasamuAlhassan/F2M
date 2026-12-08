@@ -26,6 +26,7 @@ export type DealEventKind =
   | 'driver_assigned'
   | 'transport_funded'
   | 'transport_cancelled'
+  | 'driver_released'
   | 'at_pickup'
   | 'loaded'
   | 'collected'
@@ -119,6 +120,10 @@ export interface DealView {
   /** Independent inspections, newest first; [] for a driver. Older servers leave both out. */
   inspections?: Inspection[];
   canRequestInspection?: boolean;
+  /** The driver's shared position, for the buyer and the farmer; null when not sharing. */
+  tracking?: { at: number; towards: 'pickup' | 'dropoff'; distanceKm: number | null } | null;
+  /** Whether this person has saved their end of the trip, which distances need; null for the driver. */
+  spot?: { pinned: boolean } | null;
   deal: {
     id: string;
     state: string;
@@ -394,15 +399,27 @@ export const LANGUAGE_NAME: Record<string, string> = {
  * The kinds of the events that belong to the job in hand. A sale whose first
  * job was cancelled keeps that driver's steps in its timeline; a reassigned
  * driver starts again from "I'm at the farm", so only what came after the
- * latest driver_assigned counts. With no driver_assigned, every event counts.
+ * latest driver_assigned (or a driver leaving) counts. With neither, every
+ * event counts.
  */
 export function currentJobKinds(timeline: ReadonlyArray<{ kind: string; at: number }>): string[] {
   const sorted = [...timeline].sort((a, b) => a.at - b.at);
   let from = 0;
   sorted.forEach((e, i) => {
-    if (e.kind === 'driver_assigned') from = i;
+    if (e.kind === 'driver_assigned' || e.kind === 'driver_released') from = i;
   });
   return sorted.slice(from).map((e) => e.kind);
+}
+
+/**
+ * A job back in the search with its fee still held: its driver gave it back or
+ * never came. The buyer has nothing more to pay. Read from the job's state and
+ * its own steps since it was requested.
+ */
+export function feeHeldForNextDriver(jobState: string | null | undefined, timeline: ReadonlyArray<{ kind: string; at: number }>): boolean {
+  if (jobState !== 'REQUESTED' && jobState !== 'NO_DRIVER') return false;
+  const kinds = [...timeline].sort((a, b) => a.at - b.at).map((e) => e.kind);
+  return kinds.slice(kinds.lastIndexOf('transport_requested') + 1).includes('transport_funded');
 }
 
 /** Kept here for the deal pages' imports; it lives in api.ts. */

@@ -397,7 +397,7 @@ function Journey({
         : undefined,
       at: first(['CONTRACT_ACCEPTED', 'LOT_SOLD'])?.createdAt,
     },
-    { key: 'collected', title: t('web.publicTrace.jCollected', 'Collected from the farm'), at: first(['PICKUP_CONFIRMED', 'DRIVER_AT_PICKUP', 'IN_TRANSIT'])?.createdAt },
+    { key: 'collected', title: t('web.publicTrace.jCollected', 'Collected from the farm'), at: first(['PICKUP_CONFIRMED', 'IN_TRANSIT'])?.createdAt },
     {
       key: 'graded',
       title: grade && grade !== 'REJECT' ? t('web.publicTrace.jGraded', 'Checked: grade {g}', { g: grade }) : t('web.publicTrace.jGradedPlain', 'Quality checked'),

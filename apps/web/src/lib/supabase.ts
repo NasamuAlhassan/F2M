@@ -43,13 +43,26 @@ export function onAuthChange(listener: () => void): () => void {
   };
 }
 
+function storedSession(): string | null {
+  if (!url) return null;
+  try {
+    return localStorage.getItem(`sb-${new URL(url).hostname.split('.')[0]}-auth-token`);
+  } catch {
+    return null;
+  }
+}
+
 /** True when this browser holds a saved login, read straight from storage. */
 export function hasStoredSession(): boolean {
-  if (!url) return false;
+  return storedSession() !== null;
+}
+
+/** That login's id. Read without renewing anything, so it works with no signal. */
+export function storedUserId(): string | null {
   try {
-    return localStorage.getItem(`sb-${new URL(url).hostname.split('.')[0]}-auth-token`) !== null;
+    return (JSON.parse(storedSession() ?? 'null') as { user?: { id?: string } } | null)?.user?.id ?? null;
   } catch {
-    return false;
+    return null;
   }
 }
 

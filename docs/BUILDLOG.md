@@ -458,3 +458,42 @@ The refund sheet keeps the amount it opened with and refuses to record it if the
 ## 2026-12-08 · Web: independent inspection screens, unsent refunds
 
 The sale page can ask for an inspector and shows the finding, with the inspector judgement and the measured values in separate blocks. Inspectors have their own page at /inspector, reachable by a login with no farmer, buyer or driver profile. The reviewer desk gained an Inspections tab (send, cancel, add inspectors) and findings in the claim sheet. Orders, sales and lot records say money is owed back, not returned, while a manual-rail refund is unsent. Checked in the browser at 360px with stubbed data; not yet run against a real appointed inspector.
+
+## 2026-12-08 · Web: market search on the server, a page for each listing
+
+The marketplace searches every open lot on the server (24 at a time, "Show more lots"), with new filters for region, ready date, smallest lot, highest price per kg and verified sellers, all kept in the URL. Each lot has its own page at /lots/:id: photos, price against recent sales, the seller record, a one-trip transport estimate and similar lots. Also fixed: fast typing in the search box dropped letters, and the phone back label was cut to "M…". Checked in the browser at desk and 360px; "load more", several photos, similar lots and the sold-lot state used stubbed data (the dev market has 4 lots). Pool small lots still reads only the newest 60.
+
+## 2026-12-08 · Web: drivers giving jobs back, return loads, strikes
+
+A driver can give back a funded job before loading ("I cannot make it", with a confirmation that states the cost), sees when new jobs are paused, and sees return loads marked. Buyers read "finding another driver" with the fee still held, not a new payment. Lot histories name the event; the reviewer can see and forgive strikes under People, Drivers. Also fixed from review of the market screens: wrong empty message while a search loads, a failed transport estimate blanking a listing, Back from a lot history, a stale offer sheet, and the smallest-lot box rounding. The public record no longer reads "collected" when a driver only reached the farm. Checked with stubbed data, no real driver; the buyer full-record card was not seen in the browser.
+
+## 2026-12-08 · Web: a buyer can stop a driver search
+
+"Stop looking for a driver", with a confirmation, on the sale page and the full record while no driver has the job. It says whether a held fee is refunded; afterwards the buyer can ask again or collect. A job nobody took is now badged "No driver yet" instead of "Looking for a driver". Checked in the browser with stubbed data, including the buyer full-record card.
+
+## 2026-12-08 · Web: driver location sharing, buyer and farmer distance
+
+A driver can switch "Share my location" on for a funded or on-road job: a fresh position every 30 seconds while F2M stays open, a stop bar on every screen, and off on sign-out, reload or when the server refuses. Buyer and farmer see "about N km from ...", with an old position called out after 3 minutes. No map, so no location goes to a map company. The farm landmark is no longer shown to buyers. Checked with stubbed position and server, not against the real endpoints or a real phone.
+
+## 2026-12-08 · Web: terms draft, and working on a weak signal
+
+- /terms: a draft that only states what the product does, marked as not reviewed by a lawyer, with the unwritten parts listed.
+- A service worker (built copies only) keeps the app's own files, never API answers. A driver or inspector also keeps their jobs on the phone, wiped on sign-out.
+- With no signal, "at the farm", "set off", "arrived" are saved and sent later, in order, after checking the server does not already have them. "Goods loaded" and the inspector report are not: both can release money. The server records the time it receives a step, not the time it was tapped.
+- A login that cannot be renewed offline is no longer treated as signed out.
+- Checked: app opens with its server stopped; a saved tap sends when the network returns (stubbed job). Not tried on a real phone.
+- First-run help: three steps on the buyer, farmer and driver home pages, put away with "Got it" and remembered on that phone.
+
+## 2026-12-08 · Web: saving the pickup and delivery spots, pilot numbers, review fixes
+
+- "I am at the pickup/delivery place now: save it", with a confirmation; a position rougher than 500 m is refused. A distance can be unknown, and the card then says only that the driver is sharing.
+- Reviewer desk, Numbers: orders, claims, deliveries, people and listings from /api/admin/summary.
+- From an independent review: reports are never queued (they can move money); sign-out keeps unsent steps for the same login instead of deleting them; a sale taken away from a driver no longer shows from the saved copy; saved copies are tied to the login that made them.
+
+## 2026-12-08 · Following the driver, call recordings, the price check
+
+- Buyers and farmers see how far away the driver is (D-066); farm landmarks go to drivers only. Migration 0011.
+- Call prompts are spoken line by line, with recording sheets and import (D-065).
+- `GET /api/admin/summary`; repeated driver steps are harmless; the privacy notice is version 2026-12.2.
+- Price check on WFP's file: no better than "last month", seasonal line no better than chance, data ends July 2023 (docs/PILOT.md).
+- Web: terms draft, offline shell and queued driver steps, first-run help, pilot numbers, location screens.

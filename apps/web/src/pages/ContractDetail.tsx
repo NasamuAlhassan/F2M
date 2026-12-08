@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { Link, useParams } from 'react-router-dom';
 import { api, cropWord, dateTime, ghs, intlLocale, sellerName, type AvailableDriver, type ContractDetail, type JobView, type TransportQuoteView } from '../api';
 import { POLL } from '../poll';
+import { CancelSearch } from '../components/CancelSearch';
 import { Glyph, VehicleMark } from '../components/engrave';
 import { ListCell, ListRow, ListSection, ListValueRow, PageHeader } from '../components/list';
 import { PayInstructions } from '../components/PayInstructions';
@@ -1112,6 +1113,7 @@ export function ContractDetailPage() {
 
         {transportOn && (
           <TransportSection
+            fundedJobIds={data.trace.filter((e) => e.type === 'TRANSPORT_FUNDED').map((e) => String(e.payload?.jobId ?? ''))}
             contractId={contract.id}
             contractState={contract.state}
             farmerSuggested={(() => {
@@ -1430,7 +1432,8 @@ export function ContractDetailPage() {
 type TransportSheet = { kind: 'request'; quote: TransportQuoteView } | { kind: 'hire'; driver: AvailableDriver };
 
 /** Where the driver's fee is now. */
-function jobMoney(state: string, t: T): { state: MoneyStateKind; label?: string } {
+function jobMoney(state: string, t: T, heldForNext = false): { state: MoneyStateKind; label?: string } {
+  if (heldForNext) return { state: 'held', label: t('web.contract.feeHeldNext', 'Still held, for the next driver') };
   if (state === 'PAID') return { state: 'paid', label: t('web.contract.driverPaid', 'Driver paid') };
   if (state === 'DELIVERED') return { state: 'moving', label: t('web.contract.payingDriverShort', 'Paying the driver') };
   if (state === 'FUNDS_HELD' || state === 'PICKED_UP' || state === 'ARRIVED')
@@ -1445,6 +1448,7 @@ const tagCls = 'stamp inline-flex min-h-6 items-center bg-[var(--fill)] px-2 py-
 
 /** The middle-mile bridge: quote → request or direct-hire → live job → confirm delivery. */
 function TransportSection({
+  fundedJobIds,
   contractId,
   contractState,
   farmerSuggested,
@@ -1453,6 +1457,8 @@ function TransportSection({
   deliverBusy,
   onError,
 }: {
+  /** Jobs whose fee was taken: one back in the search still holds it. */
+  fundedJobIds: string[];
   contractId: string;
   contractState: string;
   farmerSuggested: boolean;
@@ -1533,6 +1539,7 @@ function TransportSection({
   };
   const failText = (err: unknown) => (err ? errorText(err, t, t('web.contract.actionFailed', 'That did not work. Please try again.')) : null);
   const liveJob = job && !['CANCELLED', 'CANCELLED_REFUNDED'].includes(job.state) ? job : null;
+  const heldForNext = Boolean(liveJob && (liveJob.state === 'REQUESTED' || liveJob.state === 'NO_DRIVER') && fundedJobIds.includes(liveJob.id));
 
   return (
     <Card title={`${t('web.contract.transportTitle', 'Transport')} — ${t('web.contract.transportSub', 'a driver brings it from the farm to you')}`}>
@@ -1548,7 +1555,18 @@ function TransportSection({
             <span aria-hidden="true">·</span>
             <span className="serial font-normal">{t('web.contract.km', '{km} km', { km: liveJob.distanceKm })}</span>
           </p>
-          <MoneyState state={jobMoney(liveJob.state, t).state} amount={liveJob.quoteAmount} label={jobMoney(liveJob.state, t).label} />
+          <MoneyState
+            state={jobMoney(liveJob.state, t, heldForNext).state}
+            amount={liveJob.quoteAmount}
+            label={jobMoney(liveJob.state, t, heldForNext).label}
+          />
+          {heldForNext && (
+            <p className="text-subhead text-[var(--label)]">
+              {liveJob.state === 'NO_DRIVER'
+                ? t('web.contract.noOtherDriver', 'No other driver yet. There is nothing more to pay: look again, or the fee is refunded if none is found.')
+                : t('web.contract.findingAnother', 'Your driver could not come. We are finding another, and there is nothing more to pay.')}
+            </p>
+          )}
           {liveJob.driver && (
             <p className="text-body text-[var(--label)]">
               <span className="font-semibold">{liveJob.driver.name}</span>{' '}
@@ -1567,6 +1585,9 @@ function TransportSection({
             >
               <BusyLabel busy={retry.isPending} label={t('web.contract.retryDispatch', 'Look for a driver again')} />
             </button>
+          )}
+          {(liveJob.state === 'REQUESTED' || liveJob.state === 'NO_DRIVER') && (
+            <CancelSearch jobId={liveJob.id} contractId={contractId} heldFee={heldForNext ? liveJob.quoteAmount : null} className="-ml-3 self-start" />
           )}
           {/* ARRIVED too: the driver says they are here, the receipt clock runs, and the buyer can still confirm. */}
           {onDeliver && (liveJob.state === 'PICKED_UP' || liveJob.state === 'ARRIVED') && (

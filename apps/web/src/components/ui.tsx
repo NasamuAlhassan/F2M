@@ -137,7 +137,7 @@ function stateLabels(t: Translate): Record<string, string> {
     CANCELLED_REFUNDED: t('web.state.CANCELLED_REFUNDED', 'Refunded'),
     FUNDING_FAILED: t('web.state.FUNDING_FAILED', 'Payment did not go through'),
     REQUESTED: t('web.state.REQUESTED', 'Requested'),
-    NO_DRIVER: t('web.state.NO_DRIVER', 'Looking for a driver'),
+    NO_DRIVER: t('web.state.noDriverYet', 'No driver yet'),
     ASSIGNED: t('web.state.ASSIGNED', 'Driver assigned'),
     PICKED_UP: t('web.state.PICKED_UP', 'On the road'),
     ARRIVED: t('web.state.ARRIVED', 'Arrived'),
@@ -654,7 +654,7 @@ export interface PageChrome {
   /** Which PageHeader set this (its useId), so a leaving page never clears the next one's title. */
   owner: string;
   title: string;
-  back: { to: string; label: string } | null;
+  back: { to: string; label: string; state?: unknown } | null;
   /** True once the large title has scrolled under the bar: show the inline title. */
   titleInBar: boolean;
 }
@@ -682,7 +682,7 @@ export function PageHeader({
   kicker?: ReactNode;
   summary?: ReactNode;
   actions?: ReactNode;
-  back?: { to: string; label: string };
+  back?: { to: string; label: string; state?: unknown };
   className?: string;
 }) {
   const { t } = useT();
@@ -727,15 +727,17 @@ export function PageHeader({
 
   const backTo = back?.to;
   const backLabel = back?.label;
+  // A new object each render: compared by what it holds, so the effect does not loop.
+  const backState = back?.state === undefined ? undefined : JSON.stringify(back.state);
   useEffect(() => {
     if (!setChrome) return;
     setChrome({
       owner,
       title,
-      back: backTo && backLabel ? { to: backTo, label: backLabel } : null,
+      back: backTo && backLabel ? { to: backTo, label: backLabel, state: backState && JSON.parse(backState) } : null,
       titleInBar: scrolledPast,
     });
-  }, [setChrome, owner, title, backTo, backLabel, scrolledPast]);
+  }, [setChrome, owner, title, backTo, backLabel, backState, scrolledPast]);
   useEffect(
     () => () => {
       setChrome?.((cur) => (cur?.owner === owner ? null : cur));
@@ -748,6 +750,7 @@ export function PageHeader({
       {back && !setChrome && (
         <Link
           to={back.to}
+          state={back.state}
           viewTransition
           onClick={popNav}
           aria-label={t('web.common.backTo', 'Back to {place}', { place: back.label })}

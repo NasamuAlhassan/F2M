@@ -1,4 +1,4 @@
-import { getTtsProvider, speechLocale } from '@ftm/core';
+import { getTtsProvider, promptAudio, promptPending, speechLocale, type SpokenLine } from '@ftm/core';
 
 /**
  * The one place voice-response XML is built (deduplicates the old per-file
@@ -14,16 +14,28 @@ export function xmlEscape(text: string): string {
 
 const HEAD = `<?xml version="1.0" encoding="UTF-8"?><Response>`;
 
+/** What is to be said: plain text, or the lines of a prompt so each can have its own recording. */
+export type Spoken = string | SpokenLine[];
+
 /** The spoken part, and whether the farmer's own voice for it is still being made (Phase 2 hold). */
-async function speech(text: string, locale: string): Promise<{ xml: string; pending: boolean }> {
+async function speech(content: Spoken, locale: string): Promise<{ xml: string; pending: boolean }> {
   const tts = getTtsProvider();
+  const text = typeof content === 'string' ? content : content.map((l) => l.text).join(' ');
+  if (typeof content !== 'string') {
+    const clip = await promptAudio(content, locale);
+    if (clip) return { xml: `<Play url="${xmlEscape(clip.url)}"/>`, pending: false };
+    // A voice that works line by line has now had its chance; others are asked for the whole text below.
+    const spokenIn = speechLocale(locale);
+    const lineByLine = content.every((l) => tts.clipKey?.({ text: l.text, locale: spokenIn }));
+    if (lineByLine) return { xml: `<Say voice="woman">${xmlEscape(text)}</Say>`, pending: promptPending(content, locale) };
+  }
   const opts = { text, locale: speechLocale(locale) };
   const audio = await tts.synthesize(opts).catch(() => null);
   if (audio) return { xml: `<Play url="${xmlEscape(audio.url)}"/>`, pending: false };
   return { xml: `<Say voice="woman">${xmlEscape(text)}</Say>`, pending: tts.isPending?.(opts) ?? false };
 }
 
-export async function sayResponse(text: string, locale: string): Promise<string> {
+export async function sayResponse(text: Spoken, locale: string): Promise<string> {
   return `${HEAD}${(await speech(text, locale)).xml}</Response>`;
 }
 
@@ -41,7 +53,7 @@ const RECORD = (cb: string) =>
   `<Record finishOnKey="#" maxLength="30" trimSilence="true" playBeep="true" callbackUrl="${xmlEscape(cb)}"/>`;
 
 export async function promptResponse(
-  text: string,
+  text: Spoken,
   locale: string,
   callbackUrl: string,
   input: IvrInput = 'key',
@@ -67,7 +79,7 @@ export async function promptResponse(
 }
 
 /** "One moment" while the farmer's own voice for the next step is made, then straight back (Phase 2). */
-export async function holdResponse(text: string, locale: string, redirectUrl: string): Promise<string> {
+export async function holdResponse(text: Spoken, locale: string, redirectUrl: string): Promise<string> {
   return `${HEAD}${(await speech(text, locale)).xml}<Redirect>${xmlEscape(redirectUrl)}</Redirect></Response>`;
 }
 

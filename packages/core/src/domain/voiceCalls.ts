@@ -221,6 +221,11 @@ export async function getInboundCallForSession(sessionRef: string): Promise<Voic
       .where(and(eq(voiceCalls.sessionRef, sessionRef), eq(voiceCalls.direction, 'inbound'), eq(voiceCalls.status, 'in_progress'))))[0];
 }
 
+/** A new caller chooses their language on the call itself. */
+export async function setCallLocale(callId: string, locale: string): Promise<void> {
+  await db.update(voiceCalls).set({ locale, updatedAt: Date.now() }).where(eq(voiceCalls.id, callId));
+}
+
 /** The call's memory between answers (Phase 2). */
 export function getCallState<T extends Record<string, unknown> = Record<string, unknown>>(call: VoiceCall): T {
   try {

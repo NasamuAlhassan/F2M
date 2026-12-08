@@ -32,6 +32,25 @@ export function personName(raw: string): string | null {
   return name;
 }
 
+/** Ways of leading into a name that are not part of it. */
+const NAME_LEAD_IN = /^(?:(?:hello|hi)[ ,.]+)?(?:my name is|my name's|i am called|i am|i'm|this is|it is|me din de|y[ɛe]fr[ɛe] me|w[ɔo]fr[ɛe] me)[ ,:]+/i;
+
+/**
+ * A name as speech recognition writes it down ("my name is ama atinga."), tidied and checked like a
+ * typed one. Null for anything that reads as a sentence rather than a name: ask again, never guess.
+ */
+export function spokenName(transcript: string): string | null {
+  const said = transcript
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(NAME_LEAD_IN, '')
+    .replace(/[.,!?;:]+$/g, '')
+    .replace(/,/g, '');
+  if (said.split(' ').length > 5) return null;
+  const titled = said.replace(/(^|[ -])(\p{Ll})/gu, (_, gap: string, letter: string) => gap + letter.toLocaleUpperCase());
+  return personName(titled);
+}
+
 export function normalizePhone(raw: string): string {
   const digits = raw.replace(/[^\d+]/g, '');
   if (/^\+233\d{9}$/.test(digits)) return digits;

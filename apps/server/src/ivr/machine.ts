@@ -184,7 +184,7 @@ export async function handleVoiceAnswer(req: VoiceAnswerRequest): Promise<string
 
   const ctx: IvrCtx = { call, locale: call.locale, state: getCallState(call) };
   const save = () => setCallState(call.id, ctx.state);
-  const speak = (lines: I18nText[]) => lines.map((l) => resolveText(call.locale, l)).join(' ');
+  const speak = (lines: I18nText[]) => lines.map((l) => ({ key: l.key, text: resolveText(call.locale, l) }));
 
   const end = async (lines: I18nText[], outcome: Record<string, unknown>) => {
     await save();

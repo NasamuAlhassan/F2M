@@ -133,6 +133,7 @@ export function LotBidSheet({ lot, onClose }: { lot: MarketLot; onClose: () => v
     onSuccess: ({ offer }) => {
       void queryClient.invalidateQueries({ queryKey: ['buyer-offers'] });
       void queryClient.invalidateQueries({ queryKey: ['market-lots'] });
+      void queryClient.invalidateQueries({ queryKey: ['market-lot'] });
       const due = offer?.expiresAt ? deadline(offer.expiresAt, t, Date.now(), code) : null;
       toast(
         due && !due.past

@@ -367,6 +367,11 @@ interface SeasonIndex extends SeasonalOutlook {
   index: number[]; // [0..11], mean 1
 }
 
+/** The seasonal hint as it would read at `now` from these official readings alone (used to test it on unseen months). */
+export function outlookFrom(rows: PriceObservation[], now: number): SeasonalOutlook | null {
+  return shiftOutlook(computeSeasonality(rows.filter((r) => r.source === 'market')), now);
+}
+
 function computeSeasonality(rows: PriceObservation[]): SeasonalOutlook | null {
   // market → year → month → prices
   const grid = new Map<string, Map<number, Map<number, number[]>>>();

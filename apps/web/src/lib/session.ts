@@ -27,9 +27,9 @@ export const HOME_FOR: Record<Role, string> = {
 
 /** The first path segments each role may be sent back to after signing in. */
 const NEXT_ALLOWED: Record<Role, string[]> = {
-  buyer: ['market', 'orders', 'contracts', 'demands', 'lots', 'prices', 'deals', 'admin', 'inspector', 'help', 'privacy'],
-  farmer: ['farmer', 'prices', 'deals', 'admin', 'inspector', 'help', 'privacy'],
-  driver: ['driver', 'prices', 'deals', 'admin', 'inspector', 'help', 'privacy'],
+  buyer: ['market', 'orders', 'contracts', 'demands', 'lots', 'prices', 'deals', 'admin', 'inspector', 'help', 'privacy', 'terms'],
+  farmer: ['farmer', 'prices', 'deals', 'admin', 'inspector', 'help', 'privacy', 'terms'],
+  driver: ['driver', 'prices', 'deals', 'admin', 'inspector', 'help', 'privacy', 'terms'],
 };
 
 /** Whether a `?next=` is the reviewer's desk, which a login with no profile may open (the server checks). */
@@ -87,7 +87,11 @@ type AccountState = { signedIn: boolean; account: AccountView | null };
 
 async function fetchAccount(): Promise<AccountState> {
   const token = await accessToken();
-  if (!token) return { signedIn: false, account: null };
+  if (!token) {
+    // A login still on the phone but no token: it could not be renewed (no signal), which is not signed out.
+    if (hasStoredSession()) throw new AccountUnavailable();
+    return { signedIn: false, account: null };
+  }
   let res: Response;
   try {
     res = await fetch('/api/account/me', { headers: { Authorization: `Bearer ${token}` }, signal: timeoutSignal(15_000) });
@@ -245,7 +249,16 @@ export async function signUp(phone: string, password: string): Promise<void> {
   }
 }
 
+const beforeSignOut = new Set<() => Promise<unknown>>();
+
+/** Work that needs the login still in place, such as asking the server to forget a position. */
+export function onBeforeSignOut(task: () => Promise<unknown>): void {
+  beforeSignOut.add(task);
+}
+
 export async function signOut(): Promise<void> {
   if (!hasStoredSession()) return;
+  // A task that fails (no signal) must not keep the person signed in.
+  await Promise.allSettled([...beforeSignOut].map((task) => task()));
   await (await getSupabase())?.auth.signOut();
 }

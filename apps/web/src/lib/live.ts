@@ -16,9 +16,9 @@ import { accessToken } from './session';
 const POLL_DOWN_MS = 20_000;
 const POLL_UP_MS = 60_000;
 const REFRESH: Record<string, string[]> = {
-  market: ['market-lots', 'farmer-dashboard', 'price-overview', 'engine-feed'],
+  market: ['market-lots', 'market-lot', 'farmer-dashboard', 'price-overview', 'engine-feed'],
   prices: ['price-overview', 'price-crop', 'price-check'],
-  offers: ['farmer-dashboard', 'demands', 'demand', 'engine-feed', 'contracts', 'contract', 'notifications'],
+  offers: ['market-lot', 'farmer-dashboard', 'demands', 'demand', 'engine-feed', 'contracts', 'contract', 'notifications'],
   demands: ['demands', 'demand', 'farmer-dashboard', 'engine-feed', 'price-overview'],
   notifications: ['notifications', 'farmer-dashboard', 'contracts', 'contract', 'driver-jobs', 'engine-feed'],
   alerts: ['notifications', 'farmer-dashboard', 'price-overview'],

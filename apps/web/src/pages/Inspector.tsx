@@ -441,7 +441,7 @@ const draftKey = (id: string) => `f2m.inspect.${id}`;
 
 function readDraft(id: string): Draft {
   try {
-    return { ...EMPTY, ...(JSON.parse(sessionStorage.getItem(draftKey(id)) ?? '{}') as Partial<Draft>) };
+    return { ...EMPTY, ...(JSON.parse(localStorage.getItem(draftKey(id)) ?? '{}') as Partial<Draft>) };
   } catch {
     return EMPTY;
   }
@@ -480,7 +480,7 @@ function ReportForm({ job, name, awaitingPickup }: { job: InspectorJob; name: st
     setDraft(next);
     setProblems((p) => ({ ...p, ...Object.fromEntries(Object.keys(part).map((k) => [k, undefined])) }));
     try {
-      sessionStorage.setItem(draftKey(job.id), JSON.stringify(next));
+      localStorage.setItem(draftKey(job.id), JSON.stringify(next));
     } catch {
       // Private browsing or a full phone: the form still works, it just is not kept.
     }
@@ -491,7 +491,7 @@ function ReportForm({ job, name, awaitingPickup }: { job: InspectorJob; name: st
       api<{ ok: true; appliedAsGrade: boolean }>(`/api/inspector/jobs/${job.id}/report`, { method: 'POST', body: JSON.stringify(report) }),
     onSuccess: async (res) => {
       try {
-        sessionStorage.removeItem(draftKey(job.id));
+        localStorage.removeItem(draftKey(job.id));
       } catch {
         // Nothing kept, nothing to remove.
       }
@@ -507,6 +507,9 @@ function ReportForm({ job, name, awaitingPickup }: { job: InspectorJob; name: st
   });
 
   const problemText = (err: unknown): string => {
+    // Never sent later: a report can set the grade, and the grade moves money.
+    if (err instanceof ApiError && err.status === 0)
+      return t('web.inspector.errSignal', 'Not sent: no signal. What you typed is kept on this phone. Send it again when you have one.');
     if (err instanceof ApiError && err.code === 'PICKUP_NOT_CONFIRMED')
       return t('web.inspector.errPickup', 'Not sent: pickup is not confirmed yet. Ask the farmer or buyer to confirm it, then send again.');
     if (err instanceof ApiError && err.code === 'INSPECTION_CLOSED')

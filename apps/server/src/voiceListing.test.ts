@@ -80,9 +80,9 @@ describe('voice listing pipeline (M29, D-038)', () => {
     }
   });
 
-  it('an unregistered caller hears register-first and no lot is created', async () => {
+  it('an unregistered caller is offered to join first, and no lot is created', async () => {
     const xml = await callListingLine('+233207470999');
-    expect(xml).toContain('not registered');
+    expect(xml).toContain('new to Farm to Market');
     expect(xml).not.toContain('<Record');
   });
 

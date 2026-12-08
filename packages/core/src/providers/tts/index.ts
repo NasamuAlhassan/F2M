@@ -21,6 +21,8 @@ export interface TtsProvider {
    * to the gateway voice. False for anything that will never arrive.
    */
   isPending?(opts: { text: string; locale: string }): boolean;
+  /** Where the clip for this text is kept in the media store, so lines can be joined (prompt.ts). */
+  clipKey?(opts: { text: string; locale: string }): string | null;
 }
 
 export class MockTtsProvider implements TtsProvider {
@@ -96,6 +98,11 @@ export class SpaceTtsProvider implements TtsProvider {
         ? this.store.url(`${this.keyPrefix}${opts.locale}/${hash}.wav`, { absolute: true })
         : `${config.PUBLIC_BASE_URL}/tts/${opts.locale}/${hash}.wav`,
     };
+  }
+
+  clipKey(opts: { text: string; locale: string }): string | null {
+    // Only the shared store's clips can be read back and joined; a test's own folder cannot.
+    return this.keyPrefix ? (this.clip(opts)?.file ?? null) : null;
   }
 
   isPending(opts: { text: string; locale: string }): boolean {

@@ -120,6 +120,8 @@ export interface ListRowProps {
   accessory?: 'chevron' | 'check' | ReactNode;
   /** Makes the whole row one link (a drill-in: it slides in from the right). */
   to?: string;
+  /** Router state carried by the link, e.g. where its Back should lead. */
+  state?: unknown;
   /** Makes the whole row one button. With `to`, runs before navigating. */
   onClick?: () => void;
   /** A record (a lot, a sale): the title in Headline (600) instead of Body. */
@@ -145,6 +147,7 @@ export function ListRow({
   trailing,
   accessory,
   to,
+  state,
   onClick,
   record = false,
   pressed,
@@ -177,6 +180,7 @@ export function ListRow({
     return (
       <Link
         to={to}
+        state={state}
         viewTransition
         aria-label={aria['aria-label']}
         onClick={() => {

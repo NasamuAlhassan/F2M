@@ -1,3 +1,4 @@
+import { FirstSteps } from '../components/FirstSteps';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
@@ -1777,6 +1778,7 @@ export function FarmerDashboardPage() {
   return (
     <>
       <PageHeader kicker={kicker} title={pageTitle} summary={summary} />
+      <FirstSteps role="farmer" />
       {/* One column in the order a seller acts, and the DOM is in that order.
           From xl the figures and the listing card sit in a side column by grid
           placement: the side spans every row, and the last row (1fr) takes any

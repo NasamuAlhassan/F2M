@@ -627,3 +627,39 @@ The owner asked for any number to be able to sign up. The Before User Created ho
 - The owner was told what this exposes and chose it without a stand-in guard: anyone who knows a number can sign up with it and get the F2M records it holds, including payments, accepting offers and asking for deletion.
 - The function and invite list are kept, so enabling the hook restores invite-only.
 - Revisit before real users or real money: SMS confirmation, the invite list, or reviewer approval before a login is linked to an existing record.
+
+## D-063 · 2026-12-08 · A new caller joins by voice on the listing line
+
+Registering needed the text menu or the website, so a farmer who cannot read was stopped at "dial the code first".
+
+- A number with no profile now registers on the call: language (when more than English is live), agreement (recorded as consent), region by key, name by voice, then a read-back that must be confirmed. The mobile-money number is the caller's.
+- The name is taken from what was said, not its English translation. After three unclear tries the call points to the text menu rather than guess.
+- A driver's or buyer's number is refused (one phone, one role).
+- The new prompts are English until the other languages are drafted and checked.
+
+## D-064 · 2026-12-08 · Drivers who leave a job, and return loads
+
+A driver could accept a job and then neither come nor give it up, leaving the produce and the buyer's fee waiting.
+
+- A funded job can be given back before loading, and is taken back after `DRIVER_PICKUP_DUE_HOURS` with no pickup, only after a text warning. It goes out again (including to drivers who passed the first time) with the same fee still held, so the buyer is not asked to pay twice. A job whose produce has already gone cannot be accepted.
+- The penalty is lost work, not money: points (given back 1, no-show 2), two within 30 days pause new offers for a week. Reviewers can forgive one. A driver who reported being at the farm, or is waiting on an inspector, is not a no-show.
+- A driver who has arrived is free for the next offer, and for a day dispatch ranks them from where they dropped their load, which is how return loads reach them.
+
+## D-065 · 2026-12-08 · Calls speak line by line, so people's recordings can take over
+
+A call's prompt was one piece of text sent to the machine voice, so it could not be made in advance and a person could not replace part of it.
+
+- A prompt is a list of lines. Each line is a person's recording where there is one, else the machine voice from the owner's language Space; the clips are joined into one file on the server (it is not known whether the voice gateway accepts several `<Play>`s).
+- `npm run voice:clips` makes every fixed line in advance. `npm run voice:script` writes the sheets in `docs/recording/` that native speakers record from, and `npm run voice:import` puts their files in place.
+- The English wording is part of a recording's file name, so rewording a line drops the old recording instead of playing the wrong words.
+- The machine voice reads unreviewed machine translations while `I18N_DRAFT_LOCALES_LIVE` is on. This is for building and testing; the recordings and a native speaker's check come before real callers.
+
+## D-066 · 2026-12-08 · The buyer and farmer can follow the driver; only the driver sees the landmark
+
+The owner asked that farm landmarks go to drivers only, and that the buyer and farmer be able to track the driver.
+
+- The landmark is no longer in anything a buyer receives. The assigned driver sees it, and so does an inspector sent to the farm.
+- The driver turns sharing on, from the web page, between the fee being held and arriving. Only the latest position is kept, and it is deleted on arrival, release, cancellation, switching off, or six hours without an update. A basic phone cannot share a position.
+- The buyer and farmer get how far (straight line), which end the driver is heading for, and how old the reading is. Not the coordinates. No map: showing one would send the position to a map company, which is the owner's call.
+- A distance needs a pinned place. Few farms or buyers have a GPS point, so each can tap "I am here" to pin their own end. A job already agreed keeps its fee. A place is saved once, and quotes round the farm to about a kilometre, so nobody can work out a position by moving their own point and reading distances.
+- The privacy notice says all of this. It is a draft and needs the legal review with the rest.

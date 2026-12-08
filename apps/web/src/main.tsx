@@ -3,6 +3,8 @@ import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { createBrowserRouter, Navigate, Outlet, RouterProvider, ScrollRestoration, useLocation } from 'react-router-dom';
 import { AUTH_LOST_EVENT, type Role } from './api';
+import { keepScreens, registerShell } from './lib/offline';
+import { startOutbox } from './lib/outbox';
 import { Layout } from './components/Layout';
 import { PublicShell } from './components/PublicShell';
 import { RouteError } from './components/RouteError';
@@ -44,6 +46,7 @@ const pages = {
   login: () => import('./pages/Login').then((m) => ({ Component: m.LoginPage })),
   publicTrace: () => import('./pages/PublicTrace').then((m) => ({ Component: m.PublicTracePage })),
   market: () => import('./pages/Marketplace').then((m) => ({ Component: m.MarketplacePage })),
+  lotDetail: () => import('./pages/LotDetail').then((m) => ({ Component: m.LotDetailPage })),
   orders: () => import('./pages/Orders').then((m) => ({ Component: m.OrdersPage })),
   contracts: () => import('./pages/Contracts').then((m) => ({ Component: m.ContractsPage })),
   prices: () => import('./pages/Prices').then((m) => ({ Component: m.PricesPage })),
@@ -59,6 +62,7 @@ const pages = {
   help: () => import('./pages/Help').then((m) => ({ Component: m.HelpPage })),
   helpCase: () => import('./pages/Help').then((m) => ({ Component: m.HelpCasePage })),
   privacy: () => import('./pages/Privacy').then((m) => ({ Component: m.PrivacyPage })),
+  terms: () => import('./pages/Terms').then((m) => ({ Component: m.TermsPage })),
 };
 
 // Once a signed-in person's account is known and the browser is idle, fetch
@@ -66,7 +70,7 @@ const pages = {
 // switches without waiting. Never on a data saver or a 2G connection, and
 // never for a visitor (public pages do not render RequireAuth).
 const WARM_FOR: Record<Role, Array<keyof typeof pages>> = {
-  buyer: ['market', 'orders', 'contracts', 'prices', 'deal'],
+  buyer: ['market', 'lotDetail', 'orders', 'contracts', 'prices', 'deal'],
   farmer: ['farmerDashboard', 'prices', 'deal'],
   driver: ['driverJobs', 'deal'],
 };
@@ -90,6 +94,11 @@ const queryClient = new QueryClient({
     mutations: { networkMode: 'always' },
   },
 });
+
+keepScreens(queryClient);
+startOutbox(queryClient);
+// The dev server must not be cached, so the shell worker is for built copies only.
+if (import.meta.env.PROD) registerShell();
 
 // An API call came back 401 (the login expired or was revoked elsewhere):
 // check the account again. RequireAuth then sends the person to
@@ -224,6 +233,12 @@ const router = createBrowserRouter([
         errorElement: <RouteError standalone />,
         children: [{ errorElement: <RouteError />, children: [{ index: true, lazy: pages.privacy }] }],
       },
+      {
+        path: '/terms',
+        element: <OpenToAll />,
+        errorElement: <RouteError standalone />,
+        children: [{ errorElement: <RouteError />, children: [{ index: true, lazy: pages.terms }] }],
+      },
       // Prices belongs to no single role, and to visitors too.
       {
         path: '/prices',
@@ -253,6 +268,7 @@ const router = createBrowserRouter([
                       { path: '/contracts', lazy: pages.contracts },
                       { path: '/demands/:id', lazy: pages.demandDetail },
                       { path: '/contracts/:id', lazy: pages.contractDetail },
+                      { path: '/lots/:id', lazy: pages.lotDetail },
                       { path: '/lots/:id/trace', lazy: pages.trace },
                       // M26 consolidation: old URLs stay alive (deploying live, no dead links).
                       { path: '/demands', element: <Navigate to="/orders" replace /> },

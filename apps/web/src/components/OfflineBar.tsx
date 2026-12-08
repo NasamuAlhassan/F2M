@@ -2,6 +2,7 @@ import { onlineManager } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { intlLocale } from '../api';
 import { useT } from '../lib/i18n';
+import { lastSeenAt } from '../lib/offline';
 
 /**
  * When the phone lost its signal, so a page can say how old what is on screen
@@ -18,6 +19,12 @@ export function useOfflineSince(): number | null {
     [],
   );
   return since;
+}
+
+/** "10:42", with the day when it was not today (an app reopened with saved screens). */
+function when(at: number, code: string): string {
+  const sameDay = new Date(at).toDateString() === new Date().toDateString();
+  return new Date(at).toLocaleString(intlLocale(code), { ...(sameDay ? {} : { weekday: 'short' }), hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
 /** Under the 44px nav bar (plus the notch) on phones, under the 52px toolbar on desk. */
@@ -45,9 +52,7 @@ export function OfflineBar({ className = UNDER_NAV_BAR }: { className?: string }
         <p className="pointer-events-auto flex min-h-11 items-center gap-2.5 rounded-full bg-[var(--hud)] px-4 py-2.5 text-subhead font-medium text-white shadow-[var(--shadow-raised)]">
           {/* #FF9230 on the HUD: 7.62. A fixed hue (DESIGN.md, OfflineBar). */}
           <span aria-hidden className="inline-block h-2 w-2 flex-shrink-0 rounded-full bg-[#ff9230]" />
-          {t('web.nav.offline', 'Offline. Showing what you saw at {time}.', {
-            time: new Date(since).toLocaleTimeString(intlLocale(code), { hour: '2-digit', minute: '2-digit', hour12: false }),
-          })}
+          {t('web.nav.offline', 'Offline. Showing what you saw at {time}.', { time: when(Math.min(since, lastSeenAt() ?? since), code) })}
         </p>
       )}
     </div>
