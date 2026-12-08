@@ -70,6 +70,9 @@ timers. Tests use an in-memory PGlite. No Docker, no cloud account.
   | `CARRIER_WEBHOOK_TOKEN` | another long random string |
   | `ADMIN_USER_IDS` | the reviewers' Supabase user ids, comma-separated (who decides refused claims) |
   | `I18N_DRAFT_LOCALES_LIVE` | `true` |
+  | `TTS_PROVIDER` | `space` (spoken calls; without it calls are text) |
+  | `ASR_PROVIDER` | `space` (hears spoken answers) |
+  | `MT_PROVIDER` | `space` (turns what was said into English) |
   | `PUBLIC_BASE_URL` | leave for now; set in step 4 |
 
 - Deploy. The build creates the tables and reference data. Note the URL, e.g.

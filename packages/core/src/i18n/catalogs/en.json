@@ -3009,5 +3009,13 @@
   "web.track.mapFailed": "The map could not be drawn on this phone just now.",
   "web.track.twoFingers": "Use two fingers to move the map",
   "web.track.showMap": "Show on a map",
-  "web.track.mapNoteFree": "The map comes from OpenFreeMap and uses some mobile data."
+  "web.track.mapNoteFree": "The map comes from OpenFreeMap and uses some mobile data.",
+  "web.phone.heardNothing": "Nothing was heard. Tap to try again, or type what you would say.",
+  "web.phone.speakNow": "Speak now",
+  "web.phone.turnKey": "Your turn: press a number",
+  "web.phone.turnNumber": "Your turn: type the number, then #",
+  "web.phone.tapToHear": "Tap to hear the voice",
+  "web.phone.callVoice": "Call the voice line",
+  "web.phone.dialSilent": "The call speaks and listens. Dial opens the text menu, which is silent on any phone.",
+  "web.phone.stopsItself": "It starts after the beep and stops when you stop speaking."
 }
