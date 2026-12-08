@@ -623,8 +623,9 @@ export function PhonePage() {
     const doc = new DOMParser().parseFromString(xml, 'application/xml');
     const lines = [...doc.querySelectorAll('Say, Play')].flatMap((n): Line[] => {
       if (n.tagName === 'Play') {
+        // As given: on the hosted site recordings live on the file store's own address.
         const url = n.getAttribute('url');
-        return url ? [{ url: toPath(url) }] : [];
+        return url ? [{ url }] : [];
       }
       const text = n.textContent?.trim();
       return text ? [{ text }] : [];
