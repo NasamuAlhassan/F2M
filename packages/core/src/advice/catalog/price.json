@@ -1,0 +1,148 @@
+[
+  {
+    "id": "price.range",
+    "version": 1,
+    "audience": "both",
+    "topic": "price",
+    "trigger": {
+      "fact": "crop.present",
+      "op": "eq",
+      "value": true
+    },
+    "minData": {
+      "all": [
+        {
+          "fact": "price.present",
+          "op": "eq",
+          "value": true
+        },
+        {
+          "fact": "price.confidence",
+          "op": "in",
+          "value": [
+            "high",
+            "medium"
+          ]
+        },
+        {
+          "fact": "price.count",
+          "op": "gte",
+          "value": 3
+        },
+        {
+          "fact": "price.ageDays",
+          "op": "lte",
+          "value": 30
+        }
+      ]
+    },
+    "notEnoughKey": "advice.notEnough.price",
+    "messageKey": "advice.rule.price.range",
+    "shortKey": "advice.short.price.range",
+    "showsPrice": true,
+    "source": {
+      "title": "F2M price and listing records (platform data)",
+      "url": "/prices",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "PLATFORM",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  },
+  {
+    "id": "price.thin",
+    "version": 1,
+    "audience": "both",
+    "topic": "price",
+    "trigger": {
+      "all": [
+        {
+          "fact": "crop.present",
+          "op": "eq",
+          "value": true
+        },
+        {
+          "fact": "price.present",
+          "op": "eq",
+          "value": true
+        },
+        {
+          "any": [
+            {
+              "fact": "price.confidence",
+              "op": "in",
+              "value": [
+                "low",
+                "reference"
+              ]
+            },
+            {
+              "fact": "price.count",
+              "op": "lt",
+              "value": 3
+            },
+            {
+              "fact": "price.ageDays",
+              "op": "gt",
+              "value": 30
+            }
+          ]
+        }
+      ]
+    },
+    "messageKey": "advice.rule.price.thin",
+    "shortKey": "advice.short.price.thin",
+    "showsPrice": false,
+    "source": {
+      "title": "F2M price and listing records (platform data)",
+      "url": "/prices",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "PLATFORM",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  },
+  {
+    "id": "offer.context",
+    "version": 1,
+    "audience": "both",
+    "topic": "offer",
+    "trigger": {
+      "fact": "offer.position",
+      "op": "in",
+      "value": [
+        "below",
+        "inside",
+        "above",
+        "unknown"
+      ]
+    },
+    "minData": {
+      "fact": "offer.position",
+      "op": "in",
+      "value": [
+        "below",
+        "inside",
+        "above"
+      ]
+    },
+    "notEnoughKey": "advice.notEnough.offer",
+    "messageKey": "advice.rule.offer.context",
+    "shortKey": "advice.short.offer.context",
+    "showsPrice": true,
+    "source": {
+      "title": "F2M price and listing records (platform data)",
+      "url": "/prices",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "PLATFORM",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  }
+]

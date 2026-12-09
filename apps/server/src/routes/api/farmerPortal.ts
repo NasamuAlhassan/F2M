@@ -49,6 +49,8 @@ const listLotSchema = z.object({
   harvestedAt: z.number().optional(),
   community: z.string().max(80).optional(),
   landmark: z.string().max(120).optional(),
+  /** Names this request: sending the same key twice makes one listing. Optional. */
+  clientKey: z.string().trim().min(1).max(120).optional(),
 });
 
 const updateLotSchema = z

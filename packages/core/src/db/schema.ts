@@ -174,10 +174,18 @@ export const lots = f2m.table(
     })
       .notNull()
       .default('registered'),
+    /**
+     * What makes one request one listing: the USSD session id (or a web form's own key), so that the same
+     * request arriving twice is one lot, not two. Null where no such id exists. Unique per farmer when set.
+     */
+    clientKey: text('client_key'),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex('lots_code_idx').on(t.lotCode),
+    uniqueIndex('lots_farmer_client_key_idx')
+      .on(t.farmerId, t.clientKey)
+      .where(sql`client_key is not null`),
     index('lots_farmer_idx').on(t.farmerId),
     index('lots_commodity_status_idx').on(t.commodityId, t.status),
   ],
@@ -310,6 +318,15 @@ export const contracts = f2m.table(
     deductionAmount: bigint('deduction_amount', { mode: 'number' }),
     declineReasonKey: text('decline_reason_key'),
     disputeNote: text('dispute_note'),
+    /**
+     * Who ended the order, set where it moves to DECLINED, EXPIRED, CANCELLED or CANCELLED_REFUNDED: the party
+     * who took the action, or 'system' when a timer or the grader closed it. Null while it is live, and on orders
+     * that ended before this column existed. It says who acted, not who was at fault: risk checks read it with
+     * `endReasonKey` and never treat it alone as a cause (docs/plans/intelligence.md, section 7).
+     */
+    endedBy: text('ended_by', { enum: ['farmer', 'buyer', 'driver', 'system', 'staff'] }),
+    /** Why, as a short code: offer_declined, offer_expired, funding_failed, pickup_window_missed, grade_reject, combined_order_short. */
+    endReasonKey: text('end_reason_key'),
     fundingAttempts: bigint('funding_attempts', { mode: 'number' }).notNull().default(0),
     acceptedAt: bigint('accepted_at', { mode: 'number' }),
     fundedAt: bigint('funded_at', { mode: 'number' }),
@@ -516,6 +533,9 @@ export const marketPrices = f2m.table(
 export const PRICE_SOURCES = ['deal', 'market', 'ask', 'offer', 'request', 'reference'] as const;
 export type PriceSource = (typeof PRICE_SOURCES)[number];
 
+export const PRICE_OBSERVATION_STATUSES = ['accepted', 'held', 'rejected'] as const;
+export type PriceObservationStatus = (typeof PRICE_OBSERVATION_STATUSES)[number];
+
 export const priceObservations = f2m.table(
   'price_observations',
   {
@@ -531,6 +551,16 @@ export const priceObservations = f2m.table(
     dataset: text('dataset'),
     /** The thing this price describes (a lot, an offer, a feed row) — lets a changed listing update its row, and an import run twice add nothing. */
     refId: text('ref_id'),
+    /**
+     * Who reported it, as an opaque key and never a phone number: 'farmer:<id>', 'buyer:<id>',
+     * 'deal:<contractId>', 'reporter:<id>', 'feed:<dataset>:<place>'. The daily board counts independent
+     * reporters from this. Null on rows from before it existed (each then counts as its own reporter at half weight).
+     */
+    reporterKey: text('reporter_key'),
+    /** 'accepted' counts; 'held' waits for a person to confirm it; 'rejected' never counts. */
+    status: text('status', { enum: PRICE_OBSERVATION_STATUSES }).notNull().default('accepted'),
+    /** The unit the reporter quoted in (the price per kg is already worked out from it). */
+    unitCode: text('unit_code'),
     observedAt: bigint('observed_at', { mode: 'number' }).notNull(),
     createdAt: createdAt(),
   },
@@ -1249,3 +1279,301 @@ export const driverStrikes = f2m.table(
   (t) => [index('driver_strikes_driver_idx').on(t.driverId)],
 );
 export type DriverStrike = typeof driverStrikes.$inferSelect;
+
+/**
+ * People F2M pays or asks to report what a crop is fetching in their market (docs/plans/intelligence.md,
+ * section 4). Modelled like inspectors: a reviewer appoints them, by phone (USSD) and optionally by web
+ * login. Their weight on the daily board starts low and ramps up (domain/priceReporters.ts).
+ */
+export const PRICE_REPORTER_KINDS = ['agent', 'aggregator', 'driver', 'queen'] as const;
+export type PriceReporterKind = (typeof PRICE_REPORTER_KINDS)[number];
+
+export const priceReporters = f2m.table(
+  'price_reporters',
+  {
+    id: id(),
+    /** The Supabase user id of their web login, when they have one. USSD-only reporters have none. */
+    authUserId: text('auth_user_id'),
+    phone: text('phone').notNull(), // E.164 — the USSD identity
+    name: text('name').notNull(),
+    regionCode: text('region_code')
+      .notNull()
+      .references(() => regions.code),
+    kind: text('kind', { enum: PRICE_REPORTER_KINDS }).notNull(),
+    /** When their weight started to ramp up, ms. */
+    rampStart: bigint('ramp_start', { mode: 'number' }).notNull(),
+    /** 0..1, set by a reviewer from how their reports compare with others. Weight uses it between 0.5 and 1. */
+    reliability: doublePrecision('reliability').notNull().default(0.5),
+    status: text('status', { enum: ['active', 'paused'] }).notNull().default('active'),
+    addedBy: text('added_by').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('price_reporters_phone_idx').on(t.phone), uniqueIndex('price_reporters_auth_user_idx').on(t.authUserId)],
+);
+export type PriceReporter = typeof priceReporters.$inferSelect;
+
+/** Append-only: who added, paused, rescored a reporter, or decided a held report, and why. Never updated or deleted. */
+export const priceReporterEvents = f2m.table(
+  'price_reporter_events',
+  {
+    id: id(),
+    reporterId: text('reporter_id').references(() => priceReporters.id),
+    observationId: text('observation_id').references(() => priceObservations.id),
+    action: text('action').notNull(), // 'added', 'paused', 'resumed', 'reliability', 'report_accepted', 'report_rejected'
+    actor: text('actor').notNull(), // 'admin:<authUserId>'
+    note: text('note').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('price_reporter_events_reporter_idx').on(t.reporterId)],
+);
+
+/**
+ * Every outlook F2M issues, kept so that we can later mark each with what actually happened and
+ * publish our own accuracy (docs/plans/intelligence.md, section 5). Written when the outlook is
+ * issued, filled in ('actual', 'resolved_at') when its target date has passed. One row per outlook.
+ */
+export const FORECAST_KINDS = ['price', 'supply', 'demand'] as const;
+export type ForecastKind = (typeof FORECAST_KINDS)[number];
+
+export const forecastLog = f2m.table(
+  'forecast_log',
+  {
+    id: id(),
+    kind: text('kind', { enum: FORECAST_KINDS }).notNull(),
+    commodityId: text('commodity_id')
+      .notNull()
+      .references(() => commodities.id),
+    regionCode: text('region_code').references(() => regions.code),
+    /** Which method produced it, e.g. 'seasonal-ratio-v1'. */
+    method: text('method').notNull(),
+    /** 'ok', 'not_enough_data', 'no_better_than_baseline', 'stale', 'not_applicable'. */
+    status: text('status').notNull(),
+    issuedAt: bigint('issued_at', { mode: 'number' }).notNull(),
+    /** The moment the outlook is about (end of the horizon), ms. */
+    targetAt: bigint('target_at', { mode: 'number' }).notNull(),
+    /** Pesewas per kg for a price outlook; kilograms for supply and demand. Null when none was given. */
+    point: bigint('point', { mode: 'number' }),
+    low: bigint('low', { mode: 'number' }),
+    high: bigint('high', { mode: 'number' }),
+    /** The nominal coverage of low..high, e.g. 0.8. */
+    intervalLevel: doublePrecision('interval_level'),
+    /** What the same-day "naive" baseline said, so skill can be scored later. */
+    baselinePoint: bigint('baseline_point', { mode: 'number' }),
+    /** Where the outlook was when issued, for the direction count: 'up', 'down' or 'flat'. */
+    direction: text('direction'),
+    /** The whole outlook as served, JSON. */
+    payload: text('payload').notNull().default('{}'),
+    actual: bigint('actual', { mode: 'number' }),
+    resolvedAt: bigint('resolved_at', { mode: 'number' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('forecast_log_commodity_idx').on(t.commodityId, t.issuedAt), index('forecast_log_open_idx').on(t.resolvedAt)],
+);
+export type ForecastLogRow = typeof forecastLog.$inferSelect;
+
+/**
+ * When each published source (the MoFA price file, WFP on HDX, the World Bank series) was last fetched,
+ * and what the newest date in its data was. The board reads it to say "last updated" and "data through".
+ * A failed fetch records its error here and leaves the last good data in place.
+ */
+export const sourceFetches = f2m.table('source_fetches', {
+  source: text('source').primaryKey(), // 'mofa-srid', 'wfp-hdx', 'worldbank'
+  lastRunAt: bigint('last_run_at', { mode: 'number' }),
+  lastOkAt: bigint('last_ok_at', { mode: 'number' }),
+  lastRows: bigint('last_rows', { mode: 'number' }),
+  /** The newest observation date in the data, ISO yyyy-mm-dd. */
+  lastDataDate: text('last_data_date'),
+  /** What went wrong the last time, in words; never a URL with a token in it. */
+  lastError: text('last_error'),
+});
+export type SourceFetch = typeof sourceFetches.$inferSelect;
+
+/**
+ * What a farmer says she will have to sell, asked by USSD ("Will you have maize to sell? Next month /
+ * In two months / Not planting") and shown only as a summary labelled "farmers say" once enough farmers
+ * have answered (domain/supplyOutlook.ts). A newer answer for the same crop and month supersedes the old
+ * one, which stays on record. docs/plans/intelligence.md, section 5.
+ */
+export const SUPPLY_INTENTION_STATUSES = ['planned', 'not_planting', 'superseded'] as const;
+export type SupplyIntentionStatus = (typeof SUPPLY_INTENTION_STATUSES)[number];
+
+export const supplyIntentions = f2m.table(
+  'supply_intentions',
+  {
+    id: id(),
+    farmerId: text('farmer_id')
+      .notNull()
+      .references(() => farmers.id),
+    commodityId: text('commodity_id')
+      .notNull()
+      .references(() => commodities.id),
+    regionCode: text('region_code')
+      .notNull()
+      .references(() => regions.code),
+    /** Kilograms the farmer expects to have; 0 for "not planting". */
+    expectedKg: doublePrecision('expected_kg').notNull().default(0),
+    /** The month she expects to have it, 'YYYY-MM' (UTC). */
+    expectedMonth: text('expected_month').notNull(),
+    status: text('status', { enum: SUPPLY_INTENTION_STATUSES }).notNull().default('planned'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('supply_intentions_farmer_idx').on(t.farmerId, t.commodityId), index('supply_intentions_crop_month_idx').on(t.commodityId, t.expectedMonth)],
+);
+export type SupplyIntention = typeof supplyIntentions.$inferSelect;
+
+/**
+ * Sowing, harvest and lean-season months, curated by hand from sources a person read (never scraped, never
+ * guessed): each row carries where it was read and on what date. `zone` is 'north' (one rainy season) or
+ * 'south' (two); null means the source does not say. `commodityId` null means "cereals" or "the whole
+ * country" as the source words it, in `note`. A month may be missing when the source gives only one end
+ * ("harvest ends in September"). The outlook reads it as a plausibility note, never as a volume.
+ */
+export const CROP_CALENDAR_KINDS = ['sowing', 'harvest', 'lean'] as const;
+export type CropCalendarKind = (typeof CROP_CALENDAR_KINDS)[number];
+
+export const cropCalendar = f2m.table(
+  'crop_calendar',
+  {
+    id: id(),
+    zone: text('zone', { enum: ['north', 'south'] }),
+    regionCode: text('region_code').references(() => regions.code),
+    commodityId: text('commodity_id').references(() => commodities.id),
+    kind: text('kind', { enum: CROP_CALENDAR_KINDS }).notNull(),
+    /** Calendar months 1 to 12; either may be null when the source gives only one end. */
+    monthFrom: bigint('month_from', { mode: 'number' }),
+    monthTo: bigint('month_to', { mode: 'number' }),
+    sourceTitle: text('source_title').notNull(),
+    sourceUrl: text('source_url').notNull(),
+    /** The day a person read the source, ISO yyyy-mm-dd. */
+    readOn: text('read_on').notNull(),
+    note: text('note'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('crop_calendar_commodity_idx').on(t.commodityId)],
+);
+export type CropCalendarRow = typeof cropCalendar.$inferSelect;
+
+/** A staff switch that hides one kind of outlook for one crop (a kill switch with a reason). One row per crop and kind. */
+export const outlookSwitches = f2m.table(
+  'outlook_switches',
+  {
+    id: id(),
+    commodityId: text('commodity_id')
+      .notNull()
+      .references(() => commodities.id),
+    kind: text('kind', { enum: FORECAST_KINDS }).notNull(),
+    suppressed: boolean('suppressed').notNull().default(true),
+    note: text('note').notNull(),
+    /** 'admin:<authUserId>' */
+    reviewer: text('reviewer').notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' })
+      .notNull()
+      .$defaultFn(() => Date.now()),
+  },
+  (t) => [uniqueIndex('outlook_switches_crop_kind_idx').on(t.commodityId, t.kind)],
+);
+export type OutlookSwitch = typeof outlookSwitches.$inferSelect;
+
+export const ADVICE_RATINGS = ['helpful', 'not_helpful', 'wrong'] as const;
+export const ADVICE_ROLES = ['farmer', 'buyer', 'driver'] as const;
+
+/**
+ * A person's verdict on one advice item (docs/plans/intelligence.md, section 6). Deliberately anonymous: the rule and
+ * its version, the kind of account (never which one), the rating, an optional short note, and when. No phone, name or id.
+ */
+export const adviceFeedback = f2m.table(
+  'advice_feedback',
+  {
+    id: id(),
+    ruleId: text('rule_id').notNull(),
+    ruleVersion: integer('rule_version').notNull(),
+    role: text('role', { enum: ADVICE_ROLES }).notNull(),
+    rating: text('rating', { enum: ADVICE_RATINGS }).notNull(),
+    note: text('note'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('advice_feedback_rule_idx').on(t.ruleId, t.rating)],
+);
+export type AdviceFeedback = typeof adviceFeedback.$inferSelect;
+
+/** A staff switch that pulls one advice rule at once, with the reason. One row per rule. */
+export const adviceSwitches = f2m.table('advice_switches', {
+  ruleId: text('rule_id').primaryKey(),
+  suppressed: boolean('suppressed').notNull().default(true),
+  note: text('note').notNull(),
+  /** 'admin:<authUserId>' */
+  reviewer: text('reviewer').notNull(),
+  updatedAt: bigint('updated_at', { mode: 'number' })
+    .notNull()
+    .$defaultFn(() => Date.now()),
+});
+export type AdviceSwitch = typeof adviceSwitches.$inferSelect;
+
+export const FLAG_CATEGORIES = ['trust', 'help', 'system'] as const;
+export const FLAG_SEVERITIES = ['info', 'review', 'urgent'] as const;
+export const FLAG_SUBJECT_KINDS = ['farmer', 'buyer', 'lot', 'contract', 'group'] as const;
+export const FLAG_STATUSES = ['open', 'in_review', 'dismissed', 'confirmed', 'expired'] as const;
+export const FLAG_EVENT_KINDS = ['opened', 'status', 'note', 'expired'] as const;
+
+/**
+ * A question for a person (docs/plans/intelligence.md, section 7): something unusual that a reviewer may want to look
+ * at, never a finding. A flag changes nothing about the people or records it names. It holds ids and counts only:
+ * no names, phone numbers, transcripts or device data (a reviewer looks the person up through the admin screens).
+ * `sentence`, `evidence`, `minimumEvidence`, `found`, `harmlessExplanations` and `suggestedActions` are JSON text;
+ * the sentence is a catalogue key with counts as parameters, never a baked string.
+ */
+export const riskFlags = f2m.table(
+  'risk_flags',
+  {
+    id: id(),
+    rule: text('rule').notNull(),
+    category: text('category', { enum: FLAG_CATEGORIES }).notNull(),
+    severity: text('severity', { enum: FLAG_SEVERITIES }).notNull(),
+    subjectKind: text('subject_kind', { enum: FLAG_SUBJECT_KINDS }).notNull(),
+    subjectId: text('subject_id').notNull(),
+    sentence: text('sentence').notNull(), // JSON { key, params }
+    evidence: text('evidence').notNull().default('{}'), // JSON: ids and counts
+    minimumEvidence: text('minimum_evidence').notNull().default('{}'), // JSON: what the rule needs before it speaks
+    found: text('found').notNull().default('{}'), // JSON: what was found against that
+    harmlessExplanations: text('harmless_explanations').notNull().default('[]'), // JSON [{ key, state: present | absent | unknown }]
+    moneyAtStake: bigint('money_at_stake', { mode: 'number' }), // pesewas
+    suggestedActions: text('suggested_actions').notNull().default('[]'), // JSON list of catalogue keys
+    status: text('status', { enum: FLAG_STATUSES }).notNull().default('open'),
+    /** True while RISK_FLAGS is 'shadow': computed and stored, shown to staff only on request, to nobody else. */
+    shadow: boolean('shadow').notNull().default(true),
+    /** One flag per rule, subject and episode: a rule does not raise the same flag twice. */
+    dedupeKey: text('dedupe_key').notNull(),
+    createdAt: createdAt(),
+    updatedAt: bigint('updated_at', { mode: 'number' })
+      .notNull()
+      .$defaultFn(() => Date.now()),
+    closedAt: bigint('closed_at', { mode: 'number' }),
+  },
+  (t) => [
+    uniqueIndex('risk_flags_dedupe_idx').on(t.dedupeKey),
+    index('risk_flags_status_idx').on(t.status, t.shadow),
+    index('risk_flags_subject_idx').on(t.subjectKind, t.subjectId),
+  ],
+);
+export type RiskFlag = typeof riskFlags.$inferSelect;
+
+/** What happened to a flag, append-only: opened, moved by a reviewer, annotated, or closed by the clock. */
+export const flagEvents = f2m.table(
+  'flag_events',
+  {
+    id: id(),
+    flagId: text('flag_id')
+      .notNull()
+      .references(() => riskFlags.id),
+    at: bigint('at', { mode: 'number' })
+      .notNull()
+      .$defaultFn(() => Date.now()),
+    kind: text('kind', { enum: FLAG_EVENT_KINDS }).notNull(),
+    toStatus: text('to_status', { enum: FLAG_STATUSES }),
+    note: text('note'),
+    /** 'admin:<authUserId>', or 'system' for the engine. */
+    reviewer: text('reviewer'),
+  },
+  (t) => [index('flag_events_flag_idx').on(t.flagId, t.at)],
+);
+export type FlagEvent = typeof flagEvents.$inferSelect;

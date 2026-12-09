@@ -107,7 +107,7 @@ export async function createDemand(input: CreateDemandInput): Promise<Demand> {
   // What the buyer is prepared to pay for the lowest grade they accept is a market signal too (D-053).
   const wantedPerKg = priceTerms[minBand as keyof PriceTerms] as number | undefined;
   if (wantedPerKg && wantedPerKg > 0) {
-    await observePrice({ commodityId: commodity.id, regionCode: input.regionCode, pricePerKg: wantedPerKg, source: 'request', refId: demand.id });
+    await observePrice({ commodityId: commodity.id, regionCode: input.regionCode, pricePerKg: wantedPerKg, source: 'request', refId: demand.id, reporterKey: `buyer:${demand.buyerId}` });
   }
 
   publishLive({ topic: 'demands', audience: ['all'], ref: { demandId: demand.id } });

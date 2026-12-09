@@ -623,6 +623,316 @@ export interface AdminCase {
   reporter: { name: string; phone: string | null } | null;
   order: { id: string; state: string; commodity: string; quantityKg: number } | null;
 }
+/**
+ * The daily price board (GET /api/prices/board, docs/plans/intelligence.md section 4). Prices are
+ * pesewas per kg. A crop has a headline price only when enough different people support it; the
+ * three lines (observed, official, estimate) are never merged.
+ */
+export type BoardKind = 'report' | 'deal' | 'ask' | 'estimate' | 'official' | 'practice';
+export type BoardStatus = 'confirmed' | 'thin' | 'stale' | 'none';
+export interface BoardLine {
+  pricePerKg: number | null;
+  low: number;
+  high: number;
+  /** A plain date, YYYY-MM-DD. */
+  day: string;
+  ageDays: number;
+  n: number;
+  kind: BoardKind;
+  place: string;
+  unit: 'kg';
+  source: string;
+  /** A published source: when F2M last fetched it, and the newest date in its data. */
+  updatedAt: number | null;
+  dataThrough: string | null;
+  /** The credit a published line must carry. */
+  credit: string | null;
+  /** Older than the crop's stale limit: say so, never lead with it. */
+  old: boolean;
+}
+export interface BoardCrop {
+  commodityCode: string;
+  commodityName: string;
+  perishable: boolean;
+  unit: { code: string; name: string; kgPerUnit: number } | null;
+  status: BoardStatus;
+  headline: {
+    /** Null while thin: only the range is known. */
+    pricePerKg: number | null;
+    pricePerUnit: number | null;
+    low: number;
+    high: number;
+    day: string;
+    ageDays: number;
+    nReports: number;
+    nReporters: number;
+    kinds: Array<'deal' | 'report' | 'ask'>;
+    unattributed: number;
+  } | null;
+  /** pct is a fraction: 0.05 is 5% up on fromDay. */
+  change: { pct: number; fromDay: string } | null;
+  lastConfirmed: { day: string; pricePerKg: number } | null;
+  lines: { observed: BoardLine | null; official: BoardLine | null; estimate: BoardLine | null };
+  nearest: {
+    regionCode: string;
+    name: string;
+    distanceKm: number;
+    status: 'confirmed' | 'thin';
+    pricePerKg: number | null;
+    low: number;
+    high: number;
+    day: string;
+    kind: BoardKind;
+  } | null;
+  series: Array<{ day: string; pricePerKg: number | null; n: number; status: 'confirmed' | 'thin' }>;
+  /** One server-built sentence, in the reader's language, for screen readers and for USSD and voice. */
+  sentence: string;
+  sparklineSentence: string;
+}
+export interface PriceBoard {
+  generatedAt: number;
+  simulated: boolean;
+  regionCode: string | null;
+  crops: BoardCrop[];
+}
+
+/** An open buyer request as a farmer sees it (GET /api/farmer/requests), nearest first. */
+export interface FarmerRequest {
+  id: string;
+  commodityCode: string;
+  commodityName: string;
+  remainingKg: number;
+  minBand: string;
+  combined: boolean;
+  /** The buyer's price per kg for the lowest grade they take. */
+  targetPricePerKg: number | null;
+  windowStart: number;
+  windowEnd: number;
+  regionCode: string;
+  regionName: string;
+  buyerName: string;
+  distanceKm: number;
+}
+
+/**
+ * Outlooks (docs/plans/intelligence.md, section 5): what the records say about the season and the weeks
+ * ahead. Descriptions, never instructions. Every answer says "not enough data" in its own sentence when so.
+ */
+export type OutlookStatus = 'ok' | 'not_enough_data' | 'no_better_than_baseline' | 'stale' | 'not_applicable';
+export interface OutlookCommon {
+  status: OutlookStatus;
+  reasonKeys: string[];
+  nature: 'reported' | 'estimated';
+  confidence?: 'low' | 'medium';
+  /** One server-built sentence in the reader's language. */
+  sentence: string;
+}
+export interface OutlookForwardMove {
+  monthsAhead: 1 | 2;
+  targetAt: number;
+  /** Pesewas per kg. */
+  point: number;
+  low: number;
+  high: number;
+  move: number;
+  sentence: string;
+}
+export interface OutlookCalendarNote {
+  kind: string;
+  zone: string;
+  monthFrom: number | null;
+  monthTo: number | null;
+  note: string | null;
+  sourceTitle: string;
+  sourceUrl: string;
+  readOn: string;
+}
+export interface PriceOutlookView extends OutlookCommon {
+  descriptor: { years: number; lowMonth: number; highMonth: number; spread: Array<{ month: number; index: number; low: number; high: number; years: number }>; sentence: string } | null;
+  trend: { windowDays: number; direction: string; change: number; sentence: string } | null;
+  /** Present only for a crop whose forecast has beaten "same as now" on past months. */
+  nextMonth?: OutlookForwardMove;
+  twoMonths?: OutlookForwardMove;
+  calendar: OutlookCalendarNote[];
+}
+export interface PriceOutlookAnswer {
+  generatedAt: number;
+  outlook: PriceOutlookView;
+  disclaimer: string;
+}
+export interface MarketBucket {
+  weekStart: number;
+  kg: number;
+  lots: number;
+  people: number;
+}
+export interface BucketedOutlookView extends OutlookCommon {
+  perishable: boolean;
+  totalKg: number;
+  weeks: MarketBucket[];
+  otherKg: number;
+}
+export interface SupplyOutlookAnswer {
+  generatedAt: number;
+  reported: BucketedOutlookView;
+  farmersSay: OutlookCommon & { months: Array<{ month: string; farmers: number; answered: number; kg: number }> };
+  disclaimer: string;
+}
+export interface DemandOutlookAnswer {
+  generatedAt: number;
+  requests: BucketedOutlookView;
+  cadence: OutlookCommon & { buyers?: number; medianGapDays?: number | null };
+  disclaimer: string;
+}
+
+/** One piece of advice from published research (GET /api/farmer/advice and the others). Never an instruction; no reviewer exists. */
+export interface AdviceItem {
+  id: string;
+  text: string;
+  short: string;
+  why: string;
+  source: { title: string; url: string; readOn: string };
+  evidenceGrade: string;
+  reviewState: 'published-research';
+  reviewedOn: null;
+  expiresOn: string;
+  standing: string[];
+  locale: string;
+  lotId?: string;
+  commodityCode?: string;
+}
+
+export interface AdviceAnswer {
+  items: AdviceItem[];
+  notEnoughData: Array<{ topic: string; ruleId: string | null; text: string; commodityCode?: string }>;
+  standing: { research: string; estimate: string };
+  locale: string;
+  requestedLocale: string;
+}
+
+/** An advice rule as staff see it (GET /api/admin/advice-rules). */
+export interface AdminAdviceRule {
+  id: string;
+  version: number;
+  audience: string;
+  topic: string;
+  status: string;
+  state: 'live' | 'draft' | 'retired' | 'expired' | 'suppressed';
+  serving: boolean;
+  source: { title: string; url: string; readOn: string };
+  evidenceGrade: string;
+  expiresOn: string;
+  feedback: { helpful: number; not_helpful: number; wrong: number };
+  suppression: { suppressed: boolean; note: string; reviewer: string; updatedAt: number } | null;
+}
+
+/** A risk flag: a question for a reviewer, never a finding about a person (GET /api/admin/flags). Staff only. */
+export interface AdminFlag {
+  id: string;
+  rule: string;
+  ruleTitle: string;
+  severity: 'info' | 'review' | 'urgent';
+  category: 'trust' | 'help' | 'system';
+  subject: { kind: 'farmer' | 'buyer' | 'lot' | 'contract' | 'group'; id: string };
+  sentence: string;
+  evidence: unknown;
+  minimumEvidence: unknown;
+  found: unknown;
+  harmlessExplanations: Array<{ key: string; label: string; state: 'present' | 'absent' | 'unknown' }>;
+  moneyAtStake: number | null;
+  suggestedActions: Array<{ key: string; label: string }>;
+  ageDays: number;
+  status: 'open' | 'in_review' | 'dismissed' | 'confirmed' | 'expired';
+  shadow: boolean;
+  createdAt: number;
+  updatedAt: number;
+  closedAt: number | null;
+  expiresAt: number | null;
+}
+
+export interface AdminFlagEvent {
+  id: string;
+  at: number;
+  kind: 'opened' | 'status' | 'note' | 'expired';
+  toStatus: AdminFlag['status'] | null;
+  note: string | null;
+  reviewer: string | null;
+}
+
+export interface AdminFlagList {
+  mode: 'off' | 'shadow' | 'on';
+  flags: AdminFlag[];
+  nextCursor: string | null;
+}
+
+/** A crop and outlook kind a person has switched off or back on (GET /api/admin/outlook-switches). */
+export interface OutlookSwitch {
+  commodityCode: string;
+  kind: 'price' | 'supply' | 'demand';
+  suppressed: boolean;
+  note: string;
+  reviewer: string | null;
+  updatedAt: number;
+}
+
+/** A published price source and when F2M last fetched it (GET /api/admin/price-sources). */
+export interface AdminPriceSource {
+  source: string;
+  label: string;
+  note: string;
+  /** Loaded by hand: never fetched on a schedule. */
+  manual: boolean;
+  lastRunAt: number | null;
+  lastOkAt: number | null;
+  lastRows: number | null;
+  /** The newest date in the data, YYYY-MM-DD. */
+  lastDataDate: string | null;
+  lastError: string | null;
+}
+
+/** A market price a reporter sent that looks far from the usual (GET /api/admin/price-reports). */
+export interface AdminPriceReport {
+  id: string;
+  status: 'accepted' | 'held' | 'rejected';
+  commodityCode: string;
+  regionCode: string | null;
+  market: string | null;
+  /** Pesewas per kg. */
+  pricePerKg: number;
+  unitCode: string | null;
+  observedAt: number;
+  createdAt: number;
+  reporter: { id: string; name: string; kind: 'agent' | 'aggregator' | 'driver' | 'queen' } | null;
+  /** The 90-day usual price it was set against, and how many times that it is. */
+  usualPerKg: number | null;
+  ratio: number | null;
+}
+export interface AdminReporter {
+  id: string;
+  phone: string;
+  name: string;
+  regionCode: string;
+  kind: 'agent' | 'aggregator' | 'driver' | 'queen';
+  reliability: number;
+  status: 'active' | 'paused';
+  createdAt: number;
+  /** What their reports count for now, 0 to 1. */
+  weight: number;
+  reportsToday: number;
+}
+
+/** A group as a reviewer sees it (GET /api/admin/groups). */
+export interface AdminGroup {
+  id: string;
+  name: string;
+  kind: GroupKind;
+  regionName: string;
+  community: string | null;
+  representative: { name: string; phone: string | null };
+  members: number;
+  verifiedAt: number | null;
+  createdAt: number;
+}
 export interface AdminCaseEvent {
   id: string;
   /** 'reporter', or 'admin:233…'. */

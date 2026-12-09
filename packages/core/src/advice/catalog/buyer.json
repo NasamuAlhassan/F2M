@@ -1,0 +1,82 @@
+[
+  {
+    "id": "buyer.thin-supply",
+    "version": 1,
+    "audience": "buyer",
+    "topic": "supply",
+    "trigger": {
+      "all": [
+        {
+          "fact": "crop.present",
+          "op": "eq",
+          "value": true
+        },
+        {
+          "fact": "market.sellers",
+          "op": "gt",
+          "value": 0
+        },
+        {
+          "any": [
+            {
+              "fact": "market.sellers",
+              "op": "lt",
+              "value": 2
+            },
+            {
+              "fact": "market.shortKg",
+              "op": "gt",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    "messageKey": "advice.rule.buyer.thin-supply",
+    "shortKey": "advice.short.buyer.thin-supply",
+    "showsPrice": false,
+    "source": {
+      "title": "F2M price and listing records (platform data)",
+      "url": "/prices",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "PLATFORM",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  },
+  {
+    "id": "buyer.no-supply",
+    "version": 1,
+    "audience": "buyer",
+    "topic": "supply",
+    "trigger": {
+      "all": [
+        {
+          "fact": "crop.present",
+          "op": "eq",
+          "value": true
+        },
+        {
+          "fact": "market.sellers",
+          "op": "eq",
+          "value": 0
+        }
+      ]
+    },
+    "messageKey": "advice.rule.buyer.no-supply",
+    "shortKey": "advice.short.buyer.no-supply",
+    "showsPrice": false,
+    "source": {
+      "title": "F2M price and listing records (platform data)",
+      "url": "/prices",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "PLATFORM",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  }
+]

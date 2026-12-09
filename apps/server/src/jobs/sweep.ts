@@ -13,6 +13,9 @@ import {
   refundIdleFees,
   releaseNoShows,
   refreshPriceFeeds,
+  resolveDueOutlooks,
+  runRiskFlagsIfDue,
+  startScheduledPriceFetch,
   sweepAlerts,
   refundMissedPickups,
   releaseDuePayments,
@@ -89,6 +92,13 @@ export async function sweepOnce(now = Date.now(), opts: { alerts?: boolean } = {
   await step(async () => void (await recoverStuckJobFunding(now)), undefined);
   const { resolved: paymentsResolved } = await step(() => pollPaymentsOnce(now), { resolved: 0 });
   const prices = await step(() => refreshPriceFeeds(now), { feedAccepted: 0, wfpImported: 0 });
+  // Published price sources (MoFA, WFP): off unless PRICE_FETCH allows it; at most once per source per 20 hours;
+  // runs after the sweep's own work (in the background) and cannot throw into it.
+  await step(async () => startScheduledPriceFetch(now), undefined);
+  // Score the outlooks whose date has passed against what happened: once a day, however many servers run the sweep.
+  await step(async () => ((await dueEvery('lease.sweep.outlook', OUTLOOK_RESOLVE_EVERY_MS, now)) ? void (await resolveDueOutlooks(now)) : undefined), undefined);
+  // Risk flags for staff (RISK_FLAGS: off, shadow or on): at most once an hour; changes nothing but the flag tables and cannot throw.
+  await step(async () => void (await runRiskFlagsIfDue(now)), undefined);
   const alerts = opts.alerts === false ? { watches: 0, moves: 0 } : await step(() => sweepAlerts(now), { watches: 0, moves: 0 });
   const smsDelivered = await step(() => sendPendingNotifications(), 0);
   await step(async () => void (await placePendingVoiceCalls()), undefined);
@@ -139,6 +149,8 @@ const LEASE_MS = 75_000;
 const SLOW_WAIT_MS = 20_000;
 /** Price lines and sharp moves are worked out over days of prices: every five minutes is plenty. */
 const ALERTS_EVERY_MS = 5 * 60_000;
+/** Outlooks come due by the day: resolving them more often finds nothing new (docs/plans/intelligence.md, section 5). */
+const OUTLOOK_RESOLVE_EVERY_MS = 24 * 60 * 60_000;
 /** When the slow lane last finished a pass: what the diagnostics read (the lease row alone cannot tell the lanes apart). */
 export const SLOW_SWEEP_LAST_RAN = 'sweep.slow.last';
 /** Set while the latest slow pass had a step that failed; cleared by the next clean pass. */

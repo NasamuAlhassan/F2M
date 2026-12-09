@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, gte, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, ne, or } from 'drizzle-orm';
 import { db } from '../db/client';
-import { lots, demands, priceObservations, type PriceObservation, type PriceSource } from '../db/schema';
+import { lots, demands, priceObservations, type PriceObservation, type PriceObservationStatus, type PriceSource } from '../db/schema';
 import { t } from '../i18n';
 import { publishLive } from './events';
 import { DomainError } from './errors';
@@ -46,6 +46,16 @@ export interface RecordPriceInput {
   dataset?: string | null;
   refId?: string | null;
   observedAt?: number;
+  /**
+   * Who reported it, as an opaque key (never a phone number): 'farmer:<id>', 'buyer:<id>', 'deal:<contractId>',
+   * 'reporter:<id>'. The daily board counts independent reporters from it (domain/priceBoard.ts). Leave out when
+   * unknown: the row then counts as its own reporter at half weight on the board.
+   */
+  reporterKey?: string | null;
+  /** 'accepted' (default) counts; 'held' waits for a person; 'rejected' never counts. */
+  status?: PriceObservationStatus;
+  /** The unit the price was quoted in, when it was (the price per kg is already worked out). */
+  unitCode?: string | null;
 }
 
 /**
@@ -64,6 +74,9 @@ export async function recordPrice(input: RecordPriceInput): Promise<PriceObserva
     source: input.source,
     dataset: input.dataset ?? null,
     refId: input.refId ?? null,
+    reporterKey: input.reporterKey ?? null,
+    status: input.status ?? ('accepted' as const),
+    unitCode: input.unitCode ?? null,
     observedAt: input.observedAt ?? Date.now(),
   };
   const row = (await db
@@ -71,7 +84,15 @@ export async function recordPrice(input: RecordPriceInput): Promise<PriceObserva
         .values(values)
         .onConflictDoUpdate({
           target: [priceObservations.source, priceObservations.refId],
-          set: { pricePerKg: values.pricePerKg, observedAt: values.observedAt, regionCode: values.regionCode, market: values.market },
+          // A repeat of the same thing updates what was said, never a decision a person made on it (its status).
+          set: {
+            pricePerKg: values.pricePerKg,
+            observedAt: values.observedAt,
+            regionCode: values.regionCode,
+            market: values.market,
+            ...(values.reporterKey ? { reporterKey: values.reporterKey } : {}),
+            ...(values.unitCode ? { unitCode: values.unitCode } : {}),
+          },
         })
         .returning())[0]!;
   publishLive({ topic: 'prices', audience: ['all'], ref: { commodityId: row.commodityId } });
@@ -93,6 +114,10 @@ export async function observePrice(input: RecordPriceInput): Promise<void> {
 
 /** Bumped when the history the cached seasonality is built from changes (an import) — not on every live price. */
 let priceCacheEpoch = 0;
+/** Changes whenever the price caches are cleared: a cache elsewhere (domain/outlook.ts) keys on it to know its entries are old. */
+export function priceCacheEpochNow(): number {
+  return priceCacheEpoch;
+}
 export function clearPriceCaches(): void {
   priceCacheEpoch += 1;
   seasonCache.clear();
@@ -164,7 +189,15 @@ async function loadObservations(commodityId: string, since: number): Promise<Pri
   return (await db
       .select()
       .from(priceObservations)
-      .where(and(eq(priceObservations.commodityId, commodityId), gte(priceObservations.observedAt, since)))
+      .where(
+        and(
+          eq(priceObservations.commodityId, commodityId),
+          gte(priceObservations.observedAt, since),
+          // A held or rejected report is never evidence, and the private MoFA file never speaks here.
+          eq(priceObservations.status, 'accepted'),
+          or(isNull(priceObservations.dataset), ne(priceObservations.dataset, 'mofa-srid')),
+        ),
+      )
       .orderBy(asc(priceObservations.observedAt)));
 }
 
@@ -235,6 +268,8 @@ export interface PriceTrend {
   /** Fractional: 0.08 = up 8%. */
   change: number;
   direction: Direction;
+  /** How many observations (after outliers) and how many distinct days each window rests on. */
+  counts: { current: number; previous: number; daysCurrent: number; daysPrevious: number };
 }
 
 /** A move smaller than this is noise between two sets of quotes. */
@@ -246,10 +281,13 @@ const STEADY_BAND = 0.04;
  */
 export async function priceTrend(
   commodityId: string,
-  opts: { regionCode?: string | null; windowDays?: number; now?: number } = {},
+  opts: { regionCode?: string | null; windowDays?: number; now?: number; minObs?: number; minDays?: number } = {},
 ): Promise<PriceTrend | null> {
   const now = opts.now ?? Date.now();
   const windowDays = opts.windowDays ?? 30;
+  // The price check keeps its low floor; the outlook asks for more (domain/outlook.ts, TREND_MIN_OBS and TREND_MIN_DAYS).
+  const minObs = opts.minObs ?? 2;
+  const minDays = opts.minDays ?? 1;
   const span = windowDays * DAY;
   const obs = (await loadObservations(commodityId, now - 2 * span)).filter(
     (o) => o.source !== 'reference' && o.observedAt <= now && (!opts.regionCode || !o.regionCode || o.regionCode === opts.regionCode),
@@ -258,7 +296,10 @@ export async function priceTrend(
     obs.filter((o) => o.observedAt > from && o.observedAt <= to).map((o) => ({ v: o.pricePerKg, w: SOURCE_WEIGHT[o.source] }));
   const cur = trimOutliers(side(now - span, now));
   const prev = trimOutliers(side(now - 2 * span, now - span));
-  if (cur.length < 2 || prev.length < 2) return null;
+  const days = (from: number, to: number) => new Set(obs.filter((o) => o.observedAt > from && o.observedAt <= to).map((o) => Math.floor(o.observedAt / DAY))).size;
+  const daysCurrent = days(now - span, now);
+  const daysPrevious = days(now - 2 * span, now - span);
+  if (cur.length < minObs || prev.length < minObs || daysCurrent < minDays || daysPrevious < minDays) return null;
   const currentPerKg = weightedQuantile(cur, 0.5);
   const previousPerKg = weightedQuantile(prev, 0.5);
   const change = currentPerKg / previousPerKg - 1;
@@ -268,6 +309,7 @@ export async function priceTrend(
     previousPerKg: Math.round(previousPerKg),
     change,
     direction: change > STEADY_BAND ? 'rising' : change < -STEADY_BAND ? 'falling' : 'steady',
+    counts: { current: cur.length, previous: prev.length, daysCurrent, daysPrevious },
   };
 }
 
@@ -372,7 +414,11 @@ export function outlookFrom(rows: PriceObservation[], now: number): SeasonalOutl
   return shiftOutlook(computeSeasonality(rows.filter((r) => r.source === 'market')), now);
 }
 
-function computeSeasonality(rows: PriceObservation[]): SeasonalOutlook | null {
+/**
+ * Each calendar month's ratios to its trend baseline, one per market and year, with the year each came from.
+ * The shared first half of the seasonal index and of the descriptive outlook (domain/outlook.ts).
+ */
+export function seasonalRatios(rows: Array<Pick<PriceObservation, 'observedAt' | 'pricePerKg' | 'market'>>): { byMonth: Array<Array<{ year: number; ratio: number }>>; years: Set<number> } {
   // market → year → month → prices
   const grid = new Map<string, Map<number, Map<number, number[]>>>();
   for (const r of rows) {
@@ -386,7 +432,7 @@ function computeSeasonality(rows: PriceObservation[]): SeasonalOutlook | null {
     years.set(d.getUTCFullYear(), months);
     grid.set(key, years);
   }
-  const ratios: number[][] = Array.from({ length: 12 }, () => []);
+  const byMonth: Array<Array<{ year: number; ratio: number }>> = Array.from({ length: 12 }, () => []);
   const yearsSeen = new Set<number>();
   for (const years of grid.values()) {
     // A year's average, for each year complete enough to show a shape.
@@ -402,11 +448,17 @@ function computeSeasonality(rows: PriceObservation[]): SeasonalOutlook | null {
       for (const [m, v] of ms) {
         // Prices inflate within a year, and January would look cheap and December dear for no seasonal reason.
         // Judge each month against a baseline that runs between the neighbouring years' averages instead.
-        ratios[m]!.push(v / trendBaseline(means, year, m));
+        byMonth[m]!.push({ year, ratio: v / trendBaseline(means, year, m) });
       }
       yearsSeen.add(year);
     }
   }
+  return { byMonth, years: yearsSeen };
+}
+
+function computeSeasonality(rows: PriceObservation[]): SeasonalOutlook | null {
+  const { byMonth, years: yearsSeen } = seasonalRatios(rows);
+  const ratios = byMonth.map((m) => m.map((x) => x.ratio));
   if (yearsSeen.size < 4 || ratios.some((r) => r.length === 0)) return null;
   const index = ratios.map((r) => r.reduce((s, v) => s + v, 0) / r.length);
   const peakMonth = index.indexOf(Math.max(...index)) + 1;
@@ -604,7 +656,7 @@ export async function latestByMarket(commodityId: string, now = Date.now()): Pro
   const rows = (await db
       .select()
       .from(priceObservations)
-      .where(and(eq(priceObservations.commodityId, commodityId), eq(priceObservations.source, 'market'), gte(priceObservations.observedAt, now - MAX_AGE_DAYS * DAY)))
+      .where(and(eq(priceObservations.commodityId, commodityId), eq(priceObservations.source, 'market'), eq(priceObservations.status, 'accepted'), gte(priceObservations.observedAt, now - MAX_AGE_DAYS * DAY)))
       .orderBy(desc(priceObservations.observedAt)));
   const seen = new Set<string>();
   const out: Awaited<ReturnType<typeof latestByMarket>> = [];
