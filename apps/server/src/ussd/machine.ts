@@ -1,12 +1,16 @@
-import { db, DomainError, getDriverByPhone, getFarmerByPhone, liveLocales, resolveText, schema, type Driver, type Farmer, type I18nText } from '@ftm/core';
+import { db, DomainError, getDriverByPhone, getFarmerByPhone, liveLocales, reporterByPhone, resolveText, schema, type Driver, type Farmer, type I18nText, type PriceReporter } from '@ftm/core';
 import { eq } from 'drizzle-orm';
 
 const SESSION_TTL_MS = 5 * 60 * 1000; // a stale session restarts at home on re-dial
 
 export interface UssdCtx {
+  /** The gateway's session id for this dial: what makes a listing made in it one listing (lots.clientKey). Not stored in `data`. */
+  sessionId?: string;
   phone: string; // normalized E.164 where possible
   farmer: Farmer | null;
   driver: Driver | null; // one role per phone (D-021) — at most one is set
+  /** An appointed price reporter (a phone a reviewer added). May also be a farmer: the report menu is then one more line on home. */
+  reporter: PriceReporter | null;
   locale: string;
   data: Record<string, unknown>; // persisted in ussd_sessions.ctx between requests
 }
@@ -43,6 +47,7 @@ export interface UssdRequest {
 function entryScreen(ctx: UssdCtx): string {
   if (ctx.farmer) return 'home';
   if (ctx.driver) return 'driver_home';
+  if (ctx.reporter) return 'report_commodity'; // a reporter's number has one job here
   // A brand-new caller picks a language first — but only when more than
   // English is actually live (D-040), so the default flow is untouched.
   return liveLocales().length > 1 ? 'lang_welcome' : 'welcome';
@@ -61,9 +66,11 @@ export async function handleUssdRequest(req: UssdRequest): Promise<string> {
   const farmer = await getFarmerByPhone(req.phoneNumber) ?? null;
   const driver = farmer ? null : (await getDriverByPhone(req.phoneNumber) ?? null);
   const ctx: UssdCtx = {
+    sessionId: req.sessionId,
     phone: req.phoneNumber,
     farmer,
     driver,
+    reporter: (await reporterByPhone(req.phoneNumber)) ?? null,
     locale: farmer?.locale ?? driver?.locale ?? 'en',
     data: {},
   };

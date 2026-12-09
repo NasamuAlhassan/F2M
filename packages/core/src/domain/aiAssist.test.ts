@@ -253,27 +253,30 @@ describe('adviseOffer — arithmetic, no model', () => {
     return placeBid({ buyerId: (await testBuyer()).id, lotId: lot.id, units: 2, pricePerUnit });
   };
 
-  it('tells a farmer to accept a fair or generous offer and to counter a low one at the market middle', async () => {
+  it('says where an offer sits against recent prices, and never tells anyone to accept or counter', async () => {
     await seedPrices('PLANTAIN', 500, 'adv'); // ~GHS 5/kg → ~GHS 60 a 12 kg bunch
     const fair = await adviseOffer((await bid('+233207600001', 6100)).id, 'farmer');
-    expect(fair.action).toBe('accept');
+    expect(fair.position).toBe('inside');
+    expect(fair.range?.low).toBeGreaterThan(0);
     const low = await adviseOffer((await bid('+233207600002', 3000)).id, 'farmer');
-    expect(low.action).toBe('counter');
-    expect(low.suggestedPricePerUnit).toBeGreaterThan(5500);
-    expect(low.message).toContain('Consider countering');
+    expect(low.position).toBe('below');
+    expect(low.message).toContain('below recent prices');
+    expect(low.message).toContain('The decision is yours');
+    expect(JSON.stringify(low)).not.toMatch(/accept|counter|suggested/i);
+    expect(JSON.stringify(fair)).not.toMatch(/accept|counter|suggested/i);
   });
 
-  it('advises the buyer the other way round', async () => {
+  it('gives the same context from the buyer side', async () => {
     await seedPrices('PLANTAIN', 500, 'adv2');
     const dear = await adviseOffer((await bid('+233207600003', 9500)).id, 'buyer');
-    expect(dear.action).toBe('counter'); // the buyer is bidding well over the market
+    expect(dear.position).toBe('above'); // the buyer is bidding well over recent prices
   });
 
   it('says so when there is too little data', async () => {
     const farmer = await registerFarmer({ phone: '+233207600004', name: 'No Data Farmer', regionCode: 'ASHANTI' });
     const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'RICE', unitCode: 'BAG_50KG', unitQty: 5, declaredBand: 'B' });
     const offer = await placeBid({ buyerId: (await testBuyer()).id, lotId: lot.id, units: 1, pricePerUnit: 50_000 });
-    expect((await adviseOffer(offer.id, 'farmer')).action).toBe('none');
+    expect((await adviseOffer(offer.id, 'farmer')).position).toBe('unknown');
   });
 });
 

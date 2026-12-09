@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, ApiError, cropWord, ghs, intlLocale, placeName, sellerName, shortDate, type Demand, type MatchRow, type OfferThread, type Registries } from '../api';
 import { POLL } from '../poll';
+import { Advice } from '../components/Advice';
 import { CombinedOrder } from '../components/CombinedOrder';
 import { CropMark, cropAccent, Glyph } from '../components/engrave';
 import { ListRow, ListSection, ListValueRow, RowIcon } from '../components/list';
@@ -167,6 +168,13 @@ export function DemandDetailPage() {
       </ListSection>
 
       {combined && <CombinedOrder demand={demand} />}
+
+      <Advice
+        path={`/api/demands/${encodeURIComponent(demand.id)}/advice`}
+        queryKey={['demand', demand.id]}
+        title={t('web.advice.demandTitle', 'Good to know for this order')}
+        intro={t('web.advice.buyerIntro', 'From published research and your own orders. It is information, not an instruction.')}
+      />
 
       {offers.length > 0 && (
         <section aria-labelledby="demand-offers" className="mb-8">

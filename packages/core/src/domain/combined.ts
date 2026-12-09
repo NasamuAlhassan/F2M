@@ -255,7 +255,7 @@ export async function unwindCombinedIfShort(demandId: string, justFailed: string
       } else {
         // A hold still on its way lands on a cancelled order and is owed back (paymentFlow).
         if (part.state === 'ACCEPTED') await transitionContract(part.id, 'FUNDING_FAILED', system);
-        await transitionContract(part.id, 'CANCELLED', system, { declineReasonKey: COMBINED_SHORT });
+        await transitionContract(part.id, 'CANCELLED', system, { declineReasonKey: COMBINED_SHORT, endReason: 'combined_order_short' });
       }
       calledOff.push(part);
     }

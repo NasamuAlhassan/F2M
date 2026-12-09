@@ -12,6 +12,7 @@ import {
   demands,
   drivers,
   farmers,
+  flagEvents,
   inspections,
   lots,
   notifications,
@@ -20,6 +21,7 @@ import {
   payments,
   priceWatches,
   ratings,
+  riskFlags,
   supportCaseEvents,
   supportCases,
   ussdSessions,
@@ -278,6 +280,15 @@ export async function completeDeletion(requestId: string, reviewer: string): Pro
       await tx.delete(priceWatches).where(and(eq(priceWatches.role, s.kind), eq(priceWatches.ownerId, s.id)));
     }
     await tx.delete(alertLog).where(eq(alertLog.recipient, `${s.kind}:${s.id}`));
+    // Review flags about this person and their history (Act 843 s.26: data must not outlive its use). Flags about a
+    // lot or an order stay with that record; they carry only ids and counts.
+    if (s.kind !== 'driver') {
+      const theirFlags = (await tx.select({ id: riskFlags.id }).from(riskFlags).where(and(eq(riskFlags.subjectKind, s.kind), eq(riskFlags.subjectId, s.id)))).map((f) => f.id);
+      if (theirFlags.length) {
+        await tx.delete(flagEvents).where(inArray(flagEvents.flagId, theirFlags));
+        await tx.delete(riskFlags).where(inArray(riskFlags.id, theirFlags));
+      }
+    }
     // What they wrote, and the notes about them.
     await tx.update(ratings).set({ comment: null }).where(and(eq(ratings.raterKind, s.kind), eq(ratings.raterId, s.id)));
     await tx.update(verifications).set({ note: null }).where(and(eq(verifications.subjectKind, s.kind), eq(verifications.subjectId, s.id)));

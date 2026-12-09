@@ -1,5 +1,6 @@
 import {
   config,
+  buildBoard,
   getCommodityByCode,
   guidanceText,
   ingestFeed,
@@ -9,12 +10,14 @@ import {
   listUnits,
   marketOverview,
   priceGuidance,
+  priceOutlook,
   priceSeries,
   priceTrend,
-  seasonalOutlook,
+  submitReport,
   supplyDemandByRegion,
   estimatePrice,
   t,
+  t as translate,
   trendText,
   DomainError,
 } from '@ftm/core';
@@ -62,6 +65,37 @@ export async function priceRoutes(app: FastifyInstance): Promise<void> {
     return { generatedAt: now, crops: rows };
   });
 
+  // The daily price board (docs/plans/intelligence.md, section 4): one row per crop, a headline only when
+  // enough independent people support it, three separate lines (observed, official, estimate), computed
+  // from the evidence on every read. Public, like the notice board at the market gate.
+  app.get('/prices/board', async (req) => {
+    const { regionCode, locale } = regionQuery.parse(req.query);
+    const board = await buildBoard({ regionCode, locale, simulated: simMode() });
+    return { generatedAt: board.generatedAt, simulated: board.simulated, regionCode: board.regionCode, crops: board.crops };
+  });
+
+  // Is this login a price reporter? 200 with the kind, or 403 for anyone else, so a screen can decide whether
+  // to show the report form. It says nothing about what they have reported.
+  app.get('/prices/reporter/me', { preHandler: [app.authReporter] }, async (req) => ({ kind: req.reporter.kind, status: req.reporter.status }));
+
+  // A reporter's price for one crop in one market (price in pesewas per unit). Held or rejected when far from
+  // the usual; it never reaches the board until a person confirms a held one. Nothing is paid or promised here.
+  app.post('/prices/report', { preHandler: [app.authReporter] }, async (req, reply) => {
+    const body = z
+      .object({
+        commodityCode: z.string().min(1).max(40),
+        regionCode: z.string().min(1).max(40),
+        market: z.string().trim().min(2).max(60),
+        unitCode: z.string().min(1).max(40),
+        price: z.number().int().positive(),
+        observedAt: z.number().int().positive().optional(),
+      })
+      .parse(req.body ?? {});
+    const outcome = await submitReport(req.reporter, body);
+    return reply.code(201).send({ status: outcome.status, reasonKey: outcome.reasonKey, message: translate('en', outcome.reasonKey) });
+  });
+
+  // DEPRECATED: use /prices/board, which counts independent reporters and says when there is not enough data.
   // Day by day, and what changed since the last day with a price. Only days that have one.
   app.get('/prices/daily', async (req) => {
     const { regionCode } = regionQuery.parse(req.query);
@@ -94,7 +128,8 @@ export async function priceRoutes(app: FastifyInstance): Promise<void> {
     const { regionCode, locale } = regionQuery.parse(req.query);
     const commodity = getCommodityByCode(req.params.code.toUpperCase());
     const now = Date.now();
-    const outlook = await seasonalOutlook(commodity.id, now);
+    // The gated outlook (domain/outlook.ts): the usual season, and a range ahead only for a crop whose forecast has beaten "same as now".
+    const outlook = await priceOutlook({ commodityCode: commodity.code, regionCode: regionCode ?? null, now, locale });
     return {
       commodityCode: commodity.code,
       commodityName: t('en', commodity.nameKey),
@@ -113,15 +148,17 @@ export async function priceRoutes(app: FastifyInstance): Promise<void> {
                 .map((p) => ({ market: p.market, regionCode: p.regionCode, pricePerKg: p.pricePerKg, observedAt: p.recordedAt, source: 'reference' as const, kind: 'reference' as const }));
               return [...reported, ...reference];
             })(),
-      outlook: outlook
-        ? {
-            ...outlook,
-            text:
-              Math.abs(outlook.twoMonths) >= 0.05
-                ? t(locale, outlook.twoMonths > 0 ? 'price.outlook.rise' : 'price.outlook.fall', { pct: Math.round(Math.abs(outlook.twoMonths) * 100) })
-                : null,
-          }
-        : null,
+      // The new gated shape (see /outlook/price). Four fields keep their old names because the web page reads them: `text` (now the
+      // usual-season sentence, never a forward arrow), `years`, `peakMonth` and `lowMonth`; each is null when there is no descriptor.
+      // `nextMonth` and `twoMonths` are objects now, and absent unless this crop's forecast passed its test.
+      outlook: {
+        ...outlook,
+        text: outlook.descriptor?.sentence ?? null,
+        years: outlook.descriptor?.years ?? null,
+        peakMonth: outlook.descriptor?.highMonth ?? null,
+        lowMonth: outlook.descriptor?.lowMonth ?? null,
+        disclaimer: t(locale, outlook.disclaimerKey),
+      },
       whereItIs: await supplyDemandByRegion(commodity.id, now),
       generatedAt: now,
     };

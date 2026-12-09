@@ -69,6 +69,31 @@ describe('choices a farmer must tell apart', () => {
   });
 });
 
+describe('opposite directions', () => {
+  const OPPOSITES = [
+    ['price.board.change.up', 'price.board.change.down'],
+    ['advice.context.below', 'advice.context.above'],
+    ['price.hint.sell.high', 'price.hint.sell.low'],
+    ['price.hint.sell.very_high', 'price.hint.sell.very_low'],
+    ['price.hint.buy.high', 'price.hint.buy.low'],
+    ['price.hint.buy.very_high', 'price.hint.buy.very_low'],
+  ];
+
+  it('never words "up" and "down", or "above" and "below", the same way', () => {
+    const same: string[] = [];
+    for (const code of ['en', 'tw', 'ee', 'dag', 'ha', 'kus']) {
+      const catalog = load(code);
+      for (const [a, b] of OPPOSITES) {
+        if (catalog[a!] !== undefined && catalog[a!]!.toLowerCase() === catalog[b!]!.toLowerCase()) same.push(`${code}: ${a} and ${b}`);
+        // The words before the first blank must differ too: that is where "up" or "above" sits.
+        const lead = (text: string | undefined) => (text ?? '').split(/\{/)[0]!.trim().toLowerCase();
+        if (lead(catalog[a!]) !== '' && lead(catalog[a!]) === lead(catalog[b!])) same.push(`${code}: ${a} and ${b} open the same way`);
+      }
+    }
+    expect(same).toEqual([]);
+  });
+});
+
 describe('numbered menu lines', () => {
   it('holds the number aside from what gets translated', () => {
     expect(splitMenuNumber('2. Cancel')).toEqual({ number: '2. ', body: 'Cancel' });

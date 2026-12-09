@@ -278,13 +278,19 @@ async function record(offerId: string, by: OfferEvent['by'], action: OfferEvent[
   if (price !== undefined && channel !== 'system' && (action === 'bid' || action === 'counter' || action === 'accept')) {
     const offer = (await db.select().from(offers).where(eq(offers.id, offerId)))[0];
     const lot = offer ? (await db.select().from(lots).where(eq(lots.id, offer.lotId)))[0] : undefined;
-    if (lot) {
+    if (lot && offer) {
+      // A deal is one report, keyed by the contract it made; two deals between the same pair of accounts
+      // within a week are collapsed into one by the board (domain/priceBoard.ts). A bid or counter is the
+      // hope of the side that made it. A deal with no contract yet falls back to the offer it came from.
+      const reporterKey =
+        action === 'accept' ? `deal:${offer.contractId ?? offerId}` : by === 'buyer' ? `buyer:${offer.buyerId}` : `farmer:${offer.farmerId}`;
       await observePrice({
                 commodityId: lot.commodityId,
                 regionCode: lot.regionCode,
                 pricePerKg: Math.round(price / (await lotUnit(lot)).kgPerUnit),
                 source: action === 'accept' ? 'deal' : 'offer',
                 refId: offerId,
+                reporterKey,
               });
     }
   }

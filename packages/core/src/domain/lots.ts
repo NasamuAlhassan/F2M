@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import { farmers, lots, units, type Lot } from '../db/schema';
@@ -53,11 +53,33 @@ export interface RegisterLotInput {
   channel?: 'web' | 'ussd' | 'ivr';
   gpsLat?: number;
   gpsLng?: number;
+  /**
+   * Names the request, not the lot: the USSD session id (or a web form's own key). The same key from the same
+   * farmer is the same listing, so a request that arrives twice returns the lot already made instead of making a
+   * second one (and the duplicate-listing risk check never sees a retry as two lots). Leave out where there is none.
+   */
+  clientKey?: string;
+}
+
+/** A lot this farmer already made for this request, or undefined. */
+async function lotForClientKey(farmerId: string, clientKey: string): Promise<Lot | undefined> {
+  return (await db.select().from(lots).where(and(eq(lots.farmerId, farmerId), eq(lots.clientKey, clientKey))))[0];
+}
+
+/** A unique-index violation, as the Postgres drivers report it (the code may sit on the error or its cause). */
+function isUniqueViolation(err: unknown): boolean {
+  const e = err as { code?: string; cause?: { code?: string } } | null;
+  return e?.code === '23505' || e?.cause?.code === '23505';
 }
 
 export async function registerLot(input: RegisterLotInput): Promise<Lot> {
   const farmer = await getFarmerById(input.farmerId);
   if (!farmer) throw notFound('farmer');
+  const clientKey = input.clientKey?.trim().slice(0, 120) || null;
+  if (clientKey) {
+    const already = await lotForClientKey(farmer.id, clientKey);
+    if (already) return already;
+  }
   const commodity = getCommodityByCode(input.commodityCode);
   const unit = getUnit(commodity.id, input.unitCode);
   const declaredBand = gradeBandSchema.parse(input.declaredBand);
@@ -86,7 +108,9 @@ export async function registerLot(input: RegisterLotInput): Promise<Lot> {
   // One asking price, stored both ways: per unit (what the farmer says) and per kg (what matching compares).
   const prices = askingPrices(unit.kgPerUnit, input.askingPricePerUnit, input.askingPricePerKg);
 
-  const lot = await db.transaction(async (tx) => {
+  let lot: Lot;
+  try {
+    lot = await db.transaction(async (tx) => {
       let lotCode = generateLotCode();
       // lot_code is unique — retry the 1-in-a-million collision instead of failing a farmer.
       while ((await tx.select().from(lots).where(eq(lots.lotCode, lotCode)))[0]) lotCode = generateLotCode();
@@ -113,6 +137,7 @@ export async function registerLot(input: RegisterLotInput): Promise<Lot> {
                     regionCode: farmer.regionCode,
                     gpsLat: input.gpsLat ?? farmer.gpsLat,
                     gpsLng: input.gpsLng ?? farmer.gpsLng,
+                    clientKey,
                   })
                   .returning())[0]!;
 
@@ -132,6 +157,12 @@ export async function registerLot(input: RegisterLotInput): Promise<Lot> {
             });
       return lot;
     });
+  } catch (err) {
+    // Two copies of one request at the same moment: the other one won. Hand back its lot.
+    const raced = clientKey && isUniqueViolation(err) ? await lotForClientKey(farmer.id, clientKey) : undefined;
+    if (raced) return raced;
+    throw err;
+  }
 
   // The USSD END confirmation evaporates with the session — the SMS receipt is
   // the basic-phone farmer's only written record (the voice path already sends
@@ -151,7 +182,7 @@ export async function registerLot(input: RegisterLotInput): Promise<Lot> {
   }
 
   if (lot.askingPricePerKg) {
-    await observePrice({ commodityId: lot.commodityId, regionCode: lot.regionCode, pricePerKg: lot.askingPricePerKg, source: 'ask', refId: lot.id });
+    await observePrice({ commodityId: lot.commodityId, regionCode: lot.regionCode, pricePerKg: lot.askingPricePerKg, source: 'ask', refId: lot.id, reporterKey: `farmer:${lot.farmerId}`, unitCode: unit.code });
   }
 
   // A fresh lot may satisfy demand posted last night — match immediately.
@@ -273,7 +304,7 @@ export async function updateLot(lotId: string, farmerId: string, input: UpdateLo
       return updated;
     });
   if (input.askingPricePerUnit && changed.askingPricePerKg) {
-    await observePrice({ commodityId: changed.commodityId, regionCode: changed.regionCode, pricePerKg: changed.askingPricePerKg, source: 'ask', refId: changed.id });
+    await observePrice({ commodityId: changed.commodityId, regionCode: changed.regionCode, pricePerKg: changed.askingPricePerKg, source: 'ask', refId: changed.id, reporterKey: `farmer:${changed.farmerId}` });
   }
   return changed;
 }

@@ -246,6 +246,8 @@ export async function ingestFeed(raw: unknown): Promise<FeedResult> {
       source: 'market',
       dataset: feed.dataset,
       refId: `${feed.dataset}:${o.commodity.toUpperCase()}:${o.market ?? o.regionCode ?? '-'}:${day}`,
+      // One reporter per partner and place: a feed of forty markets is forty voices, not one.
+      reporterKey: `feed:${feed.dataset}:${(o.market ?? o.regionCode ?? '-').toLowerCase()}`,
       observedAt,
     });
   });

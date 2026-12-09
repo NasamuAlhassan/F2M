@@ -8,6 +8,7 @@ import {
   confirmPickup,
   confirmReceipt,
   farmerPaid,
+  fitForContract,
   fileClaim,
   claimForParty,
   refundOwedOn,
@@ -104,9 +105,18 @@ export async function contractRoutes(app: FastifyInstance): Promise<void> {
     const farmer = await getFarmerById(contract.farmerId);
     const commodity = getCommodityById(contract.commodityId);
     const match = await getMatch(contract.matchId);
+    const fit = await fitForContract(contract);
     return {
       contract: { ...contract, priceTerms: contractPriceTerms(contract) },
-      match: { score: match.score, expiresAt: match.expiresAt, breakdown: JSON.parse(match.scoreBreakdown) },
+      match: {
+        score: match.score,
+        expiresAt: match.expiresAt,
+        breakdown: JSON.parse(match.scoreBreakdown),
+        fit: fit?.fit ?? null,
+        gaps: fit?.gaps ?? [],
+        missing: fit?.missing ?? [],
+        explain: fit?.explain ?? null,
+      },
       lot: { id: lot.id, lotCode: lot.lotCode, quantityKg: lot.quantityKg, declaredBand: lot.declaredBand, qualityDeclared: lot.qualityDeclared, status: lot.status },
       farmer: farmer
         ? {

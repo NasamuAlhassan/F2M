@@ -61,6 +61,7 @@ const pages = {
   deal: () => import('./pages/Deal').then((m) => ({ Component: m.DealPage })),
   admin: () => import('./pages/Admin').then((m) => ({ Component: m.AdminPage })),
   inspector: () => import('./pages/Inspector').then((m) => ({ Component: m.InspectorPage })),
+  reportPrice: () => import('./pages/ReportPrice').then((m) => ({ Component: m.ReportPricePage })),
   help: () => import('./pages/Help').then((m) => ({ Component: m.HelpPage })),
   helpCase: () => import('./pages/Help').then((m) => ({ Component: m.HelpCasePage })),
   privacy: () => import('./pages/Privacy').then((m) => ({ Component: m.PrivacyPage })),
@@ -230,6 +231,8 @@ const router = createBrowserRouter([
       { path: '/admin', lazy: pages.admin, errorElement: <RouteError standalone /> },
       // The independent inspector's jobs. Same idea: no profile needed, the server decides.
       { path: '/inspector', lazy: pages.inspector, errorElement: <RouteError standalone /> },
+      // A price reporter's page, same idea: no profile needed, the server decides who may report.
+      { path: '/report-price', lazy: pages.reportPrice, errorElement: <RouteError standalone /> },
       // The privacy notice is readable before signing up.
       {
         path: '/privacy',

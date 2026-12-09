@@ -23,6 +23,7 @@
     "i18n:extract": "npm run i18n:extract -w @ftm/core",
     "i18n:check": "npm run i18n:check -w @ftm/core --",
     "prices:check": "npm run prices:check -w @ftm/core --",
+    "prices:import-mofa": "npm run prices:import-mofa -w @ftm/core --",
     "voice:check": "npm run voice:check -w @ftm/core --",
     "voice:clips": "npm run voice:clips -w @ftm/core --",
     "voice:script": "npm run voice:script -w @ftm/core --",
