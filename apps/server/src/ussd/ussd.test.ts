@@ -21,6 +21,8 @@
   tDraft,
   setGradingProvider,
   setPaymentProvider,
+  listCommodities,
+  upsertMarketPrice,
 } from '@ftm/core';
 import { testBuyer } from '@ftm/core/testing';
 import sharp from 'sharp';
@@ -121,16 +123,28 @@ describe('USSD flows (M2)', () => {
     const [welcome, commodityList, prices] = await dial('+233559990001', ['3', '1']);
     expect(welcome).toContain('3. Market prices'); // no registration gate on information
     expect(commodityList).toContain('Prices for which crop?');
-    expect(prices).toContain('Latest Maize prices:');
+    // Only the seed's figures exist, so the screen says what they are.
+    expect(prices).toContain('Sample Maize prices, not real:');
     expect(prices).toContain('Techiman: GHS 3.80/kg');
     expect(prices).toContain('Agbogbloshie: GHS 4.60/kg');
+  });
+
+  it('shows only reported markets once one has reported', async () => {
+    await upsertMarketPrice({ commodityCode: 'ONION', market: 'Techiman', regionCode: 'BONO_EAST', pricePerKg: 610 });
+    // Six crops to a page, numbered from 1 on each; 9 turns the page.
+    const at = listCommodities().findIndex((c) => c.code === 'ONION');
+    const steps = ['3', ...Array<string>(Math.floor(at / 6)).fill('9'), String((at % 6) + 1)];
+    const prices = (await dial('+233559990002', steps)).at(-1)!;
+    expect(prices).toContain('Latest Onion prices:');
+    expect(prices).toContain('Techiman: GHS 6.10/kg');
+    expect(prices).not.toContain('Agbogbloshie');
   });
 
   it('reaches market prices from the registered home menu (M10)', async () => {
     const [home, , prices] = await dial(PHONE, ['5', '2']);
     expect(home).toContain('5. Market prices');
     expect(home).toContain('6. Help');
-    expect(prices).toContain('Latest Tomato prices:');
+    expect(prices).toContain('Sample Tomato prices, not real:');
   });
 
   it('shows a bid in her own unit at her declared grade’s price and accepts it (M3, Phase 1)', async () => {

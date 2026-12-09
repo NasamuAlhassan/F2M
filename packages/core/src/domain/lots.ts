@@ -233,17 +233,8 @@ export async function updateLot(lotId: string, farmerId: string, input: UpdateLo
   const commodity = getCommodityById(lot.commodityId);
   const now = Date.now();
   const updates: Partial<typeof lots.$inferInsert> = { expiresAt: now + config.LISTING_TTL_DAYS * DAY_MS, expiryWarnedAt: null };
-  if (input.units !== undefined) {
-    if (!Number.isFinite(input.units) || input.units <= 0) throw new DomainError('Enter how many you have, at least 1', 'INVALID_UNITS');
-    const committedKg = lot.quantityKg - lot.remainingKg; // already in orders
-    const totalKg = convertToKg(unit, input.units);
-    if (totalKg + 1e-9 < committedKg) {
-      throw new DomainError(
-        `${Math.round(committedKg / unit.kgPerUnit)} are already sold, so the total cannot be less`,
-        'BELOW_SOLD',
-      );
-    }
-    Object.assign(updates, { quantityKg: totalKg, unitQty: input.units, remainingKg: totalKg - committedKg });
+  if (input.units !== undefined && (!Number.isFinite(input.units) || input.units <= 0)) {
+    throw new DomainError('Enter how many you have, at least 1', 'INVALID_UNITS');
   }
   if (input.askingPricePerUnit !== undefined) Object.assign(updates, askingPrices(unit.kgPerUnit, input.askingPricePerUnit, null));
   if (input.readyDate !== undefined) {
@@ -254,6 +245,23 @@ export async function updateLot(lotId: string, farmerId: string, input: UpdateLo
   if (input.community !== undefined) updates.community = input.community.trim() || null;
   if (input.landmark !== undefined) updates.landmark = input.landmark.trim() || null;
   const changed = await db.transaction(async (tx) => {
+      // What is already in orders is read under the row lock: a sale landing between a read and
+      // this write would otherwise be put back on the market.
+      const current = (await tx.select().from(lots).where(eq(lots.id, lotId)).for('update'))[0]!;
+      if (current.status !== 'registered' && current.status !== 'matched') {
+        throw new DomainError('This listing is no longer on the market', 'LOT_CLOSED', 409);
+      }
+      if (input.units !== undefined) {
+        const committedKg = current.quantityKg - current.remainingKg; // already in orders
+        const totalKg = convertToKg(unit, input.units);
+        if (totalKg + 1e-9 < committedKg) {
+          throw new DomainError(
+            `${Math.round(committedKg / unit.kgPerUnit)} are already sold, so the total cannot be less`,
+            'BELOW_SOLD',
+          );
+        }
+        Object.assign(updates, { quantityKg: totalKg, unitQty: input.units, remainingKg: totalKg - committedKg });
+      }
       const updated = (await tx.update(lots).set(updates).where(eq(lots.id, lotId)).returning())[0]!;
       await appendLotEvent(tx, {
               lotId,

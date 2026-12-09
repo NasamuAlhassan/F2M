@@ -1,20 +1,13 @@
 // `npm run voice:script`
 // Writes the sheets people record from (docs/recording/): one per language with every fixed line a
-// call says, and the listing sentences used to measure how well calls understand people.
+// call says and every crop, unit and region name (voice-sheet.ts), and the listing sentences used to measure how well calls understand people.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AVAILABLE_LOCALES, englishKeys, hasOwnText, t, tDraft } from '../i18n/index';
-import { isFixedLine } from '../providers/tts/prompt';
+import { AVAILABLE_LOCALES, hasOwnText, t, tDraft } from '../i18n/index';
+import { sheetKeys } from './voice-sheet';
 
 const OUT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../docs/recording');
-
-/** The lines a caller hears most come first, so a speaker who stops halfway has done the useful half. */
-const ORDER = ['voice.common.', 'voice.join.', 'voice.line.', 'voice.short.', 'voice.listing.', 'voice.offer.', 'voice.bid.', 'voice.grade.'];
-const rank = (key: string) => {
-  const i = ORDER.findIndex((p) => key.startsWith(p));
-  return i < 0 ? ORDER.length : i;
-};
 
 /** A spreadsheet cell, quoted so commas and quotes survive. */
 const cell = (v: string) => `"${v.replaceAll('"', '""')}"`;
@@ -22,9 +15,7 @@ const cell = (v: string) => `"${v.replaceAll('"', '""')}"`;
 const write = (name: string, rows: string[][]) => fs.writeFileSync(path.join(OUT, name), `﻿${rows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`, 'utf8');
 
 fs.mkdirSync(OUT, { recursive: true });
-const keys = englishKeys()
-  .filter((k) => k.startsWith('voice.') && isFixedLine(k))
-  .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+const keys = sheetKeys();
 
 for (const { code, label } of AVAILABLE_LOCALES) {
   write(`prompts-${code}.csv`, [

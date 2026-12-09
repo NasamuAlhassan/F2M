@@ -8,6 +8,9 @@ export {
   CONTRACT_STATES,
   DELIVERY_JOB_STATES,
   LOT_EVENT_TYPES,
+  ORGANISATION_KINDS,
+  type Organisation,
+  type OrganisationMember,
   type DeliveryJob,
   type DeliveryJobOffer,
   type Offer,
@@ -81,6 +84,8 @@ export * from './domain/voiceCalls';
 export * from './domain/voiceListings';
 export * from './domain/voiceParse';
 export * from './domain/offers';
+export * from './domain/combined';
+export * from './domain/groups';
 export * from './providers/voice/index';
 export * from './domain/drivers';
 export * from './domain/driverStrikes';

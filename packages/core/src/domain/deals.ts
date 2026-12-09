@@ -186,7 +186,7 @@ async function timeline(contract: Contract, job: DeliveryJob | undefined, viewer
   const thread = (await db.select().from(offers).where(eq(offers.contractId, contract.id)))[0];
   if (thread && viewer !== 'driver') {
     for (const e of (await db.select().from(offerEvents).where(eq(offerEvents.offerId, thread.id)))) {
-      if (e.action === 'accept') continue; // the order's own "accepted" step says it
+      if (e.action === 'accept' || e.action === 'agree') continue; // the order's own "accepted" step says it
       add({
         id: e.id,
         at: e.createdAt,

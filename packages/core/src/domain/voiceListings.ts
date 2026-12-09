@@ -1,20 +1,14 @@
 import { desc, eq, like } from 'drizzle-orm';
-import { config } from '../config';
 import { db } from '../db/client';
 import { voiceListings, type VoiceListing } from '../db/schema';
 import { t } from '../i18n';
-import { getAsrProvider } from '../providers/asr/index';
-import { getMtProvider } from '../providers/mt/index';
-import { getFarmerByPhone, normalizePhone } from './farmers';
-import { registerLot } from './lots';
-import { queueSms } from './notifications';
 import { listCommodities, listUnits } from './registries';
 import type { GradeBand } from './types';
 
 /**
- * The open-ended voice listing (D-038): the farmer says everything in one
- * breath — "I have ten bags of maize, good quality" — and the pipeline
- * (ASR → MT → parse) turns it into a live marketplace lot. No menus.
+ * Words and numbers in a spoken listing (D-038), and the record kept of what
+ * was said. Nothing here publishes a listing: only a call that has read it
+ * back and heard yes does that.
  */
 
 export interface ParsedListing {
@@ -219,70 +213,6 @@ export function parseListingText(text: string): ParsedListing | null {
       : 'B';
 
   return { commodityCode: commodity.code, unitCode: unit.code, unitQty, declaredBand };
-}
-
-export interface ProcessVoiceListingInput {
-  phone: string;
-  audioRef?: string | null;
-  /** Mock-mode transcript (the tester's textarea). Real calls carry audioRef. */
-  transcriptHint?: string | null;
-}
-
-export async function processVoiceListing(input: ProcessVoiceListingInput): Promise<VoiceListing> {
-  const phone = normalizePhone(input.phone);
-  const farmer = await getFarmerByPhone(phone);
-  const locale = farmer?.locale ?? 'en';
-
-  const insert = async (fields: Partial<typeof voiceListings.$inferInsert>): Promise<VoiceListing> =>
-    (await db
-                  .insert(voiceListings)
-                  .values({ phone, farmerId: farmer?.id ?? null, audioRef: input.audioRef ?? null, locale, ...fields })
-                  .returning())[0]!;
-
-  if (!farmer) {
-    // Honest dead-end: we can't list produce for a phone we don't know.
-    await queueSms({ phone, locale, templateKey: 'sms.listingFailed', params: { code: config.USSD_SHORTCODE } });
-    return insert({ status: 'failed', error: 'not_registered' });
-  }
-
-  let transcript = '';
-  let translated = '';
-  try {
-    transcript = await getAsrProvider().transcribe({ audioRef: input.audioRef, hint: input.transcriptHint, locale });
-    translated = await getMtProvider().translate({ text: transcript, from: locale, to: 'en' });
-  } catch (err) {
-    await queueSms({ phone, locale, templateKey: 'sms.listingFailed', params: { code: config.USSD_SHORTCODE } });
-    return insert({ status: 'failed', transcript, error: `pipeline: ${(err as Error).message}` });
-  }
-
-  const parsed = parseListingText(translated);
-  if (!parsed) {
-    await queueSms({ phone, locale, templateKey: 'sms.listingFailed', params: { code: config.USSD_SHORTCODE } });
-    return insert({ status: 'failed', transcript, translatedText: translated, error: 'unparseable' });
-  }
-
-  try {
-    const lot = await registerLot({ farmerId: farmer.id, ...parsed, channel: 'ivr' });
-    // The SMS receipt is the farmer's only written record — read back exactly
-    // what went live (D-019's archive-what-was-promised rule).
-    await queueSms({
-            phone,
-            locale,
-            templateKey: 'sms.listingCreated',
-            params: { kg: lot.quantityKg, commodity: t(locale, `commodity.${parsed.commodityCode}`), band: parsed.declaredBand, lotCode: lot.lotCode, code: config.USSD_SHORTCODE },
-            lotId: lot.id,
-          });
-    return insert({ status: 'listed', transcript, translatedText: translated, parsed: JSON.stringify(parsed), lotId: lot.id });
-  } catch (err) {
-    await queueSms({ phone, locale, templateKey: 'sms.listingFailed', params: { code: config.USSD_SHORTCODE } });
-    return insert({
-      status: 'failed',
-      transcript,
-      translatedText: translated,
-      parsed: JSON.stringify(parsed),
-      error: `register: ${(err as Error).message}`,
-    });
-  }
 }
 
 /**

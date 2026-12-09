@@ -1,4 +1,4 @@
-import { listOffersForFarmer, type I18nText } from '@ftm/core';
+import { listGroupsForFarmer, listOffersForFarmer, type I18nText } from '@ftm/core';
 import type { UssdScreen } from '../machine';
 import { invalid } from './common';
 
@@ -19,9 +19,13 @@ export const home: UssdScreen = {
       { key: 'ussd.home.language' },
       { key: 'ussd.home.requests' },
     ];
+    // Only for someone a group has to do with, so the menu stays short for everyone else.
+    const groups = ctx.farmer ? await listGroupsForFarmer(ctx.farmer.id) : [];
+    const invited = groups.filter((g) => g.status === 'invited').length;
+    if (groups.length > 0) lines.push({ key: 'ussd.home.groups', params: { badge: invited > 0 ? ` (${invited})` : '' } });
     return lines;
   },
-  handleInput: (input, ctx) => {
+  handleInput: async (input, ctx) => {
     switch (input) {
       case '1':
         ctx.data.sellPage = 0;
@@ -41,6 +45,9 @@ export const home: UssdScreen = {
         return { next: 'lang_settings' };
       case '8':
         return { next: 'requests_list' };
+      case '9':
+        // Only where the menu offers it.
+        return ctx.farmer && (await listGroupsForFarmer(ctx.farmer.id)).length > 0 ? { next: 'groups_list' } : invalid();
       default:
         return invalid();
     }

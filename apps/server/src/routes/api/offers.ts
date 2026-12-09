@@ -79,7 +79,7 @@ function moveRoutes(app: FastifyInstance, prefix: string, party: Party, guard: t
     const { id } = req.params as { id: string };
     await ownedOffer(req, party, id);
     const { offer, contract } = await acceptOfferThread(id, party, req.user.sub);
-    return { offer: await offerView(offer), contract: { id: contract.id, state: contract.state } };
+    return { offer: await offerView(offer), contract: contract && { id: contract.id, state: contract.state } };
   });
   app.post(`${prefix}/offers/:id/reject`, { preHandler: [guard] }, async (req) => {
     const { id } = req.params as { id: string };
@@ -121,6 +121,7 @@ export async function offerRoutes(app: FastifyInstance): Promise<void> {
               commodityName: t('en', commodity.nameKey),
               remainingKg: d.remainingKg,
               minBand: d.minBand,
+              combined: d.combinedMinKg !== null,
               targetPricePerKg: terms[d.minBand as GradeBand] ?? null,
               windowStart: d.windowStart,
               windowEnd: d.windowEnd,

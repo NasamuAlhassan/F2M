@@ -1,15 +1,28 @@
 import { asc, eq } from 'drizzle-orm';
 import { db } from '../db/client';
-import { marketPrices, type MarketPrice } from '../db/schema';
+import { marketPrices, priceObservations, type MarketPrice } from '../db/schema';
 import { observePrice } from './priceIntel';
 import { getCommodityByCode } from './registries';
 
-export async function listMarketPrices(commodityId: string): Promise<MarketPrice[]> {
-  return (await db.select().from(marketPrices).where(eq(marketPrices.commodityId, commodityId)).orderBy(asc(marketPrices.market)));
+/** A market's latest price. `sample` marks the seed's made-up figures, which no one reported. */
+export type ListedMarketPrice = MarketPrice & { sample: boolean };
+
+/** Only upsertMarketPrice writes the 'manual' observations, so a market with none still holds the seed's figure. */
+async function flagSamples(rows: MarketPrice[]): Promise<ListedMarketPrice[]> {
+  const reported = await db
+    .selectDistinct({ commodityId: priceObservations.commodityId, market: priceObservations.market })
+    .from(priceObservations)
+    .where(eq(priceObservations.dataset, 'manual'));
+  const real = new Set(reported.map((r) => `${r.commodityId}|${r.market}`));
+  return rows.map((r) => ({ ...r, sample: !real.has(`${r.commodityId}|${r.market}`) }));
 }
 
-export async function listAllMarketPrices(): Promise<MarketPrice[]> {
-  return (await db.select().from(marketPrices).orderBy(asc(marketPrices.market)));
+export async function listMarketPrices(commodityId: string): Promise<ListedMarketPrice[]> {
+  return flagSamples(await db.select().from(marketPrices).where(eq(marketPrices.commodityId, commodityId)).orderBy(asc(marketPrices.market)));
+}
+
+export async function listAllMarketPrices(): Promise<ListedMarketPrice[]> {
+  return flagSamples(await db.select().from(marketPrices).orderBy(asc(marketPrices.market)));
 }
 
 /** Latest-only upsert per (commodity, market) — admin/feed entry point. */

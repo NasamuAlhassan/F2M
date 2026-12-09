@@ -4,7 +4,7 @@ import { api, ghs, intlLocale, shortDate, type PriceTerms, type Registries } fro
 import { useT } from '../lib/i18n';
 import { useOptionalAccount } from '../lib/session';
 import { AiRequestBox, type RequestFields } from './AiRequestBox';
-import { QuantityField } from './list';
+import { QuantityField, Switch } from './list';
 import { PriceHint, usePriceCheck } from './PriceHint';
 import { FeeNote } from './FeeNote';
 import { ConfirmSheet } from './Sheets';
@@ -22,6 +22,7 @@ import {
   fieldCls,
   FormField,
   GradeBadge,
+  gradeNote,
   gradeWord,
   RadioCard,
   toast,
@@ -48,7 +49,7 @@ export interface DemandPrefill {
 
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-type DemandField = 'qty' | 'price' | 'termA' | 'termB' | 'termC' | 'start' | 'end';
+type DemandField = 'qty' | 'min' | 'price' | 'termA' | 'termB' | 'termC' | 'start' | 'end';
 
 /** The form's parts, for a host that places the primary action itself (a sheet's pinned footer, a phone's bottom bar). */
 export interface DemandFormParts {
@@ -81,6 +82,7 @@ export function NewDemandForm({
   const ids: Record<DemandField | 'crop' | 'unit' | 'region' | 'kg', string> = {
     crop: `${uid}-crop`,
     qty: `${uid}-qty`,
+    min: `${uid}-min`,
     unit: `${uid}-unit`,
     kg: `${uid}-kg`,
     price: `${uid}-price`,
@@ -105,6 +107,9 @@ export function NewDemandForm({
     return '';
   });
   const initialQty = useRef(unitQty);
+  const [combined, setCombined] = useState(false);
+  /** The least a combined order may come to, in the chosen unit. Empty means all of it. */
+  const [minQty, setMinQty] = useState('');
   const [minBand, setMinBand] = useState<'A' | 'B' | 'C'>(initial?.minBand ?? 'B');
   const [basePrice, setBasePrice] = useState(initial?.basePriceGhs ?? ''); // GHS/kg
   const [terms, setTerms] = useState<Partial<Record<'A' | 'B' | 'C', string>>>({});
@@ -169,6 +174,8 @@ export function NewDemandForm({
           windowStart: new Date(windowStart).getTime(),
           windowEnd: new Date(windowEnd).getTime() + 86399000, // end of day
           regionCode,
+          // Worked out the way the server works out the quantity, so "all of it" matches exactly.
+          ...(combined && activeUnit ? { combinedMinKg: activeUnit.kgPerUnit * Number(minQty.trim() || unitQty) } : {}),
         }),
       });
     },
@@ -201,8 +208,9 @@ export function NewDemandForm({
     return new Date(start + (commodity.clock.maxWindowDays - 1) * 86400000).toISOString().slice(0, 10);
   })();
 
-  type Values = { unitQty: string; basePrice: string; terms: typeof terms; windowStart: string; windowEnd: string };
-  const values: Values = { unitQty, basePrice, terms, windowStart, windowEnd };
+  type Values = { unitQty: string; minQty: string; basePrice: string; terms: typeof terms; windowStart: string; windowEnd: string };
+  const values: Values = { unitQty, minQty: combined ? minQty : '', basePrice, terms, windowStart, windowEnd };
+  const minKg = activeUnit ? Math.round(activeUnit.kgPerUnit * Number(minQty.trim() || unitQty) * 10) / 10 : 0;
 
   function check(field: DemandField, v: Values): string | undefined {
     switch (field) {
@@ -210,6 +218,13 @@ export function NewDemandForm({
         if (!v.unitQty.trim()) return t('web.demandForm.qtyMissing', 'Enter how many you need, like 10.');
         const n = Number(v.unitQty);
         return Number.isFinite(n) && n > 0 ? undefined : t('web.demandForm.qtyInvalid', 'Enter a number above 0, like 10.');
+      }
+      case 'min': {
+        if (!v.minQty.trim()) return undefined;
+        const n = Number(v.minQty);
+        return Number.isFinite(n) && n > 0 && !(n > Number(v.unitQty))
+          ? undefined
+          : t('web.demandForm.minInvalid', 'Enter a number above 0, no more than what you need.');
       }
       case 'price': {
         if (!v.basePrice.trim()) return t('web.demandForm.priceMissing', 'Enter your price per kg, like 4.50.');
@@ -234,7 +249,7 @@ export function NewDemandForm({
     }
   }
 
-  const ORDER: DemandField[] = ['qty', 'price', 'termA', 'termB', 'termC', 'start', 'end'];
+  const ORDER: DemandField[] = ['qty', 'min', 'price', 'termA', 'termB', 'termC', 'start', 'end'];
 
   // While typing: never add an error, only take one away once it is fixed.
   function clearFixed(next: Values) {
@@ -384,6 +399,44 @@ export function NewDemandForm({
             }}
           />
 
+          <div className="sm:col-span-2">
+            <div className="certificate overflow-hidden">
+              <Switch
+                checked={combined}
+                onChange={setCombined}
+                label={t('web.demandForm.combined', 'One combined order from several farmers')}
+              />
+            </div>
+            <p className="mt-2 px-4 text-footnote text-[var(--label-secondary)]">
+              {t('web.demandForm.combinedHint', 'Farmers each supply part. You confirm the parts together, and nothing is charged before that.')}
+            </p>
+          </div>
+
+          {combined && (
+            <QuantityField
+              id={ids.min}
+              name="minimum"
+              className="sm:col-span-2"
+              label={t('web.demandForm.minLegend', 'The least you will take')}
+              unit={activeUnit?.name ?? ''}
+              value={minQty}
+              min={0}
+              error={errors.min}
+              hint={
+                !minQty.trim()
+                  ? t('web.demandForm.minAll', 'Leave it empty to take all of it or nothing.')
+                  : Number.isFinite(minKg) && minKg > 0
+                    ? t('web.demandForm.kgTotal', '= {kg} kg in total', { kg: minKg.toLocaleString(intlLocale(code)) })
+                    : undefined
+              }
+              onChange={(raw) => {
+                const v = raw.replace(/\s+/g, '');
+                setMinQty(v);
+                clearFixed({ ...values, minQty: v });
+              }}
+            />
+          )}
+
           <FieldSet id={`${uid}-grade`} className="sm:col-span-2" legend={t('web.demandForm.gradeLegend', 'Lowest grade you will take')}>
             <div className="certificate overflow-hidden">
               {BANDS.map((g) => (
@@ -399,6 +452,7 @@ export function NewDemandForm({
                 />
               ))}
             </div>
+            <p className="mt-2 px-4 text-footnote text-[var(--label-secondary)]">{gradeNote(t)}</p>
           </FieldSet>
 
           <FormField
@@ -567,11 +621,11 @@ export function NewDemandForm({
         <p aria-live="polite" className="certificate px-4 py-3 text-body leading-relaxed">
           {maxHold !== null ? (
             <span className="text-[var(--label)]">
-              {t(
-                'web.demandForm.upTo',
-                'Up to GHS {max} is held from your MoMo when a farmer accepts. You pay for the grade the produce gets.',
-                { max: cedis(maxHold) },
-              )}
+              {combined
+                ? t('web.demandForm.upToCombined', 'Up to GHS {max} is held from your MoMo, only when you confirm the order.', { max: cedis(maxHold) })
+                : t('web.demandForm.upTo', 'Up to GHS {max} is held from your MoMo when a farmer accepts. You pay for the grade the produce gets.', {
+                    max: cedis(maxHold),
+                  })}
             </span>
           ) : (
             <span className="text-[var(--label-secondary)]">
@@ -587,12 +641,15 @@ export function NewDemandForm({
           title={t('web.demandForm.reviewTitle', 'Check your request')}
           body={
             farAbove
-              ? t('web.demandForm.reviewFar', 'Your price is well above what the market has been paying. Check it before you post.')
+              ? priceCheck?.estimate?.confidence === 'reference'
+                ? t('web.demandForm.reviewHigh', 'Your price looks very high. Check it before you post.')
+                : t('web.demandForm.reviewFar', 'Your price is well above what the market has been paying. Check it before you post.')
               : t('web.demandForm.reviewLarge', 'This is a large request. Check it before you post.')
           }
           summary={[
             { label: t('web.demandForm.rowCrop', 'Crop'), value: commodity?.name ?? commodityCode },
             { label: t('web.demandForm.rowKg', 'How much'), value: t('web.demandForm.kgValue', '{kg} kg', { kg: kg.toLocaleString(intlLocale(code)) }) },
+            ...(combined ? [{ label: t('web.demandForm.rowMin', 'At least'), value: t('web.demandForm.kgValue', '{kg} kg', { kg: minKg.toLocaleString(intlLocale(code)) }) }] : []),
             { label: t('web.demandForm.rowGrade', 'Lowest grade'), value: gradeWord(minBand, t) },
             {
               label: t('web.demandForm.rowPrice', 'Price per kg'),
@@ -618,7 +675,9 @@ export function NewDemandForm({
           error={error}
         >
           <p className="px-4 text-footnote text-[var(--label-secondary)]">
-            {t('web.demandForm.reviewNote', 'Nothing is taken now. Money is held only when a farmer accepts, and you pay for the grade the produce gets.')}
+            {combined
+              ? t('web.demandForm.reviewNoteCombined', 'Nothing is taken now. Money is held only when you confirm the farmers’ parts together.')
+              : t('web.demandForm.reviewNote', 'Nothing is taken now. Money is held only when a farmer accepts, and you pay for the grade the produce gets.')}
           </p>
           <FeeNote total={maxHold} about className="mt-1 px-4" />
         </ConfirmSheet>

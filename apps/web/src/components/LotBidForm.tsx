@@ -9,6 +9,7 @@ import { QuantityField, RowIcon } from './list';
 import { PriceHint, usePriceCheck } from './PriceHint';
 import { FeeNote } from './FeeNote';
 import { ConfirmSheet, SheetFrame } from './Sheets';
+import { VerificationBadge } from './VerificationBadge';
 import {
   affixInputCls,
   affixTextCls,
@@ -281,6 +282,7 @@ export function LotBidSheet({ lot, onClose }: { lot: MarketLot; onClose: () => v
                 ? t('web.bid.fromPlace', '{farmer}, {place}, {region}', { farmer, place, region: lot.regionName })
                 : t('web.bid.fromRegion', '{farmer}, {region}', { farmer, region: lot.regionName })}
             </p>
+            <VerificationBadge verification={lot.farmerVerification} showUnverified className="mt-1" />
             <p className="mt-0.5 text-subhead text-[var(--label-secondary)]">
               {showKg
                 ? t('web.bid.soldBy', 'Sold by the {unit} ({kg} kg each)', { unit, kg: lot.kgPerUnit })
@@ -397,7 +399,9 @@ export function LotBidSheet({ lot, onClose }: { lot: MarketLot; onClose: () => v
             ask !== null && pricePesewas > ask * 1.5
               ? t('web.bid.reviewAboveAsk', 'This is well above what {farmer} asks. Check the price before it goes.', { farmer })
               : marketMid !== null && pricePesewas > marketMid * 1.5
-                ? t('web.bid.reviewAboveMarket', 'This is well above what the market has been paying. Check the price before it goes.')
+                ? check?.estimate?.confidence === 'reference'
+                  ? t('web.bid.reviewHigh', 'This price looks very high. Check it before it goes.')
+                  : t('web.bid.reviewAboveMarket', 'This is well above what the market has been paying. Check the price before it goes.')
                 : t('web.bid.reviewLarge', 'This is a large offer. Check it before it goes.')
           }
           summary={[

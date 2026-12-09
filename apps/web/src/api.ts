@@ -34,6 +34,120 @@ export interface Demand {
   regionCode: string;
   status: string;
   createdAt: number;
+  /** Set when this is one combined order from several farmers: the least the buyer will take, in kg. */
+  combinedMinKg?: number | null;
+  combinedReadyAt?: number | null;
+  combinedConfirmedAt?: number | null;
+}
+
+/* ── Farmer groups and combined orders (docs/specs/groups.md) ── */
+
+export type GroupKind = 'cooperative' | 'farmer_group' | 'association' | 'agent';
+
+export interface GroupTag {
+  id: string;
+  name: string;
+  kind: GroupKind;
+  verified: boolean;
+}
+
+export interface CombinedPart {
+  offerId: string;
+  status: 'asked' | 'agreed' | 'ordered';
+  farmerName: string;
+  regionName: string;
+  community: string | null;
+  group: GroupTag | null;
+  units: number;
+  unitName: string;
+  kg: number;
+  pricePerUnit: number;
+  total: number;
+  grade: string;
+  qualityDeclared: boolean;
+  readyDate: number;
+  expiresAt: number | null;
+  contractId: string | null;
+  contractState: string | null;
+}
+
+export interface CombinedProposal {
+  demandId: string;
+  quantityKg: number;
+  minKg: number;
+  agreedKg: number;
+  askedKg: number;
+  complete: boolean;
+  confirmedAt: number | null;
+  total: number;
+  platformFee: number;
+  buyerPays: number;
+  parts: CombinedPart[];
+}
+
+export interface GroupSummary extends GroupTag {
+  regionName: string;
+  community: string | null;
+  representative: { name: string; phone: string };
+  role: 'representative' | 'member';
+  status: 'invited' | 'active';
+}
+
+export interface GroupMember {
+  memberId: string;
+  /** Null until the farmer says yes: before that only the number that was typed is shown. */
+  farmerId: string | null;
+  name: string | null;
+  phone: string;
+  status: 'invited' | 'active';
+  joinedAt: number | null;
+}
+
+export interface GroupPart {
+  offerId: string;
+  demandId: string;
+  farmerName: string;
+  buyerName: string;
+  commodityCode: string;
+  units: number;
+  unitName: string;
+  kg: number;
+  pricePerUnit: number;
+  total: number;
+  status: 'asked' | 'agreed' | 'ordered' | 'rejected' | 'withdrawn' | 'expired';
+  contractId: string | null;
+  contractState: string | null;
+  /** Pesewas that have reached the farmer for this part. */
+  paidOut: number;
+}
+
+export interface GroupView {
+  group: GroupSummary;
+  members: GroupMember[];
+  parts: GroupPart[];
+}
+
+export interface GroupRequest {
+  demandId: string;
+  buyerName: string;
+  commodityCode: string;
+  commodityName: string;
+  quantityKg: number;
+  remainingKg: number;
+  minKg: number;
+  pricePerKg: number;
+  windowEnd: number;
+  listings: Array<{
+    lotId: string;
+    lotCode: string;
+    farmerName: string;
+    maxUnits: number;
+    /** Matching already asked this farmer: putting it forward adds the group's name to that ask. */
+    alreadyAsked: boolean;
+    unitName: string;
+    kgPerUnit: number;
+    grade: string;
+  }>;
 }
 
 export interface MatchRow {
@@ -419,12 +533,17 @@ export interface OfferThread {
   buyer: { id: string; name: string; company: string | null };
   farmer: { id: string; name: string; regionName: string };
   requestId: string | null;
+  /** Set when this is one part of a combined order: it is a sale only once the buyer confirms the whole. */
+  combined?: { minKg: number; confirmed: boolean } | null;
+  /** The farmer group that put this part forward. */
+  group?: GroupTag | null;
   current: { units: number; pricePerUnit: number; total: number; by: OfferParty; at: number };
   expiresAt: number | null;
   contractId: string | null;
   history: Array<{
     by: OfferParty | 'system';
-    action: 'bid' | 'counter' | 'accept' | 'reject' | 'withdraw' | 'expire';
+    /** 'agree' is a farmer's yes to a part of a combined order: nothing is sold by it. */
+    action: 'bid' | 'counter' | 'agree' | 'accept' | 'reject' | 'withdraw' | 'expire';
     units: number | null;
     pricePerUnit: number | null;
     total: number | null;
@@ -496,6 +615,8 @@ export interface AdminCase {
   channel: 'web' | 'ussd';
   status: CaseStatus;
   assignee: string | null;
+  /** The reporter asked to be rung back. */
+  callbackRequested?: boolean;
   createdAt: number;
   updatedAt: number;
   overdue: boolean;

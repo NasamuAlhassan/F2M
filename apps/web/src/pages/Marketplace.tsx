@@ -19,6 +19,7 @@ import {
   errorText,
   FormField,
   GradeBadge,
+  gradeNote,
   gradeWord,
   greetingFor,
   inputCls,
@@ -249,7 +250,10 @@ function FilterPanel({
         </ListCell>
       </ListSection>
 
-      <ListSection header={t('web.market.fSizePrice', 'Size and price')}>
+      <ListSection
+        header={t('web.market.fSizePrice', 'Size and price')}
+        footer={t('web.market.fMaxPriceNote', 'A highest price hides lots that have no price yet.')}
+      >
         <ListCell>
           <NumberFilter
             label={t('web.market.fMinKg', 'Smallest lot, in kg')}
@@ -277,7 +281,7 @@ function FilterPanel({
 
       <ListSection
         header={t('web.market.fGrade', 'Grade the farmer gave')}
-        footer={t('web.market.fGradeNote', 'Lots listed by a short phone call have no grade yet. A grade filter hides them.')}
+        footer={`${t('web.market.fGradeNote', 'Lots listed by a short phone call have no grade yet. A grade filter hides them.')} ${gradeNote(t)}`}
       >
         {(['A', 'B', 'C'] as const).map((g) => {
           const on = f.grades.has(g);

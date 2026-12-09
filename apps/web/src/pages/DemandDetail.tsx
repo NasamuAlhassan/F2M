@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, ApiError, cropWord, ghs, intlLocale, placeName, sellerName, shortDate, type Demand, type MatchRow, type OfferThread, type Registries } from '../api';
 import { POLL } from '../poll';
+import { CombinedOrder } from '../components/CombinedOrder';
 import { CropMark, cropAccent, Glyph } from '../components/engrave';
 import { ListRow, ListSection, ListValueRow, RowIcon } from '../components/list';
 import { OfferThreadCard } from '../components/OfferThread';
@@ -99,6 +100,9 @@ export function DemandDetailPage() {
   const kg = (v: number) => v.toLocaleString(intlLocale(code));
   const topPrice = Math.max(demand.priceTerms.A, demand.priceTerms.B, demand.priceTerms.C);
   const maxHold = Math.round(demand.quantityKg * topPrice);
+  const combined = demand.combinedMinKg != null;
+  // Once a combined order is confirmed, each part's own sale says what is held; the request's ceiling no longer does.
+  const placed = combined && demand.combinedConfirmedAt != null;
   // Withdraw while the order is still looking, or fulfilled with an offer still open. The server has the last word.
   const canWithdraw =
     demand.status === 'open' || demand.status === 'partially_matched' || (demand.status === 'fulfilled' && offers.some((o) => o.status === 'open'));
@@ -148,13 +152,21 @@ export function DemandDetailPage() {
       {/* ── Money: the price for each grade, then the most the order can hold ── */}
       <ListSection
         header={t('web.demand.prices', 'Your price per kg')}
-        footer={t('web.demand.moneyNote', 'Nothing is taken until a farmer accepts. You pay for the grade the produce gets; rejected produce is paid 0.')}
+        footer={
+          placed
+            ? undefined
+            : combined
+            ? t('web.demand.moneyNoteCombined', 'Nothing is taken until you confirm the whole order.')
+            : t('web.demand.moneyNote', 'Nothing is taken until a farmer accepts. You pay for the grade the produce gets; rejected produce is paid 0.')
+        }
       >
         <ListValueRow label={gradeWord('A', t)} value={ghs(demand.priceTerms.A, code)} money />
         <ListValueRow label={gradeWord('B', t)} value={ghs(demand.priceTerms.B, code)} money />
         <ListValueRow label={gradeWord('C', t)} value={ghs(demand.priceTerms.C, code)} money />
-        {maxHold > 0 && <ListValueRow label={t('web.demand.maxHold', 'Held at most')} value={ghs(maxHold, code)} total />}
+        {!placed && maxHold > 0 && <ListValueRow label={t('web.demand.maxHold', 'Held at most')} value={ghs(maxHold, code)} total />}
       </ListSection>
+
+      {combined && <CombinedOrder demand={demand} />}
 
       {offers.length > 0 && (
         <section aria-labelledby="demand-offers" className="mb-8">
@@ -169,7 +181,8 @@ export function DemandDetailPage() {
         </section>
       )}
 
-      {/* ── The farmers matched, best fit first ── */}
+      {/* ── The farmers matched, best fit first. A combined order lists its farmers above. ── */}
+      {(!combined || n > 0) && (
       <section aria-labelledby="demand-matches" className="mb-8">
         <div className="mb-2">
           <h2 id="demand-matches" className="text-title2 text-[var(--label)]">
@@ -250,6 +263,7 @@ export function DemandDetailPage() {
           </ul>
         )}
       </section>
+      )}
 
       {canWithdraw && (
         <ListSection footer={t('web.demand.withdrawNote', 'Farmers stop seeing this order. Any offer still open on it ends, and those farmers get a text.')}>

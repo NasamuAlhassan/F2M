@@ -1006,6 +1006,9 @@ function ReportsTab() {
                   {dateTime(c.createdAt)}
                   {c.channel === 'ussd' ? ' · from a basic phone' : ''}
                   {c.overdue && <span className="font-semibold text-[var(--red)]"> · Overdue</span>}
+                  {c.callbackRequested && (
+                    <span className="mt-1 block w-fit rounded-full bg-[var(--orange-wash)] px-2.5 py-0.5 font-semibold text-[var(--label)]">Asked for a call back</span>
+                  )}
                 </>
               }
               trailing={<StateBadge state={c.status === 'escalated' ? 'DISPUTED' : c.status === 'resolved' ? 'SETTLED' : 'ACCEPTED'} label={words(c.status)} />}
@@ -1068,6 +1071,7 @@ function ReportCaseSheet({ c, onClose }: { c: AdminCase; onClose: () => void }) 
       summary={[
         { label: 'About', value: CASE_WORD[c.category] },
         { label: 'From', value: c.reporter ? `${c.reporter.name}, ${c.reporter.phone ?? 'no phone'}` : 'Unknown' },
+        ...(c.callbackRequested ? [{ label: 'Call back', value: 'They asked for a call' }] : []),
         ...(c.order ? [{ label: 'Order', value: `${words(c.order.commodity)}, ${c.order.quantityKg} kg, ${words(c.order.state)}` }] : []),
         { label: 'Status', value: words(c.status) },
       ]}

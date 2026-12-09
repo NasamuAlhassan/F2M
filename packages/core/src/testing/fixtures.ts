@@ -76,5 +76,5 @@ export async function acceptFor(farmerId: string, lotId?: string): Promise<Contr
   const offer = await openOfferFor(farmerId, lotId);
   if (!offer) throw new Error(`no open offer waiting on farmer ${farmerId}`);
   const { contract } = await acceptOfferThread(offer.id, 'farmer', farmerId);
-  return contract;
+  return contract!;
 }

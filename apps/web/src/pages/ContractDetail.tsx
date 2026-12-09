@@ -23,6 +23,7 @@ import {
   errorText,
   ErrorStamp,
   GradeBadge,
+  gradeNote,
   gradeWord,
   LoadGate,
   pillCls,
@@ -1043,6 +1044,7 @@ export function ContractDetailPage() {
                 );
               })}
             </ul>
+            <p className="mt-2 text-footnote text-[var(--label-secondary)]">{gradeNote(t)}</p>
           </ListCell>
         </ListSection>
 

@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import {
   contracts,
@@ -78,6 +78,25 @@ export interface TransitionExtra {
 }
 
 /**
+ * For a confirmed combined order (domain/combined.ts): whether any part is still unpaid, so
+ * that nothing can be collected, and when the last part's payment was settled one way or the
+ * other, which is when the paid farmers and their drivers became free to act. Null for any
+ * other order.
+ */
+export async function combinedPayments(demandId: string): Promise<{ unpaid: boolean; settledAt: number } | null> {
+  const confirmedAt = (await db.select({ at: demands.combinedConfirmedAt }).from(demands).where(eq(demands.id, demandId)))[0]?.at;
+  if (!confirmedAt) return null;
+  const parts = await db
+    .select({ state: contracts.state, fundedAt: contracts.fundedAt, closedAt: contracts.closedAt })
+    .from(contracts)
+    .where(eq(contracts.demandId, demandId));
+  return {
+    unpaid: parts.some((p) => p.state === 'ACCEPTED' || p.state === 'FUNDING_FAILED'),
+    settledAt: Math.max(confirmedAt, ...parts.map((p) => p.fundedAt ?? (p.state === 'CANCELLED' ? (p.closedAt ?? 0) : 0))),
+  };
+}
+
+/**
  * Apply a guarded contract state transition. The contract update, lot/demand
  * side effects, and the trace event all commit in ONE transaction.
  */
@@ -104,6 +123,16 @@ export async function transitionContract(
     }
     if (actor.type === 'buyer' && actor.id !== contract.buyerId) {
       throw new DomainError('Not your contract', 'FORBIDDEN_ACTOR', 403);
+    }
+
+    // Combined order: nothing is handed over while another part's payment is unsettled, because
+    // a payment that fails can still cancel the whole of it (domain/combined.ts). The request is
+    // held first, so a part being given up right now finishes before this looks.
+    if (to === 'PICKUP_CONFIRMED') {
+      await tx.select({ id: demands.id }).from(demands).where(eq(demands.id, contract.demandId)).for('update');
+      if ((await combinedPayments(contract.demandId))?.unpaid) {
+        throw new DomainError('The buyer has not yet paid for every part of this combined order', 'COMBINED_NOT_PAID', 409);
+      }
     }
 
     const now = Date.now();
@@ -183,19 +212,19 @@ async function applySideEffects(tx: DbLike, contract: Contract, to: ContractStat
     // Release the reservation taken at offer time, on both sides — the produce
     // still exists (declined/expired/rejected) and the buyer still needs the kg.
     await setMatch(to === 'DECLINED' ? 'declined' : 'expired');
-    const lot = (await tx.select().from(lots).where(eq(lots.id, contract.lotId)))[0];
-    // A listing the farmer removed, sold elsewhere or let lapse stays off the market.
-    if (lot && !['withdrawn', 'sold', 'expired'].includes(lot.status)) {
-      const remaining = Math.min(lot.quantityKg, lot.remainingKg + contract.quantityKg);
-      (await tx.update(lots)
-                .set({ remainingKg: remaining, status: remaining > 0 ? 'registered' : lot.status })
-                .where(eq(lots.id, lot.id)));
-    }
+    // A listing the farmer removed, sold elsewhere or let lapse stays off the market. One
+    // statement, so a sale being made from the same listing at this moment is not written over.
+    (await tx.update(lots)
+              .set({
+                remainingKg: sql`least(${lots.quantityKg}, ${lots.remainingKg} + ${contract.quantityKg})`,
+                status: 'registered',
+              })
+              .where(and(eq(lots.id, contract.lotId), notInArray(lots.status, ['withdrawn', 'sold', 'expired']))));
     const demand = (await tx.select().from(demands).where(eq(demands.id, contract.demandId)))[0];
     if (demand?.origin === 'deal') {
       // The record behind a negotiated order is not a request: it never reopens.
       (await tx.update(demands).set({ status: 'cancelled' }).where(eq(demands.id, demand.id)));
-    } else if (demand && demand.status !== 'expired' && demand.status !== 'cancelled') {
+    } else if (demand && demand.status !== 'expired' && demand.status !== 'cancelled' && !demand.combinedConfirmedAt) {
       const remaining = Math.min(demand.quantityKg, demand.remainingKg + contract.quantityKg);
       (await tx.update(demands)
                 .set({ remainingKg: remaining, status: remaining >= demand.quantityKg ? 'open' : 'partially_matched' })

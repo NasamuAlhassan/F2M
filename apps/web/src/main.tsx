@@ -53,6 +53,7 @@ const pages = {
   prices: () => import('./pages/Prices').then((m) => ({ Component: m.PricesPage })),
   driverJobs: () => import('./pages/DriverJobs').then((m) => ({ Component: m.DriverJobsPage })),
   farmerDashboard: () => import('./pages/FarmerDashboard').then((m) => ({ Component: m.FarmerDashboardPage })),
+  group: () => import('./pages/Group').then((m) => ({ Component: m.GroupPage })),
   demandDetail: () => import('./pages/DemandDetail').then((m) => ({ Component: m.DemandDetailPage })),
   contractDetail: () => import('./pages/ContractDetail').then((m) => ({ Component: m.ContractDetailPage })),
   trace: () => import('./pages/Trace').then((m) => ({ Component: m.TracePage })),
@@ -282,7 +283,10 @@ const router = createBrowserRouter([
                   },
                   {
                     element: <RequireAuth role="farmer" />,
-                    children: [{ path: '/farmer/dashboard', lazy: pages.farmerDashboard }],
+                    children: [
+                      { path: '/farmer/dashboard', lazy: pages.farmerDashboard },
+                      { path: '/groups/:id', lazy: pages.group },
+                    ],
                   },
                   {
                     element: <RequireAuth role="driver" />,

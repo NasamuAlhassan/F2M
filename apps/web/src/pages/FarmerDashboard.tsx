@@ -20,6 +20,7 @@ import { LanguageSection } from '../components/LanguageSection';
 import { PageHeader, QuantityField, RowIcon } from '../components/list';
 import { MoneyState, type MoneyStateKind } from '../components/MoneyState';
 import { OfferThreadCard } from '../components/OfferThread';
+import { FarmerGroups, useFarmerGroups } from '../components/FarmerGroups';
 import { PriceHint } from '../components/PriceHint';
 import { ActionSheet, ConfirmSheet, SheetFrame, SuccessSheet, SummaryRows, type SummaryRow } from '../components/Sheets';
 import {
@@ -40,6 +41,7 @@ import {
   fieldCls,
   FormField,
   GradeBadge,
+  gradeNote,
   greetingFor,
   LoadGate,
   moneySmCls,
@@ -706,7 +708,7 @@ function ListLotSheet({
             <div className="px-4">
               <FieldError id="lot-grade-error" message={errors.grade} />
               <p id="lot-grade-hint" className="mt-2 text-footnote text-[var(--label-secondary)]">
-                {t('web.listLot.gradeHint', 'Your best guess. The grade checked at pickup decides what you are paid.')}
+                {t('web.listLot.gradeHint', 'Your best guess. The grade checked at pickup decides what you are paid.')} {gradeNote(t)}
               </p>
             </div>
           </div>
@@ -1619,6 +1621,7 @@ export function FarmerDashboardPage() {
   });
 
   const pageTitle = t('web.farmer.title', 'Seller desk');
+  const groups = useFarmerGroups().data?.groups;
 
   // Either query can be the one that did not arrive, so the gate watches both,
   // and gating on !data keeps a failed poll from blanking a dashboard that
@@ -1731,6 +1734,7 @@ export function FarmerDashboardPage() {
     1 /* lots */ +
     (anyOffers ? 0 : 1) +
     1 /* payouts */ +
+    (groups ? 1 : 0) +
     1; /* language */
 
   const offersSection = (
@@ -1740,7 +1744,7 @@ export function FarmerDashboardPage() {
         count={waiting}
         countLabel={tn('web.farmer.waitingCount', waiting, { one: '1 waiting for your answer', other: '{count} waiting for your answer' })}
       >
-        {t('web.farmer.offersTitle', 'Offers waiting for you')}
+        {anyOffers && waiting === 0 ? t('web.farmer.offersOpen', 'Your offers') : t('web.farmer.offersTitle', 'Offers waiting for you')}
       </SectionTitle>
       {!anyOffers ? (
         <EmptyState
@@ -1801,6 +1805,13 @@ export function FarmerDashboardPage() {
             </div>
           )}
         </div>
+
+        {/* An invitation is waiting for an answer, so it comes before the offers; otherwise groups sit lower down. */}
+        {groups?.some((g) => g.status === 'invited') && (
+          <div className={mainCls}>
+            <FarmerGroups groups={groups} />
+          </div>
+        )}
 
         {anyOffers && <div className={mainCls}>{offersSection}</div>}
 
@@ -1876,6 +1887,12 @@ export function FarmerDashboardPage() {
         </section>
 
         {!anyOffers && <div className={mainCls}>{offersSection}</div>}
+
+        {groups && !groups.some((g) => g.status === 'invited') && (
+          <div className={mainCls}>
+            <FarmerGroups groups={groups} />
+          </div>
+        )}
 
         <section aria-labelledby={ids.payouts} className={`${mainCls} @container mb-8`}>
           <SectionTitle id={ids.payouts}>{t('web.farmer.payoutsTitle', 'Payout history')}</SectionTitle>
