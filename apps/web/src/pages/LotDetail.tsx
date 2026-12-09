@@ -8,7 +8,7 @@ import { cedis, LotBidSheet, wholeUnitsLeft } from '../components/LotBidForm';
 import { CallFarmer, FairPrice, hasDeclaredGrade, LotPhoto, LotTile, NotGradedBadge, OfferAction, perKgOf, photoCapsuleCls } from '../components/LotTile';
 import { PriceHint } from '../components/PriceHint';
 import { RatingLine } from '../components/Ratings';
-import { btnTintedCls, EmptyState, GradeBadge, gradeWord, LoadGate, PageHeader, pushNav } from '../components/ui';
+import { btnTintedCls, EmptyState, GradeBadge, gradeNote, gradeWord, LoadGate, PageHeader, pushNav } from '../components/ui';
 import { VerificationBadge } from '../components/VerificationBadge';
 import { useT } from '../lib/i18n';
 import { useDebounced } from '../lib/useDebounced';
@@ -134,7 +134,7 @@ function Seller({ lot, seller }: { lot: MarketLot; seller: MarketLotDetail['sell
       <ListCell>
         <p className="text-headline text-[var(--label)]">{sellerName(lot.farmerName, t)}</p>
         <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <VerificationBadge verification={lot.farmerVerification} />
+          <VerificationBadge verification={lot.farmerVerification} showUnverified />
           <RatingLine rating={lot.farmerRating} />
         </p>
       </ListCell>
@@ -154,7 +154,7 @@ function Produce({ lot, from }: { lot: MarketLot; from: string }) {
   const { t, code } = useT();
   const place = [placeName(lot.community ?? null), placeName(lot.district), lot.regionName].filter(Boolean).join(', ');
   return (
-    <ListSection header={t('web.lot.produce', 'The produce')}>
+    <ListSection header={t('web.lot.produce', 'The produce')} footer={gradeNote(t)}>
       <ListValueRow
         label={t('web.lot.grade', 'Grade the farmer gave')}
         value={

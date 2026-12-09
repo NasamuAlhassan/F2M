@@ -34,6 +34,11 @@ export interface CreateDemandInput {
   regionCode: string;
   gpsLat?: number;
   gpsLng?: number;
+  /**
+   * Ask for one combined order (docs/specs/groups.md): nothing is charged until at least
+   * this many kg are agreed and the buyer confirms. Equal to the quantity = all or nothing.
+   */
+  combinedMinKg?: number;
 }
 
 export async function createDemand(input: CreateDemandInput): Promise<Demand> {
@@ -53,6 +58,10 @@ export async function createDemand(input: CreateDemandInput): Promise<Demand> {
     quantityKg = convertToKg(getUnit(commodity.id, input.unitCode), input.unitQty);
   }
   if (quantityKg <= 0) throw new DomainError('Quantity must be positive', 'INVALID_QUANTITY');
+  const combinedMinKg = input.combinedMinKg;
+  if (combinedMinKg !== undefined && !(combinedMinKg > 0 && combinedMinKg <= quantityKg + 1e-9)) {
+    throw new DomainError('The minimum must be above zero and no more than the quantity', 'INVALID_MINIMUM');
+  }
 
   const now = Date.now();
   if (input.windowEnd <= input.windowStart) {
@@ -91,6 +100,7 @@ export async function createDemand(input: CreateDemandInput): Promise<Demand> {
           regionCode: input.regionCode,
           gpsLat: input.gpsLat ?? buyer.gpsLat,
           gpsLng: input.gpsLng ?? buyer.gpsLng,
+          combinedMinKg: combinedMinKg ?? null,
         })
         .returning())[0]!;
 

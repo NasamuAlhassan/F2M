@@ -1,5 +1,7 @@
 import {
   caseForReview,
+  caseQueue,
+  openCase,
   db,
   listNotificationsForPhone,
   MockPaymentProvider,
@@ -179,5 +181,40 @@ describe('reporting from a basic phone', () => {
     const screens = await dial(driver.phone, ['6', '5']);
     expect(screens[0]).toContain('6. Report a problem');
     expect(screens.at(-1)).toMatch(/^END Report received/);
+  });
+});
+
+describe('asking for a person to call back, from a basic phone', () => {
+  const asked = async (reporterId: string) => (await caseQueue()).filter((c) => c.reporterId === reporterId && c.callbackRequested);
+
+  it('Help → 4 files it once, gives a reference and promises no time', async () => {
+    const farmer = await registerFarmer({ phone: phone(), name: 'Call Me', regionCode: 'NORTHERN' });
+    const screens = await dial(farmer.phone, ['6', '4']);
+    expect(screens[1]).toContain('4. Ask a person to call me');
+    expect(screens[1]!.length).toBeLessThanOrEqual(160);
+    const end = screens.at(-1)!;
+    expect(end).toMatch(/^END /);
+    expect(end).not.toMatch(/today|tomorrow|soon|hour|minute|shortly/i);
+    const ref = /F2M-C-[0-9A-Z]{5}/.exec(end)![0];
+    expect((await dial(farmer.phone, ['6', '4'])).at(-1)).toContain(ref);
+    expect(await asked(farmer.id)).toHaveLength(1);
+  });
+
+  it('is not refused to someone with the most reports open: it is added to one of them', async () => {
+    const farmer = await registerFarmer({ phone: phone(), name: 'Many Reports', regionCode: 'NORTHERN' });
+    for (const category of ['payment', 'quality', 'delivery', 'fraud', 'cancellation'] as const) {
+      await openCase({ reporter: { kind: 'farmer', id: farmer.id }, category, channel: 'ussd' });
+    }
+    expect((await dial(farmer.phone, ['6', '4'])).at(-1)).toMatch(/^END .*F2M-C-/s);
+    expect(await asked(farmer.id)).toHaveLength(1);
+  });
+
+  it('a driver asks from the report menu', async () => {
+    const driver = await registerDriver({ phone: phone(), name: 'Call Driver', regionCode: 'NORTHERN', vehicleClassCode: 'van', pin: '1234' });
+    const screens = await dial(driver.phone, ['6', '6']);
+    expect(screens[1]).toContain('6. Ask a person to call me');
+    expect(screens[1]!.length).toBeLessThanOrEqual(160);
+    expect(screens.at(-1)).toMatch(/^END .*F2M-C-/s);
+    expect(await asked(driver.id)).toHaveLength(1);
   });
 });

@@ -1,5 +1,6 @@
 import {
   acceptOfferThread,
+  config,
   counterOffer,
   describeOffer,
   DomainError,
@@ -12,7 +13,7 @@ import {
   type I18nText,
 } from '@ftm/core';
 import type { IvrCtx, IvrFlow, IvrNode, IvrResult } from '../machine';
-import { cropSay, farmerOf, flash, HINT_KEY, HINT_NUMBER, takeFlash, typedCount, typedPrice, unitSay } from './common';
+import { cropSay, farmerOf, flash, forgetTries, HINT_KEY, HINT_NUMBER, keysOnly, takeFlash, tried, typedCount, typedPrice, typeOrSay, unitSay } from './common';
 
 /**
  * Hearing an offer (Phase 1, voice negotiation Phase 2 — vision §8): the call
@@ -20,6 +21,11 @@ import { cropSay, farmerOf, flash, HINT_KEY, HINT_NUMBER, takeFlash, typedCount,
  * 4 (or 9) hear it again. A counter is a price per unit, typed or said ("I can
  * sell the 10 bags but I want 2,100 cedis a bag"), then the quantity, then a
  * readback before it is sent. Same core moves as USSD and the web.
+ *
+ * A part of a combined order (docs/specs/groups.md) is said to be one before the
+ * farmer answers: a yes, or another price, holds their part and sells nothing
+ * until the buyer confirms the whole. Only a call that has said so passes
+ * `toldCombined`.
  *
  * Reached two ways: F2M rings the farmer about one offer (`call.offerId`), or
  * the farmer hears their waiting offers from the listing line
@@ -46,6 +52,13 @@ async function view(ctx: IvrCtx) {
   return describeOffer(await getOffer(offerIdOf(ctx)!));
 }
 
+/** Whether this call has told the farmer that the offer it is on is part of a combined order. */
+const told = (ctx: IvrCtx) => ({ toldCombined: ctx.state.toldCombined === offerIdOf(ctx) });
+
+function yesNoted(ctx: IvrCtx): IvrResult {
+  return finish(ctx, 'voice.bid.combinedAgreed', { code: config.USSD_SHORTCODE }, { result: 'agreed' });
+}
+
 /** Done with this offer: on the listing line go back to the list, on an offer call say goodbye. */
 function finish(ctx: IvrCtx, key: string, params: Record<string, string | number>, outcome: Record<string, unknown>): IvrResult {
   delete ctx.state.counter;
@@ -67,21 +80,25 @@ const main: IvrNode = {
   say: async (ctx) => {
     if (await bidGuard(ctx)) return [{ key: 'voice.offer.gone' }, { key: 'voice.bid.backToList' }];
     const v = await view(ctx);
-    return [
-      ...takeFlash(ctx),
-      {
-        key: 'voice.bid.intro',
-        params: {
-          buyer: v.buyer.company ?? v.buyer.name,
-          units: v.current.units,
-          unit: unitSay(ctx, v.lot.unitCode),
-          commodity: cropSay(ctx, v.lot.commodityCode),
-          price: formatGhs(v.current.pricePerUnit),
-          total: formatGhs(v.current.total),
-        },
-      },
-      { key: 'voice.bid.menu2' },
-    ];
+    const params = {
+      buyer: v.buyer.company ?? v.buyer.name,
+      units: v.current.units,
+      unit: unitSay(ctx, v.lot.unitCode),
+      commodity: cropSay(ctx, v.lot.commodityCode),
+      price: formatGhs(v.current.pricePerUnit),
+      total: formatGhs(v.current.total),
+    };
+    if (v.combined) {
+      ctx.state.toldCombined = v.id;
+      return [
+        ...takeFlash(ctx),
+        { key: 'voice.bid.combinedIntro', params },
+        ...(v.group ? [{ key: 'voice.bid.combinedGroup', params: { group: v.group.name } }] : []),
+        { key: 'voice.bid.combinedRule' },
+        { key: 'voice.bid.combinedMenu' },
+      ];
+    }
+    return [...takeFlash(ctx), { key: 'voice.bid.intro', params }, { key: 'voice.bid.menu2' }];
   },
   onDigits: async (digits, ctx) => {
     if (await bidGuard(ctx)) return fromLine(ctx) ? { next: 'line_offers' } : gone(ctx);
@@ -90,7 +107,8 @@ const main: IvrNode = {
     if (!farmer) return { end: [{ key: 'voice.common.goodbye' }], outcome: { result: 'no_context' } };
     try {
       if (digits === '1') {
-        const { offer } = await acceptOfferThread(offerId, 'farmer', farmer.id, 'ivr');
+        const { offer, contract } = await acceptOfferThread(offerId, 'farmer', farmer.id, 'ivr', told(ctx));
+        if (!contract) return yesNoted(ctx);
         return finish(ctx, 'voice.bid.accepted', { total: formatGhs((await describeOffer(offer)).current.total) }, { result: 'accepted' });
       }
       if (digits === '2') {
@@ -103,6 +121,7 @@ const main: IvrNode = {
     }
     if (digits === '3') {
       ctx.state.counter = {};
+      forgetTries(ctx, 'counterPrice');
       return { next: 'bid_counter_price' };
     }
     if (digits === '0' && fromLine(ctx)) return { next: 'line_offers' };
@@ -112,9 +131,13 @@ const main: IvrNode = {
 
 const counterPrice: IvrNode = {
   key: 'bid_counter_price',
-  input: 'numberOrSpeech',
+  input: typeOrSay('counterPrice'),
   guard: bidGuard,
-  say: async (ctx) => [...takeFlash(ctx), { key: 'voice.bid.askPrice', params: { unit: unitSay(ctx, (await view(ctx)).lot.unitCode) } }, HINT_NUMBER],
+  say: async (ctx) => [
+    ...takeFlash(ctx),
+    { key: keysOnly(ctx, 'counterPrice') ? 'voice.bid.typePrice' : 'voice.bid.askPrice', params: { unit: unitSay(ctx, (await view(ctx)).lot.unitCode) } },
+    HINT_NUMBER,
+  ],
   onDigits: (digits, ctx) => {
     const price = typedPrice(digits);
     if (!price) {
@@ -127,6 +150,7 @@ const counterPrice: IvrNode = {
   onSpeech: async (heard, ctx) => {
     const got = heard ? parseCounterAnswer(heard.english, (await view(ctx)).lot.commodityCode) : {};
     if (!got.pricePerUnit) {
+      tried(ctx, 'counterPrice');
       flash(ctx, 'voice.common.sorry');
       return { next: 'bid_counter_price' };
     }
@@ -164,8 +188,10 @@ const counterConfirm: IvrNode = {
     const v = await view(ctx);
     const c = counterOf(ctx);
     const units = c.units ?? v.current.units;
+    if (v.combined) ctx.state.toldCombined = v.id;
     return [
       ...takeFlash(ctx),
+      ...(v.combined ? [{ key: 'voice.bid.combinedRule' }] : []),
       {
         key: 'voice.bid.confirmCounter',
         params: {
@@ -188,8 +214,9 @@ const counterConfirm: IvrNode = {
     const offerId = offerIdOf(ctx)!;
     const c = counterOf(ctx);
     try {
-      const sent = await counterOffer(offerId, 'farmer', farmer.id, { units: c.units, pricePerUnit: c.pricePerUnit! }, 'ivr');
+      const sent = await counterOffer(offerId, 'farmer', farmer.id, { units: c.units, pricePerUnit: c.pricePerUnit! }, 'ivr', told(ctx));
       const v = await describeOffer(sent);
+      if (v.combined) return yesNoted(ctx);
       return finish(ctx, 'voice.bid.counterSent', { buyer: v.buyer.company ?? v.buyer.name }, { result: 'countered' });
     } catch (err) {
       if (!(err instanceof DomainError)) throw err;

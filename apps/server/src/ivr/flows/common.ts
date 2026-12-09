@@ -1,5 +1,6 @@
 import { formatGhs, getFarmerByPhone, t, type Farmer, type I18nText } from '@ftm/core';
 import type { IvrCtx } from '../machine';
+import type { IvrInput } from '../xml';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -38,6 +39,20 @@ export function takeFlash(ctx: IvrCtx): I18nText[] {
   delete ctx.state._flash;
   return f ? [f] : [];
 }
+
+/** How many times a spoken answer may be missed before the question is put to the keypad. */
+export const SPEECH_TRIES = 2;
+const missed = (ctx: IvrCtx) => (ctx.state.tries ??= {}) as Record<string, number>;
+export const tries = (ctx: IvrCtx, field: string): number => missed(ctx)[field] ?? 0;
+export const tried = (ctx: IvrCtx, field: string): void => {
+  missed(ctx)[field] = tries(ctx, field) + 1;
+};
+export const forgetTries = (ctx: IvrCtx, field: string): void => {
+  delete missed(ctx)[field];
+};
+/** True once a number has been misheard too often: stop listening and ask for keys. */
+export const keysOnly = (ctx: IvrCtx, field: string): boolean => tries(ctx, field) >= SPEECH_TRIES;
+export const typeOrSay = (field: string) => (ctx: IvrCtx): IvrInput => (keysOnly(ctx, field) ? 'number' : 'numberOrSpeech');
 
 /** The keys every step answers to, said at the end of each prompt. */
 export const HINT_KEY: I18nText = { key: 'voice.common.hintKey' }; // 9 again, 0 back

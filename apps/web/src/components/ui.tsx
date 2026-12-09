@@ -233,6 +233,11 @@ export function gradeWord(grade: string, t: Translate): string {
   return t('web.grade.other', 'Grade {grade}', { grade });
 }
 
+/** Said wherever a grade is given or read: they are F2M's own, not a national standard's. */
+export function gradeNote(t: Translate): string {
+  return t('web.grade.note', 'These are F2M’s own grades, not Ghana Standards grades.');
+}
+
 /**
  * A/B/C/REJECT as a 28px filled circle with white 13/700 text. Every fill
  * holds white text above 5:1 in any theme (they are fixed, not tokens), and C

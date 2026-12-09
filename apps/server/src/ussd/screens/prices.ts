@@ -38,7 +38,8 @@ export const pricesShow: UssdScreen = {
   key: 'prices_show',
   render: async (ctx) => {
     const commodity = getCommodityByCode(String(ctx.data.pricesCommodity));
-    const prices = await listMarketPrices(commodity.id);
+    const listed = await listMarketPrices(commodity.id);
+    const reported = listed.filter((p) => !p.sample);
     // The live number first — from recent deals and reports, with its direction (D-053).
     const live = await estimatePrice(commodity.id, { regionCode: ctx.farmer?.regionCode });
     const liveLine =
@@ -50,6 +51,9 @@ export const pricesShow: UssdScreen = {
             },
           ]
         : [];
+    // The sample figures show only when there is nothing real, and say what they are.
+    const sampleOnly = reported.length === 0 && liveLine.length === 0;
+    const prices = sampleOnly ? listed : reported;
     if (prices.length === 0 && liveLine.length === 0) {
       return [
         { key: 'ussd.prices.none', params: { commodity: t(ctx.locale, commodity.nameKey) } },
@@ -57,7 +61,7 @@ export const pricesShow: UssdScreen = {
       ];
     }
     return [
-      { key: 'ussd.prices.title', params: { commodity: t(ctx.locale, commodity.nameKey) } },
+      { key: sampleOnly ? 'ussd.prices.sample' : 'ussd.prices.title', params: { commodity: t(ctx.locale, commodity.nameKey) } },
       ...liveLine,
       ...prices.map((p) => ({
         key: 'ussd.prices.item',

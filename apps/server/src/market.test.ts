@@ -1,4 +1,4 @@
-import { db, registerFarmer, registerLot, schema } from '@ftm/core';
+import { db, registerFarmer, registerLot, schema, upsertMarketPrice } from '@ftm/core';
 import { and, eq, inArray } from 'drizzle-orm';
 import { testBuyerToken } from '@ftm/core/testing';
 import type { FastifyInstance } from 'fastify';
@@ -59,6 +59,13 @@ describe('marketplace lots (M21)', () => {
     const farmer = await registerFarmer({ phone: '+233207450101', name: 'Market Farmer', regionCode: 'BONO_EAST' });
     const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'YAM', unitCode: 'HUNDRED', unitQty: 2, declaredBand: 'B' });
 
+    // The seed's sample figures price nothing and call nothing fair.
+    const unpriced = (await getLots()).find((r) => r.id === lot.id)!;
+    expect(unpriced.priceSource).toBeNull();
+    expect(unpriced.pricePerKg).toBeNull();
+    expect(unpriced.fairPrice).toBe(false);
+
+    await upsertMarketPrice({ commodityCode: 'YAM', market: 'Techiman', regionCode: 'BONO_EAST', pricePerKg: 330 });
     const rows = await getLots();
     const row = rows.find((r) => r.id === lot.id);
     expect(row).toBeDefined();

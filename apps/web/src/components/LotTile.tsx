@@ -202,9 +202,9 @@ export function LotTile({
         <p className="mt-0.5 text-subhead text-[var(--label-secondary)]">
           {farmer} · {place} · {t('web.market.km', '{km} km', { km: l.distanceKm })}
         </p>
-        {((l.farmerVerification && l.farmerVerification.level !== 'unverified') || (l.farmerRating?.count ?? 0) > 0) && (
+        {(l.farmerVerification || (l.farmerRating?.count ?? 0) > 0) && (
           <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-            <VerificationBadge verification={l.farmerVerification} />
+            <VerificationBadge verification={l.farmerVerification} showUnverified />
             <RatingLine rating={l.farmerRating} hideNew />
           </p>
         )}

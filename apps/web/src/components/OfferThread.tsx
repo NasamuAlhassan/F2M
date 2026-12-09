@@ -35,6 +35,9 @@ import {
  * When it is the viewer's turn: Accept (a ConfirmSheet naming who, how much
  * and the total), Counter (a sheet with a live total) and Decline (a danger
  * ConfirmSheet). A buyer waiting on the farmer may Withdraw their own bid.
+ * A part of a combined order (docs/specs/groups.md) is different: the farmer's
+ * yes sells nothing and can be taken back, and the buyer confirms all the parts
+ * together on the order's own page, never one here.
  * Counter, decline and withdraw invalidate `queryKey` on success. Accept
  * invalidates it only when the person closes the "You have a deal" sheet: the
  * lists that feed this card hold open offers only, so a refetch would remove
@@ -126,6 +129,8 @@ function historyLine(h: OfferThread['history'][number], offer: OfferThread, part
       return you
         ? t('web.offer.h.youCounter', 'You asked {price} per {unit}', { price, unit })
         : t('web.offer.h.theyCounter', '{name} asked {price} per {unit}', { name: them, price, unit });
+    case 'agree':
+      return you ? t('web.offer.h.youAgree', 'You said yes') : t('web.offer.h.theyAgree', '{name} said yes', { name: them });
     case 'accept':
       return you ? t('web.offer.h.youAccept', 'You accepted') : t('web.offer.h.theyAccept', '{name} accepted', { name: them });
     case 'reject':
@@ -160,11 +165,15 @@ export function OfferThreadCard({ offer, party, queryKey }: { offer: OfferThread
   const perKg = lot.kgPerUnit > 0 ? Math.round(current.pricePerUnit / lot.kgPerUnit) : null;
   const open = offer.status === 'open';
   const myTurn = open && offer.turn === party;
+  // One part of a combined order that the buyer has not confirmed yet.
+  const part = offer.combined && !offer.combined.confirmed ? offer.combined : null;
+  const farmerPart = part !== null && party === 'farmer';
+  const noted = () => t('web.offer.yesNoted', 'Your yes is noted. Nothing is sold yet.');
   const due = open && offer.expiresAt ? deadline(offer.expiresAt, t, now, code) : null;
 
   const move = useMutation({
     mutationFn: ({ action, body }: { action: Move; body?: Record<string, number> }) =>
-      api<{ offer: OfferThread; contract?: { id: string; state: string } }>(`${base}/${offer.id}/${action}`, {
+      api<{ offer: OfferThread; contract?: { id: string; state: string } | null }>(`${base}/${offer.id}/${action}`, {
         method: 'POST',
         body: JSON.stringify(body ?? {}),
       }),
@@ -174,6 +183,12 @@ export function OfferThreadCard({ offer, party, queryKey }: { offer: OfferThread
       setNotice(null);
       if (action === 'accept') {
         haptic('success');
+        // A yes to a part of a combined order makes no sale: say exactly that.
+        if (res.contract === null) {
+          void queryClient.invalidateQueries({ queryKey });
+          toast(noted());
+          return;
+        }
         // No invalidation yet: see the note above. The sheet's close does it.
         const done: Agreed = {
           title: t('web.offer.agreedTitle', 'You have a deal'),
@@ -192,7 +207,8 @@ export function OfferThreadCard({ offer, party, queryKey }: { offer: OfferThread
         return;
       }
       void queryClient.invalidateQueries({ queryKey });
-      if (action === 'counter') toast(t('web.offer.counterSent', 'Your price is sent to {name}', { name: them }));
+      if (action === 'counter') toast(farmerPart ? noted() : t('web.offer.counterSent', 'Your price is sent to {name}', { name: them }));
+      else if (action === 'withdraw' && farmerPart) toast(t('web.offer.yesTakenBack', 'You took back your yes'), 'info');
       else if (action === 'reject') toast(t('web.offer.declinedToast', 'Offer declined'), 'info');
       else toast(t('web.offer.withdrawnToast', 'Offer withdrawn'), 'info');
     },
@@ -269,6 +285,11 @@ export function OfferThreadCard({ offer, party, queryKey }: { offer: OfferThread
               ? t('web.offer.fromFarmer', 'From {name}, {region}', { name: them, region: offer.farmer.regionName || lot.regionName })
               : t('web.offer.fromBuyer', 'With {name}', { name: them })}
           </p>
+          {offer.group && (
+            <p className="mt-0.5 text-footnote text-[var(--label-secondary)]">
+              {t('web.offer.throughGroup', 'Through the group {group}', { group: offer.group.name })}
+            </p>
+          )}
         </div>
       </div>
 
@@ -297,7 +318,30 @@ export function OfferThreadCard({ offer, party, queryKey }: { offer: OfferThread
         <p className={`mt-1 text-footnote ${due.soon ? 'font-semibold text-[var(--red)]' : 'text-[var(--label-secondary)]'}`}>
           {due.past
             ? due.line
-            : t('web.offer.deadline', '{line}. If nobody answers, the offer ends. Nothing is charged.', { line: due.line })}
+            : farmerPart && !myTurn
+              ? t('web.offer.yesDeadline', '{line}. If the order is not confirmed by then, your yes ends.', { line: due.line })
+              : t('web.offer.deadline', '{line}. If nobody answers, the offer ends. Nothing is charged.', { line: due.line })}
+        </p>
+      )}
+
+      {open && part && (
+        // Above the history and the buttons: it changes what a yes means.
+        <p className="mt-3 rounded-notice bg-[var(--orange-wash)] px-4 py-3 text-subhead leading-relaxed text-[var(--label)]">
+          {party === 'farmer'
+            ? myTurn
+              ? t('web.offer.partAsk', 'This is one part of a larger order. It is sold only if the buyer confirms the whole order.')
+              : t('web.offer.partNoted', 'Your yes is noted. Nothing is sold unless the buyer confirms the whole order.')
+            : myTurn
+              ? t('web.offer.partAgreedBuyer', 'Part of your combined order. {name} said yes. You confirm all the parts together.', { name: them })
+              : t('web.offer.partAskedBuyer', 'Part of your combined order. Nothing is charged until you confirm all the parts together.')}
+          {party === 'buyer' && offer.requestId && (
+            <>
+              {' '}
+              <Link to={`/demands/${offer.requestId}`} viewTransition className={`${textLinkCls} font-semibold text-[var(--tint)]`}>
+                {t('web.offer.openOrder', 'Open the order')}
+              </Link>
+            </>
+          )}
         </p>
       )}
 
@@ -354,14 +398,23 @@ export function OfferThreadCard({ offer, party, queryKey }: { offer: OfferThread
 
       {myTurn && (
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button type="button" className={btnCls} onClick={() => openSheet('accept')}>
-            {t('web.offer.accept', 'Accept')}
-          </button>
+          {!(part && party === 'buyer') && (
+            <button type="button" className={btnCls} onClick={() => openSheet('accept')}>
+              {farmerPart ? t('web.offer.yesPart', 'Yes, count me in') : t('web.offer.accept', 'Accept')}
+            </button>
+          )}
           <button type="button" className={btnTintedCls} onClick={() => openSheet('counter')}>
             {t('web.offer.counter', 'Ask another price')}
           </button>
           <button type="button" className={destructiveTextCls} onClick={() => openSheet('decline')}>
             {t('web.offer.decline', 'Decline')}
+          </button>
+        </div>
+      )}
+      {open && !myTurn && farmerPart && (
+        <div className="mt-4">
+          <button type="button" className={`${destructiveTextCls} -ml-3`} onClick={() => openSheet('withdraw')}>
+            {t('web.offer.takeBack', 'Take back my yes')}
           </button>
         </div>
       )}
@@ -375,9 +428,11 @@ export function OfferThreadCard({ offer, party, queryKey }: { offer: OfferThread
 
       {sheet === 'accept' && (
         <ConfirmSheet
-          title={t('web.offer.acceptTitle', 'Accept this offer?')}
+          title={farmerPart ? t('web.offer.yesTitle', 'Say yes to this part?') : t('web.offer.acceptTitle', 'Accept this offer?')}
           body={
-            party === 'buyer'
+            farmerPart
+              ? t('web.offer.yesBody', 'Nothing is sold yet. It is sold only if the buyer confirms the whole order. You can take your yes back before then.')
+              : party === 'buyer'
               ? t('web.offer.holdNoteBuyer', 'When you accept, F2M asks your mobile money for {total} and holds it. The farmer is paid after delivery.', {
                   total: ghs(current.total, code),
                 })
@@ -386,7 +441,9 @@ export function OfferThreadCard({ offer, party, queryKey }: { offer: OfferThread
                 })
           }
           summary={summary}
-          confirm={t('web.offer.acceptBtn', 'Accept {total}', { total: ghs(current.total, code) })}
+          confirm={
+            farmerPart ? t('web.offer.yesPart', 'Yes, count me in') : t('web.offer.acceptBtn', 'Accept {total}', { total: ghs(current.total, code) })
+          }
           busy={move.isPending}
           error={sheetError}
           onConfirm={() => move.mutate({ action: 'accept' })}
@@ -410,9 +467,13 @@ export function OfferThreadCard({ offer, party, queryKey }: { offer: OfferThread
       {sheet === 'withdraw' && (
         <ConfirmSheet
           tone="danger"
-          title={t('web.offer.withdrawTitle', 'Withdraw your offer?')}
-          body={t('web.offer.withdrawBody', '{name} can no longer accept it. Nothing is charged.', { name: them })}
-          confirm={t('web.offer.withdrawBtn', 'Withdraw the offer')}
+          title={farmerPart ? t('web.offer.takeBackTitle', 'Take back your yes?') : t('web.offer.withdrawTitle', 'Withdraw your offer?')}
+          body={
+            farmerPart
+              ? t('web.offer.takeBackBody', 'Your produce leaves this order and stays on the market. Nothing is charged.')
+              : t('web.offer.withdrawBody', '{name} can no longer accept it. Nothing is charged.', { name: them })
+          }
+          confirm={farmerPart ? t('web.offer.takeBack', 'Take back my yes') : t('web.offer.withdrawBtn', 'Withdraw the offer')}
           busy={move.isPending}
           error={sheetError}
           onConfirm={() => move.mutate({ action: 'withdraw' })}
@@ -422,6 +483,7 @@ export function OfferThreadCard({ offer, party, queryKey }: { offer: OfferThread
       {sheet === 'counter' && (
         <CounterSheet
           buyer={party === 'buyer'}
+          part={part !== null}
           offer={offer}
           them={them}
           busy={move.isPending}
@@ -446,6 +508,7 @@ export function OfferThreadCard({ offer, party, queryKey }: { offer: OfferThread
 /** A new price per unit (and optionally a new quantity) with the total worked out as you type. */
 function CounterSheet({
   buyer,
+  part,
   offer,
   them,
   busy,
@@ -455,6 +518,8 @@ function CounterSheet({
 }: {
   /** The viewer is the buyer, who also pays F2M's service fee when one is charged. */
   buyer: boolean;
+  /** One part of a combined order: a farmer's price is also their yes at that price. */
+  part: boolean;
   offer: OfferThread;
   them: string;
   busy: boolean;
@@ -506,7 +571,7 @@ function CounterSheet({
           aria-busy={busy || undefined}
           onClick={(e) => busy && e.preventDefault()}
         >
-          <BusyLabel busy={busy} label={t('web.offer.sendCounter', 'Send my price')} />
+          <BusyLabel busy={busy} label={part && !buyer ? t('web.offer.yesAtPrice', 'Say yes at my price') : t('web.offer.sendCounter', 'Send my price')} />
         </button>
       }
     >
@@ -549,7 +614,17 @@ function CounterSheet({
         </FormField>
         <p className="rounded-notice bg-[var(--bg-cell-nested)] px-4 py-3 text-subhead leading-relaxed text-[var(--label)]" aria-live="polite">
           {total !== null
-            ? t('web.offer.liveTotal', 'Total {total}. {name} can accept, decline or ask again. Nothing is charged until you both agree.', {
+            ? part
+              ? buyer
+                ? t('web.offer.partTotalBuyer', 'Total {total}. {name} can say yes, no, or ask again. Nothing is charged until you confirm all the parts.', {
+                    total: ghs(total, code),
+                    name: them,
+                  })
+                : t('web.offer.partTotalFarmer', 'Total {total}. Sending this is your yes at this price. Nothing is sold unless {name} confirms the whole order.', {
+                    total: ghs(total, code),
+                    name: them,
+                  })
+              : t('web.offer.liveTotal', 'Total {total}. {name} can accept, decline or ask again. Nothing is charged until you both agree.', {
                 total: ghs(total, code),
                 name: them,
               })
