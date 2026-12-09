@@ -1,0 +1,141 @@
+[
+  {
+    "id": "maize.dry",
+    "version": 1,
+    "audience": "farmer",
+    "topic": "handling",
+    "trigger": {
+      "all": [
+        {
+          "fact": "crop.code",
+          "op": "eq",
+          "value": "MAIZE"
+        },
+        {
+          "fact": "crop.clockType",
+          "op": "eq",
+          "value": "storable"
+        },
+        {
+          "any": [
+            {
+              "fact": "lot.present",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "fact": "lot.ageDays",
+              "op": "lte",
+              "value": 14
+            }
+          ]
+        }
+      ]
+    },
+    "messageKey": "advice.rule.maize.dry",
+    "shortKey": "advice.short.maize.dry",
+    "showsPrice": false,
+    "source": {
+      "title": "Danso et al. 2017, Journal of Stored Products Research 74:46-55 (Middle Belt of Ghana)",
+      "url": "https://agris.fao.org/search/en/records/65de2e4e4c5aef494fdab225",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "READ",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  },
+  {
+    "id": "store.airtight",
+    "version": 1,
+    "audience": "farmer",
+    "topic": "storage",
+    "trigger": {
+      "all": [
+        {
+          "fact": "crop.code",
+          "op": "in",
+          "value": [
+            "MAIZE",
+            "COWPEA"
+          ]
+        },
+        {
+          "fact": "crop.clockType",
+          "op": "eq",
+          "value": "storable"
+        },
+        {
+          "any": [
+            {
+              "fact": "lot.present",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "all": [
+                {
+                  "fact": "lot.remainingKg",
+                  "op": "gte",
+                  "value": 100
+                },
+                {
+                  "fact": "lot.ageDays",
+                  "op": "gte",
+                  "value": 14
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "messageKey": "advice.rule.store.airtight",
+    "shortKey": "advice.short.store.airtight",
+    "showsPrice": false,
+    "source": {
+      "title": "Purdue PICS network pages on triple-layer hermetic bags",
+      "url": "https://ag.purdue.edu/department/entm/extension/pics-network/",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "SNIPPET",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  },
+  {
+    "id": "groundnut.dry-sort",
+    "version": 1,
+    "audience": "farmer",
+    "topic": "handling",
+    "trigger": {
+      "all": [
+        {
+          "fact": "crop.code",
+          "op": "eq",
+          "value": "GROUNDNUT"
+        },
+        {
+          "fact": "crop.clockType",
+          "op": "eq",
+          "value": "storable"
+        }
+      ]
+    },
+    "messageKey": "advice.rule.groundnut.dry-sort",
+    "shortKey": "advice.short.groundnut.dry-sort",
+    "showsPrice": false,
+    "source": {
+      "title": "Kanyam 2016, PhD dissertation, University of Georgia, on aflatoxin risk in Ghana groundnuts (search summary); a later trial found a smaller effect",
+      "url": "https://getd.libs.uga.edu/pdfs/kanyam_daniel_a_201608_phd.pdf",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "SNIPPET",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  }
+]

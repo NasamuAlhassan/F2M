@@ -122,6 +122,15 @@ describe('deleting an account', () => {
     expect(early.statusCode).toBe(409);
     expect(early.json().error.code).toBe('DELETION_BLOCKED');
 
+    // A review flag about this farmer, with its history, is raised before they leave.
+    const flag = (
+      await db
+        .insert(schema.riskFlags)
+        .values({ rule: 'R3', category: 'trust', severity: 'review', subjectKind: 'farmer', subjectId: farmer.id, sentence: '{}', dedupeKey: `privacy-test:${farmer.id}` })
+        .returning()
+    )[0]!;
+    await db.insert(schema.flagEvents).values({ flagId: flag.id, kind: 'opened', reviewer: 'system' });
+
     // The order ends; nothing is open any more.
     await db.update(schema.payments).set({ status: 'failed' }).where(eq(schema.payments.contractId, order.id));
     await db.update(schema.contracts).set({ state: 'CANCELLED' }).where(eq(schema.contracts.id, order.id));
@@ -135,6 +144,8 @@ describe('deleting an account', () => {
     expect((await db.select().from(schema.notifications).where(eq(schema.notifications.phone, farmer.phone)))).toEqual([]);
     expect((await db.select().from(schema.accounts).where(eq(schema.accounts.farmerId, farmer.id)))).toEqual([]);
     expect((await db.select().from(schema.contracts).where(eq(schema.contracts.id, order.id)))).toHaveLength(1); // the sale record stays
+    expect(await db.select().from(schema.riskFlags).where(eq(schema.riskFlags.subjectId, farmer.id))).toEqual([]); // and flags about them go
+    expect(await db.select().from(schema.flagEvents).where(eq(schema.flagEvents.flagId, flag.id))).toEqual([]);
     expect((await send('POST', `/api/admin/deletions/${request.id}/complete`, admin())).statusCode).toBe(409);
 
     // The number is free: the same person can come back as new.

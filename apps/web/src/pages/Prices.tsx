@@ -3,6 +3,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, cropWord, ghs, intlLocale, shortDate, type Registries } from '../api';
 import { DailyBoard } from '../components/DailyBoard';
+import { Advice } from '../components/Advice';
+import { OutlookCard } from '../components/OutlookCard';
 import { cropAccent, CropMark, Glyph } from '../components/engrave';
 import { ListRow, RowIcon } from '../components/list';
 import { PriceChart, type SeriesPoint } from '../components/PriceChart';
@@ -11,7 +13,7 @@ import { pillItemCls, SegmentedControl } from '../components/SlidingPill';
 import { WatchBox } from '../components/WatchBox';
 import { Card, EmptyState, Field, LoadGate, PageHeader, inputCls, textLinkCls } from '../components/ui';
 import { useT, type UiLanguage } from '../lib/i18n';
-import { useOptionalAccount } from '../lib/session';
+import { useAccount, useOptionalAccount } from '../lib/session';
 import { POLL } from '../poll';
 
 type Confidence = 'high' | 'medium' | 'low' | 'reference';
@@ -90,6 +92,28 @@ const priceQuery = (regionCode: string, locale: string) => {
 };
 const signedPct = (trend: Trend) =>
   `${trend.direction === 'rising' ? '+' : trend.direction === 'falling' ? '−' : ''}${Math.round(Math.abs(trend.change) * 100)}%`;
+
+/** For a signed-in price reporter only: a way to the page where they send prices. The server says who is one. */
+function ReporterLink() {
+  const { t } = useT();
+  const { signedIn } = useAccount();
+  const me = useQuery({
+    queryKey: ['price-reporter-me'],
+    queryFn: () => api<{ kind: string; status: string }>('/api/prices/reporter/me'),
+    enabled: signedIn,
+    retry: false,
+    staleTime: 10 * 60_000,
+  });
+  if (!me.data) return null;
+  return (
+    <p className="mb-6 text-subhead text-[var(--label)]">
+      {t('web.prices.reporterNote', 'You send market prices for F2M.')}{' '}
+      <Link to="/report-price" viewTransition className={`${textLinkCls} inline-flex min-h-11 items-center font-semibold text-[var(--tint)]`}>
+        {t('web.prices.reporterLink', 'Report a price')}
+      </Link>
+    </p>
+  );
+}
 
 /** Direction as an arrow plus words: never colour alone, and no good/bad colour — rising is good news to a seller and bad news to a buyer. */
 function TrendMark({ trend, text }: { trend: Trend | null; text: string }) {
@@ -233,6 +257,8 @@ export function PricesPage() {
         </p>
       </div>
 
+      <ReporterLink />
+
       <DailyBoard regionCode={regionCode} onPick={pick} />
 
       <section aria-label={t('web.prices.glance', 'At a glance')} className="certificate mb-8 grid grid-cols-2 gap-x-4 gap-y-5 p-4 sm:p-5 lg:grid-cols-4">
@@ -365,6 +391,7 @@ function CropPanel({ code, regionCode }: { code: string; regionCode: string }) {
   const i18n = useT();
   const { t, tn } = i18n;
   const account = useOptionalAccount();
+  const adviceAudience = account?.role === 'farmer' ? 'farmer' : account?.role === 'buyer' ? 'buyer' : '';
   const { data, isError, error, isFetching, refetch } = useQuery({
     queryKey: ['price-crop', code, regionCode, i18n.code],
     queryFn: () => api<CropDetail>(`/api/prices/crop/${encodeURIComponent(code)}${priceQuery(regionCode, i18n.code)}`),
@@ -446,14 +473,13 @@ function CropPanel({ code, regionCode }: { code: string; regionCode: string }) {
           </p>
         )}
 
-        {data.outlook?.text && (
-          <p className="rounded-notice bg-[var(--bg-cell-nested)] px-4 py-3 text-subhead text-[var(--label)]">
-            {data.outlook.text}{' '}
-            <span className="text-[var(--label-secondary)]">
-              {t('web.prices.outlookBasis', 'Based on {years} years of market history; a usual pattern, not a forecast.', { years: data.outlook.years })}
-            </span>
-          </p>
-        )}
+        <OutlookCard commodityCode={code} regionCode={regionCode} />
+
+        <Advice
+          path={`/api/prices/crop/${encodeURIComponent(code)}/advice?x=1${adviceAudience ? `&audience=${adviceAudience}` : ''}${regionCode ? `&regionCode=${encodeURIComponent(regionCode)}` : ''}`}
+          queryKey={['crop', code, regionCode, adviceAudience]}
+          title={t('web.advice.cropTitle', 'Good to know about this crop')}
+        />
 
         {hasRecent && hasHistory && (
           <SegmentedControl watch={range} role="group" aria-label={t('web.prices.rangeLabel', 'How far back')} className="w-full sm:w-auto sm:max-w-sm">

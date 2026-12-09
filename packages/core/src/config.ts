@@ -102,6 +102,15 @@ const envSchema = z
     PRICE_FEED_INTERVAL_MINUTES: z.coerce.number().default(360),
     PRICE_INGEST_TOKEN: blankIsUnset(z.string().min(16).optional()),
     PRICE_FEED_HDX: z.enum(['true', 'false']).default('false'),
+    // The daily fetch of published price sources (MoFA's file, WFP on HDX): domain/priceFetch.ts.
+    // Unset means 'on' only when NODE_ENV is production; tests, local dev and the practice server never reach the network.
+    PRICE_FETCH: z.enum(['on', 'off']).optional(),
+
+    // Risk and anomaly flags for staff (domain/risk, docs/plans/intelligence.md section 7). 'off' computes nothing;
+    // 'shadow' computes and stores flags that staff see only when they ask for them; 'on' shows them to staff by
+    // default. A flag is never shown to the person it names. Unset means 'shadow', and 'off' when NODE_ENV is 'test'
+    // (read at call time by riskFlagsMode, so a test can switch it).
+    RISK_FLAGS: blankIsUnset(z.enum(['off', 'shadow', 'on']).optional()),
 
     // Smart alerts (D-055): how many people one new listing or request may reach,
     // how many alert SMS one farmer may get in a day, and how far a crop's price

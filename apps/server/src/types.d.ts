@@ -1,4 +1,4 @@
-import type { Inspector, VerifiedLogin } from '@ftm/core';
+import type { Inspector, PriceReporter, VerifiedLogin } from '@ftm/core';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 export type Role = 'buyer' | 'driver' | 'farmer';
@@ -16,6 +16,8 @@ declare module 'fastify' {
     authAdmin: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
     /** An inspector a reviewer appointed (sets `req.inspector`). */
     authInspector: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
+    /** A price reporter a reviewer appointed (sets `req.reporter`). */
+    authReporter: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
     /** A valid web login, with or without an F2M profile yet (signup's second step). */
     authLogin: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
   }
@@ -26,6 +28,8 @@ declare module 'fastify' {
     login: VerifiedLogin;
     /** Set by authInspector. */
     inspector: Inspector;
+    /** Set by authReporter. */
+    reporter: PriceReporter;
   }
 }
 

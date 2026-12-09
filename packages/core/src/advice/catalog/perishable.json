@@ -1,0 +1,82 @@
+[
+  {
+    "id": "perishable.ageing",
+    "version": 1,
+    "audience": "farmer",
+    "topic": "perishable",
+    "trigger": {
+      "all": [
+        {
+          "fact": "crop.clockType",
+          "op": "eq",
+          "value": "perishable"
+        },
+        {
+          "fact": "lot.present",
+          "op": "eq",
+          "value": true
+        },
+        {
+          "any": [
+            {
+              "fact": "lot.hoursToExpiry",
+              "op": "lte",
+              "value": 24
+            },
+            {
+              "all": [
+                {
+                  "fact": "lot.ageHours",
+                  "op": "gte",
+                  "value": 24
+                },
+                {
+                  "fact": "lot.offerCount",
+                  "op": "eq",
+                  "value": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "messageKey": "advice.rule.perishable.ageing",
+    "shortKey": "advice.short.perishable.ageing",
+    "showsPrice": false,
+    "source": {
+      "title": "F2M crop clock: fresh produce is listed for a short window (platform design)",
+      "url": "/prices",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "PLATFORM",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  },
+  {
+    "id": "tomato.pack",
+    "version": 1,
+    "audience": "farmer",
+    "topic": "handling",
+    "trigger": {
+      "fact": "crop.code",
+      "op": "eq",
+      "value": "TOMATO"
+    },
+    "messageKey": "advice.rule.tomato.pack",
+    "shortKey": "advice.short.tomato.pack",
+    "showsPrice": false,
+    "source": {
+      "title": "WorldVeg record 66353 on crate liners for tomatoes in Ghana (search summary); Ghana tomato loss figures from a CGIAR review",
+      "url": "https://worldveg.tind.io/record/66353",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "SNIPPET",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  }
+]

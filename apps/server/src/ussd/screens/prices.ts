@@ -46,8 +46,13 @@ export const pricesShow: UssdScreen = {
       live && live.confidence !== 'reference'
         ? [
             {
-              key: 'ussd.prices.market',
-              params: { price: formatGhs(live.pricePerKg), trend: trendText(await priceTrend(commodity.id, { regionCode: ctx.farmer?.regionCode }), ctx.locale) },
+              key: 'ussd.prices.estimate',
+              params: {
+                date: new Date(live.newestAt).toISOString().slice(0, 10),
+                price: formatGhs(live.pricePerKg),
+                count: live.count,
+                trend: trendText(await priceTrend(commodity.id, { regionCode: ctx.farmer?.regionCode }), ctx.locale),
+              },
             },
           ]
         : [];

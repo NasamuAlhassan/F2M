@@ -20,6 +20,8 @@ import { LanguageSection } from '../components/LanguageSection';
 import { PageHeader, QuantityField, RowIcon } from '../components/list';
 import { MoneyState, type MoneyStateKind } from '../components/MoneyState';
 import { OfferThreadCard } from '../components/OfferThread';
+import { Advice } from '../components/Advice';
+import { BuyerRequests, useBuyerRequests } from '../components/BuyerRequests';
 import { FarmerGroups, useFarmerGroups } from '../components/FarmerGroups';
 import { PriceHint } from '../components/PriceHint';
 import { ActionSheet, ConfirmSheet, SheetFrame, SuccessSheet, SummaryRows, type SummaryRow } from '../components/Sheets';
@@ -1622,6 +1624,7 @@ export function FarmerDashboardPage() {
 
   const pageTitle = t('web.farmer.title', 'Seller desk');
   const groups = useFarmerGroups().data?.groups;
+  const hasRequests = (useBuyerRequests().data?.requests.length ?? 0) > 0;
 
   // Either query can be the one that did not arrive, so the gate watches both,
   // and gating on !data keeps a failed poll from blanking a dashboard that
@@ -1732,6 +1735,7 @@ export function FarmerDashboardPage() {
     (liveSales[0] ? 1 : 0) +
     (contracts.length > 0 ? 1 : 0) +
     1 /* lots */ +
+    (hasRequests ? 1 : 0) +
     (anyOffers ? 0 : 1) +
     1 /* payouts */ +
     (groups ? 1 : 0) +
@@ -1885,6 +1889,21 @@ export function FarmerDashboardPage() {
             </div>
           )}
         </section>
+
+        {hasRequests && (
+          <div className={mainCls}>
+            <BuyerRequests lots={lots as Lot[]} registries={registries} answered={new Set(threads.filter((o) => o.status === 'open' && o.requestId).map((o) => o.requestId as string))} />
+          </div>
+        )}
+
+        <div className={mainCls}>
+          <Advice
+            path="/api/farmer/advice"
+            queryKey={['farmer']}
+            title={t('web.advice.farmerTitle', 'Good to know')}
+            intro={t('web.advice.farmerIntro', 'From published research and your own listings. It is information, not an instruction.')}
+          />
+        </div>
 
         {!anyOffers && <div className={mainCls}>{offersSection}</div>}
 

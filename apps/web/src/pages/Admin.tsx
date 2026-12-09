@@ -10,6 +10,15 @@ import {
   type AdminCaseEvent,
   type AdminClaimCase,
   type AdminDeletion,
+  type AdminGroup,
+  type AdminPriceReport,
+  type AdminPriceSource,
+  type AdminAdviceRule,
+  type AdminFlag,
+  type AdminFlagEvent,
+  type AdminFlagList,
+  type OutlookSwitch,
+  type AdminReporter,
   type AdminInspection,
   type AdminInspector,
   type AdminRefund,
@@ -115,7 +124,7 @@ export function AdminPage() {
   );
 }
 
-type Tab = 'claims' | 'payments' | 'people' | 'inspections' | 'reports' | 'trips' | 'numbers';
+type Tab = 'claims' | 'payments' | 'people' | 'inspections' | 'reports' | 'trips' | 'groups' | 'prices' | 'flags' | 'numbers';
 
 function AdminDesk() {
   const [tab, setTab] = useState<Tab>('claims');
@@ -176,7 +185,7 @@ function AdminDesk() {
   const nInspections = inspections.data?.inspections.length;
   return (
     <>
-      <PageHeader title="Reviewer" summary="Claims, manual MoMo payments, who is verified, inspections, and reported problems." />
+      <PageHeader title="Reviewer" summary="Claims, manual MoMo payments, who is verified, inspections, reported problems, and farmer groups." />
       {/* Six labels with counts do not share a phone's width: there they stand in two rows, all in sight. */}
       <div className="mb-6">
         <SegmentedControl watch={tab} className="max-md:grid-flow-row max-md:grid-cols-3 max-md:rounded-[26px] max-md:[&>button]:px-1" role="tablist" aria-label="Reviewer sections">
@@ -198,7 +207,16 @@ function AdminDesk() {
           <button type="button" role="tab" aria-selected={tab === 'trips'} className={pillItemCls(tab === 'trips')} onClick={() => setTab('trips')}>
             Trips
           </button>
-          <button type="button" role="tab" aria-selected={tab === 'numbers'} className={`${pillItemCls(tab === 'numbers')} max-md:col-span-full`} onClick={() => setTab('numbers')}>
+          <button type="button" role="tab" aria-selected={tab === 'groups'} className={pillItemCls(tab === 'groups')} onClick={() => setTab('groups')}>
+            Groups
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'prices'} className={pillItemCls(tab === 'prices')} onClick={() => setTab('prices')}>
+            Prices
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'flags'} className={pillItemCls(tab === 'flags')} onClick={() => setTab('flags')}>
+            Flags
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'numbers'} className={pillItemCls(tab === 'numbers')} onClick={() => setTab('numbers')}>
             Numbers
           </button>
         </SegmentedControl>
@@ -216,6 +234,12 @@ function AdminDesk() {
         <InspectionsTab query={inspections} />
       ) : tab === 'trips' ? (
         <TripsTab />
+      ) : tab === 'groups' ? (
+        <GroupsTab />
+      ) : tab === 'prices' ? (
+        <PricesTab />
+      ) : tab === 'flags' ? (
+        <FlagsTab />
       ) : tab === 'numbers' ? (
         <NumbersTab />
       ) : (
@@ -952,6 +976,972 @@ function VerificationSheet({ kind, person, onClose }: { kind: AdminPersonKind; p
           <input id="admin-verify-note" className={inputCls} value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
         </FormField>
       </div>
+    </ConfirmSheet>
+  );
+}
+
+/* ── Prices: market reports waiting for a check, and the people who send them ── */
+
+const REPORTER_KIND: Record<AdminReporter['kind'], string> = { agent: 'Field agent', aggregator: 'Aggregator', driver: 'Driver', queen: 'Market queen' };
+
+function PricesTab() {
+  const [report, setReport] = useState<AdminPriceReport | null>(null);
+  const [reporter, setReporter] = useState<AdminReporter | null>(null);
+  const [adding, setAdding] = useState(false);
+  const held = useQuery({
+    queryKey: ['admin', 'price-reports'],
+    queryFn: () => api<{ reports: AdminPriceReport[] }>('/api/admin/price-reports'),
+    refetchInterval: POLL_MS,
+  });
+  const reporters = useQuery({
+    queryKey: ['admin', 'reporters'],
+    queryFn: () => api<{ reporters: AdminReporter[] }>('/api/admin/reporters'),
+    refetchInterval: POLL_MS,
+  });
+  return (
+    <>
+      <p className="mb-4 px-1 text-subhead text-[var(--label-secondary)]">
+        A report far from the usual price waits here and counts for nothing until a person decides. Nothing on this tab pays anyone.
+      </p>
+
+      <SourcesPanel />
+      <OutlookSwitchesPanel />
+      <AdviceRulesPanel />
+
+      <h2 className="mb-2 mt-8 px-1 text-title3 text-[var(--label)]">Waiting for a check{held.data?.reports.length ? ` (${held.data.reports.length})` : ''}</h2>
+      {!held.data ? (
+        held.isError ? (
+          <LoadGate isError error={held.error} onRetry={() => void held.refetch()} retrying={held.isFetching} label="the price reports" />
+        ) : (
+          <Skeleton lines={3} label="Loading price reports" />
+        )
+      ) : held.data.reports.length === 0 ? (
+        <EmptyState compact title="No price reports waiting" />
+      ) : (
+        <ListSection>
+          {held.data.reports.map((r) => (
+            <ListRow
+              key={r.id}
+              record
+              title={`${words(r.commodityCode)} · ${ghs(r.pricePerKg)} per kg`}
+              subtitle={
+                <>
+                  {[r.market, r.regionCode ? words(r.regionCode) : null].filter(Boolean).join(', ')}
+                  <br />
+                  {r.reporter ? `${r.reporter.name} (${REPORTER_KIND[r.reporter.kind].toLowerCase()})` : 'Unknown reporter'} · {dateTime(r.createdAt)}
+                  <br />
+                  {r.usualPerKg !== null && r.ratio !== null
+                    ? `Usual ${ghs(r.usualPerKg)} per kg. This is ${r.ratio.toLocaleString('en-GH', { maximumFractionDigits: 1 })} times the usual.`
+                    : 'No usual price to compare with yet.'}
+                </>
+              }
+              accessory="chevron"
+              onClick={() => setReport(r)}
+            />
+          ))}
+        </ListSection>
+      )}
+
+      <div className="mb-2 mt-8 flex items-center justify-between gap-3 px-1">
+        <h2 className="text-title3 text-[var(--label)]">Reporters</h2>
+        <button type="button" className={`${pillCls} shrink-0 px-4`} onClick={() => setAdding(true)}>
+          Add a reporter
+        </button>
+      </div>
+      {!reporters.data ? (
+        reporters.isError ? (
+          <LoadGate isError error={reporters.error} onRetry={() => void reporters.refetch()} retrying={reporters.isFetching} label="the reporters" />
+        ) : (
+          <Skeleton lines={3} label="Loading reporters" />
+        )
+      ) : reporters.data.reporters.length === 0 ? (
+        <EmptyState compact title="No reporters yet" body="A reporter is a field agent, aggregator, driver or market queen you appoint to send market prices." />
+      ) : (
+        <ListSection>
+          {reporters.data.reporters.map((r) => (
+            <ListRow
+              key={r.id}
+              record
+              title={r.name}
+              subtitle={
+                <>
+                  {REPORTER_KIND[r.kind]} · {words(r.regionCode)} · {r.phone}
+                  <br />
+                  {r.reportsToday} {r.reportsToday === 1 ? 'report' : 'reports'} today · counts for {Math.round(r.weight * 100)}%
+                </>
+              }
+              trailing={<StateBadge state={r.status === 'active' ? 'SETTLED' : 'ACCEPTED'} label={r.status === 'active' ? 'Active' : 'Paused'} />}
+              accessory="chevron"
+              onClick={() => setReporter(r)}
+            />
+          ))}
+        </ListSection>
+      )}
+      {report && <DecideReportSheet r={report} onClose={() => setReport(null)} />}
+      {reporter && <ReporterSheet r={reporter} onClose={() => setReporter(null)} />}
+      {adding && <AddReporterSheet onClose={() => setAdding(false)} />}
+    </>
+  );
+}
+
+/** Advice rules: every rule, its source and expiry, how people rated it, and a switch to pull one at once. */
+const RULE_STATE: Record<AdminAdviceRule['state'], string> = { live: 'Showing', draft: 'Draft', retired: 'Retired', expired: 'Expired', suppressed: 'Pulled' };
+
+function AdviceRulesPanel() {
+  const [rule, setRule] = useState<AdminAdviceRule | null>(null);
+  const query = useQuery({
+    queryKey: ['admin', 'advice-rules'],
+    queryFn: () => api<{ rules: AdminAdviceRule[] }>('/api/admin/advice-rules'),
+    refetchInterval: POLL_MS,
+  });
+  const rules = query.data?.rules;
+  return (
+    <>
+      <h2 className="mb-1 mt-8 px-1 text-title3 text-[var(--label)]">Advice rules</h2>
+      <p className="mb-2 px-1 text-footnote text-[var(--label-secondary)]">
+        Every rule comes from published research and has not been reviewed by a Ghanaian agronomist. Pulling a rule stops it showing everywhere at once.
+      </p>
+      {!rules ? (
+        query.isError ? (
+          <LoadGate isError error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} label="the advice rules" />
+        ) : (
+          <Skeleton lines={3} label="Loading advice rules" />
+        )
+      ) : (
+        <ListSection>
+          {rules.map((r) => (
+            <ListRow
+              key={r.id}
+              record
+              title={words(r.id)}
+              subtitle={
+                <>
+                  {r.source.title}
+                  <br />
+                  Version {r.version} · expires {r.expiresOn} · {r.feedback.helpful} useful, {r.feedback.not_helpful} not useful, {r.feedback.wrong} wrong
+                  {r.suppression?.suppressed ? (
+                    <>
+                      <br />
+                      Pulled: {r.suppression.note}
+                    </>
+                  ) : null}
+                </>
+              }
+              trailing={<StateBadge state={r.state === 'live' ? 'SETTLED' : 'ACCEPTED'} label={RULE_STATE[r.state]} />}
+              accessory="chevron"
+              onClick={() => setRule(r)}
+            />
+          ))}
+        </ListSection>
+      )}
+      {rule && <AdviceRuleSheet r={rule} onClose={() => setRule(null)} />}
+    </>
+  );
+}
+
+function AdviceRuleSheet({ r, onClose }: { r: AdminAdviceRule; onClose: () => void }) {
+  const say = useErrorText();
+  const qc = useQueryClient();
+  const pulled = r.state === 'suppressed';
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: () => api(`/api/admin/advice-rules/${encodeURIComponent(r.id)}/suppress`, { method: 'POST', body: JSON.stringify({ suppressed: !pulled, note: note.trim() }) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'advice-rules'] });
+      void qc.invalidateQueries({ queryKey: ['advice'] });
+      onClose();
+    },
+    onError: (err) => setProblem(say(err, 'Could not save that. Nothing was changed.')),
+  });
+  const submit = () => {
+    if (note.trim().length < 3) return setProblem('Say why, in a few words. It is kept in the record.');
+    setProblem(null);
+    save.mutate();
+  };
+  return (
+    <ConfirmSheet
+      title={words(r.id)}
+      confirm={pulled ? 'Put this rule back' : 'Pull this rule'}
+      busy={save.isPending}
+      onConfirm={submit}
+      onClose={onClose}
+      error={problem}
+      summary={[
+        { label: 'State', value: RULE_STATE[r.state] },
+        { label: 'For', value: r.audience },
+        { label: 'Source', value: r.source.title },
+        { label: 'Evidence', value: r.evidenceGrade },
+        { label: 'Expires', value: r.expiresOn },
+      ]}
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-footnote text-[var(--label-secondary)]">
+          {pulled ? 'The rule shows again where its conditions are met.' : 'Farmers, buyers and the phone menu stop seeing this rule at once. Use it when the advice looks wrong.'}
+        </p>
+        <FormField id="rule-note" label="Why" hint="Kept in the record.">
+          <input id="rule-note" className={inputCls} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+        </FormField>
+      </div>
+    </ConfirmSheet>
+  );
+}
+
+/** Outlooks (the price, supply and demand estimates on a crop page) a person has switched off for one crop. */
+const OUTLOOK_KIND: Record<OutlookSwitch['kind'], string> = { price: 'Price outlook', supply: 'Supply outlook', demand: 'Demand outlook' };
+
+function OutlookSwitchesPanel() {
+  const [sheet, setSheet] = useState<{ commodityCode: string; kind: OutlookSwitch['kind']; suppressed: boolean } | 'new' | null>(null);
+  const query = useQuery({
+    queryKey: ['admin', 'outlook-switches'],
+    queryFn: () => api<{ switches: OutlookSwitch[] }>('/api/admin/outlook-switches'),
+    refetchInterval: POLL_MS,
+  });
+  const switches = query.data?.switches;
+  return (
+    <>
+      <div className="mb-1 mt-8 flex items-center justify-between gap-3 px-1">
+        <h2 className="text-title3 text-[var(--label)]">Outlook switches</h2>
+        <button type="button" className={`${pillCls} shrink-0 px-4`} onClick={() => setSheet('new')}>
+          Hide an outlook
+        </button>
+      </div>
+      <p className="mb-2 px-1 text-footnote text-[var(--label-secondary)]">
+        Use this when a source looks wrong. A hidden outlook shows nothing to farmers and buyers for that crop until it is switched back on.
+      </p>
+      {!switches ? (
+        query.isError ? (
+          <LoadGate isError error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} label="the outlook switches" />
+        ) : (
+          <Skeleton lines={2} label="Loading outlook switches" />
+        )
+      ) : switches.length === 0 ? (
+        <EmptyState compact title="Nothing is hidden" body="Every outlook that has enough data is showing." />
+      ) : (
+        <ListSection>
+          {switches.map((s) => (
+            <ListRow
+              key={`${s.commodityCode}-${s.kind}`}
+              record
+              title={`${words(s.commodityCode)} · ${OUTLOOK_KIND[s.kind].toLowerCase()}`}
+              subtitle={
+                <>
+                  {s.note}
+                  <br />
+                  {s.reviewer ? `${s.reviewer.replace(/^admin:/, '')} · ` : ''}
+                  {dateTime(s.updatedAt)}
+                </>
+              }
+              trailing={<StateBadge state={s.suppressed ? 'ACCEPTED' : 'SETTLED'} label={s.suppressed ? 'Hidden' : 'Showing'} />}
+              accessory="chevron"
+              onClick={() => setSheet({ commodityCode: s.commodityCode, kind: s.kind, suppressed: !s.suppressed })}
+            />
+          ))}
+        </ListSection>
+      )}
+      {sheet && <OutlookSwitchSheet preset={sheet === 'new' ? null : sheet} onClose={() => setSheet(null)} />}
+    </>
+  );
+}
+
+function OutlookSwitchSheet({ preset, onClose }: { preset: { commodityCode: string; kind: OutlookSwitch['kind']; suppressed: boolean } | null; onClose: () => void }) {
+  const say = useErrorText();
+  const qc = useQueryClient();
+  const registries = useQuery({ queryKey: ['registries'], queryFn: () => api<Registries>('/api/registries') });
+  const [commodityCode, setCommodityCode] = useState(preset?.commodityCode ?? '');
+  const [kind, setKind] = useState<OutlookSwitch['kind']>(preset?.kind ?? 'price');
+  const suppressed = preset?.suppressed ?? true;
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: () => api('/api/admin/outlook-switches', { method: 'POST', body: JSON.stringify({ commodityCode, kind, suppressed, note: note.trim() }) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'outlook-switches'] });
+      void qc.invalidateQueries({ queryKey: ['outlook-price'] });
+      void qc.invalidateQueries({ queryKey: ['outlook-supply'] });
+      void qc.invalidateQueries({ queryKey: ['outlook-demand'] });
+      onClose();
+    },
+    onError: (err) => setProblem(say(err, 'Could not save that. Nothing was changed.')),
+  });
+  const submit = () => {
+    if (!commodityCode) return setProblem('Choose the crop.');
+    if (note.trim().length < 3) return setProblem('Say why, in a few words. It is kept in the record.');
+    setProblem(null);
+    save.mutate();
+  };
+  return (
+    <ConfirmSheet
+      title={preset ? `${words(preset.commodityCode)} · ${OUTLOOK_KIND[preset.kind].toLowerCase()}` : 'Hide an outlook'}
+      confirm={suppressed ? 'Hide this outlook' : 'Show this outlook again'}
+      busy={save.isPending}
+      onConfirm={submit}
+      onClose={onClose}
+      error={problem}
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-footnote text-[var(--label-secondary)]">
+          {suppressed ? 'Farmers and buyers will see no outlook of this kind for this crop. The crop page and the phone menu both stop showing it.' : 'The outlook shows again as soon as it has enough data.'}
+        </p>
+        {!preset && (
+          <>
+            <FormField id="os-crop" label="Crop">
+              <select id="os-crop" className={inputCls} value={commodityCode} onChange={(e) => setCommodityCode(e.target.value)}>
+                <option value="">Choose</option>
+                {(registries.data?.commodities ?? []).map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            <FormField id="os-kind" label="Which outlook">
+              <select id="os-kind" className={inputCls} value={kind} onChange={(e) => setKind(e.target.value as OutlookSwitch['kind'])}>
+                {(Object.keys(OUTLOOK_KIND) as Array<OutlookSwitch['kind']>).map((k) => (
+                  <option key={k} value={k}>
+                    {OUTLOOK_KIND[k]}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+          </>
+        )}
+        <FormField id="os-note" label="Why" hint="Kept in the record.">
+          <input id="os-note" className={inputCls} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+        </FormField>
+      </div>
+    </ConfirmSheet>
+  );
+}
+
+/** Published sources (the ministry's file, WFP, the World Bank): when each was last fetched, and a way to fetch now. */
+function SourcesPanel() {
+  const [fetching, setFetching] = useState<AdminPriceSource | null>(null);
+  const query = useQuery({
+    queryKey: ['admin', 'price-sources'],
+    queryFn: () => api<{ fetchEnabled: boolean; sources: AdminPriceSource[] }>('/api/admin/price-sources'),
+    refetchInterval: POLL_MS,
+  });
+  const sources = query.data?.sources;
+  return (
+    <>
+      <h2 className="mb-1 px-1 text-title3 text-[var(--label)]">Published sources</h2>
+      <p className="mb-2 px-1 text-footnote text-[var(--label-secondary)]">
+        These show on the price board on their own line, with their credit and date. They never set the headline price.
+        {query.data && !query.data.fetchEnabled ? ' Automatic fetching is off on this server, so nothing here is fetched.' : ''}
+      </p>
+      {!sources ? (
+        query.isError ? (
+          <LoadGate isError error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} label="the price sources" />
+        ) : (
+          <Skeleton lines={3} label="Loading price sources" />
+        )
+      ) : (
+        <ListSection>
+          {sources.map((s) => (
+            <ListRow
+              key={s.source}
+              record
+              title={s.label}
+              subtitle={
+                <>
+                  {s.manual
+                    ? 'Imported by hand. Never fetched automatically.'
+                    : s.lastOkAt
+                      ? `Fetched ${dateTime(s.lastOkAt)} · ${s.lastRows ?? 0} rows · data to ${s.lastDataDate ?? 'unknown'}`
+                      : 'Not fetched yet.'}
+                  {s.lastError && (
+                    <>
+                      <br />
+                      <span className="font-semibold text-[var(--red)]">Last try failed{s.lastRunAt ? ` (${dateTime(s.lastRunAt)})` : ''}: {s.lastError}. The old data stays.</span>
+                    </>
+                  )}
+                  <br />
+                  {s.note}
+                </>
+              }
+              accessory={!s.manual && query.data?.fetchEnabled ? 'chevron' : undefined}
+              onClick={!s.manual && query.data?.fetchEnabled ? () => setFetching(s) : undefined}
+            />
+          ))}
+        </ListSection>
+      )}
+      {fetching && <FetchSourceSheet s={fetching} onClose={() => setFetching(null)} />}
+    </>
+  );
+}
+
+function FetchSourceSheet({ s, onClose }: { s: AdminPriceSource; onClose: () => void }) {
+  const say = useErrorText();
+  const qc = useQueryClient();
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const run = useMutation({
+    mutationFn: () => api(`/api/admin/price-sources/${s.source}/fetch`, { method: 'POST', body: JSON.stringify({ note: note.trim() }) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'price-sources'] });
+      void qc.invalidateQueries({ queryKey: ['price-board'] });
+      onClose();
+    },
+    onError: (err) => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'price-sources'] });
+      setProblem(say(err, 'The fetch did not finish. Nothing was changed.'));
+    },
+  });
+  const submit = () => {
+    if (note.trim().length < 3) return setProblem('Say why, in a few words. It is kept in the record.');
+    setProblem(null);
+    run.mutate();
+  };
+  return (
+    <ConfirmSheet
+      title={s.label}
+      confirm={run.isPending ? 'Fetching, this can take a minute…' : 'Fetch now'}
+      busy={run.isPending}
+      onConfirm={submit}
+      onClose={onClose}
+      error={problem}
+      summary={[
+        { label: 'Last fetched', value: s.lastOkAt ? dateTime(s.lastOkAt) : 'Never' },
+        { label: 'Data to', value: s.lastDataDate ?? 'Unknown' },
+      ]}
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-footnote text-[var(--label-secondary)]">
+          This asks the source for its file now. If it fails, the old data stays and the reason shows on the list. It can take up to about a minute.
+        </p>
+        <FormField id="source-note" label="Why" hint="Kept in the record.">
+          <input id="source-note" className={inputCls} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+        </FormField>
+      </div>
+    </ConfirmSheet>
+  );
+}
+
+function DecideReportSheet({ r, onClose }: { r: AdminPriceReport; onClose: () => void }) {
+  const say = useErrorText();
+  const qc = useQueryClient();
+  const [to, setTo] = useState<'accepted' | 'rejected'>('rejected');
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: () => api(`/api/admin/price-reports/${r.id}`, { method: 'POST', body: JSON.stringify({ to, note: note.trim() }) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'price-reports'] });
+      onClose();
+    },
+    onError: (err) => setProblem(say(err, 'Could not save that. Nothing was changed.')),
+  });
+  const submit = () => {
+    if (note.trim().length < 3) return setProblem('Say why, in a few words. It is kept in the record.');
+    setProblem(null);
+    save.mutate();
+  };
+  return (
+    <ConfirmSheet
+      title={`${words(r.commodityCode)} · ${ghs(r.pricePerKg)} per kg`}
+      confirm={to === 'accepted' ? 'Count this price' : 'Reject this price'}
+      busy={save.isPending}
+      onConfirm={submit}
+      onClose={onClose}
+      error={problem}
+      summary={[
+        { label: 'Where', value: [r.market, r.regionCode ? words(r.regionCode) : null].filter(Boolean).join(', ') || 'Not given' },
+        { label: 'Reporter', value: r.reporter ? `${r.reporter.name}, ${REPORTER_KIND[r.reporter.kind].toLowerCase()}` : 'Unknown' },
+        { label: 'Usual price', value: r.usualPerKg !== null ? `${ghs(r.usualPerKg)} per kg` : 'None yet' },
+        { label: 'Seen on', value: dateTime(r.observedAt) },
+      ]}
+    >
+      <div className="flex flex-col gap-4">
+        <SegmentedControl watch={to} role="radiogroup" aria-label="Decision">
+          {(['rejected', 'accepted'] as const).map((d) => (
+            <button key={d} type="button" role="radio" aria-checked={to === d} aria-selected={to === d} className={pillItemCls(to === d)} onClick={() => setTo(d)}>
+              {d === 'accepted' ? 'Count it' : 'Reject it'}
+            </button>
+          ))}
+        </SegmentedControl>
+        <p className="text-footnote text-[var(--label-secondary)]">
+          Counting it puts the price on the board from now on. Rejecting it means it never counts. Neither can be undone here. If you doubt it, call the reporter first.
+        </p>
+        <FormField id="price-note" label="Why" hint="Kept in the record. The reporter does not see it.">
+          <input id="price-note" className={inputCls} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+        </FormField>
+      </div>
+    </ConfirmSheet>
+  );
+}
+
+function ReporterSheet({ r, onClose }: { r: AdminReporter; onClose: () => void }) {
+  const say = useErrorText();
+  const qc = useQueryClient();
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const next = r.status === 'active' ? 'paused' : 'active';
+  const save = useMutation({
+    mutationFn: () => api(`/api/admin/reporters/${r.id}`, { method: 'POST', body: JSON.stringify({ status: next, note: note.trim() }) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'reporters'] });
+      onClose();
+    },
+    onError: (err) => setProblem(say(err, 'Could not save that. Nothing was changed.')),
+  });
+  const submit = () => {
+    if (note.trim().length < 3) return setProblem('Say why, in a few words. It is kept in the record.');
+    setProblem(null);
+    save.mutate();
+  };
+  return (
+    <ConfirmSheet
+      title={r.name}
+      confirm={next === 'paused' ? 'Pause this reporter' : 'Let them report again'}
+      busy={save.isPending}
+      onConfirm={submit}
+      onClose={onClose}
+      error={problem}
+      summary={[
+        { label: 'Kind', value: REPORTER_KIND[r.kind] },
+        { label: 'Area', value: words(r.regionCode) },
+        { label: 'Phone', value: r.phone },
+        { label: 'Counts for', value: `${Math.round(r.weight * 100)}% (reliability ${Math.round(r.reliability * 100)}%)` },
+        { label: 'Today', value: `${r.reportsToday} ${r.reportsToday === 1 ? 'report' : 'reports'}` },
+      ]}
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-footnote text-[var(--label-secondary)]">
+          {r.status === 'active'
+            ? 'Pausing stops their new reports and takes their past ones off the board.'
+            : 'They are paused. Letting them report again puts their reports back on the board.'}
+        </p>
+        <FormField id="reporter-note" label="Why" hint="Kept in the record.">
+          <input id="reporter-note" className={inputCls} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+        </FormField>
+      </div>
+    </ConfirmSheet>
+  );
+}
+
+function AddReporterSheet({ onClose }: { onClose: () => void }) {
+  const say = useErrorText();
+  const qc = useQueryClient();
+  const registries = useQuery({ queryKey: ['registries'], queryFn: () => api<Registries>('/api/registries') });
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [regionCode, setRegionCode] = useState('');
+  const [kind, setKind] = useState<AdminReporter['kind']>('agent');
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: () => api('/api/admin/reporters', { method: 'POST', body: JSON.stringify({ name: name.trim(), phone: phone.trim(), regionCode, kind, note: note.trim() }) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'reporters'] });
+      onClose();
+    },
+    onError: (err) => setProblem(say(err, 'Could not add them. Nothing was changed.')),
+  });
+  const submit = () => {
+    if (name.trim().length < 2) return setProblem('Enter their name.');
+    if (phone.trim().replace(/\D/g, '').length < 9) return setProblem('Enter their phone number.');
+    if (!regionCode) return setProblem('Choose the region they report from.');
+    if (note.trim().length < 3) return setProblem('Say why you are adding them, in a few words.');
+    setProblem(null);
+    save.mutate();
+  };
+  return (
+    <ConfirmSheet title="Add a reporter" confirm="Add reporter" busy={save.isPending} onConfirm={submit} onClose={onClose} error={problem}>
+      <div className="flex flex-col gap-4">
+        <p className="text-footnote text-[var(--label-secondary)]">
+          They send market prices by the phone menu. Their reports count for a little at first and more over two weeks. Adding someone here promises them nothing.
+        </p>
+        <FormField id="rep-name" label="Name">
+          <input id="rep-name" className={inputCls} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+        </FormField>
+        <FormField id="rep-phone" label="Phone number">
+          <input id="rep-phone" className={inputCls} inputMode="tel" value={phone} maxLength={20} onChange={(e) => setPhone(e.target.value)} />
+        </FormField>
+        <FormField id="rep-region" label="Region they report from">
+          <select id="rep-region" className={inputCls} value={regionCode} onChange={(e) => setRegionCode(e.target.value)}>
+            <option value="">Choose</option>
+            {(registries.data?.regions ?? []).map((r) => (
+              <option key={r.code} value={r.code}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </FormField>
+        <FormField id="rep-kind" label="Who they are">
+          <select id="rep-kind" className={inputCls} value={kind} onChange={(e) => setKind(e.target.value as AdminReporter['kind'])}>
+            {(Object.keys(REPORTER_KIND) as Array<AdminReporter['kind']>).map((k) => (
+              <option key={k} value={k}>
+                {REPORTER_KIND[k]}
+              </option>
+            ))}
+          </select>
+        </FormField>
+        <FormField id="rep-note" label="Why" hint="Kept in the record.">
+          <input id="rep-note" className={inputCls} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+        </FormField>
+      </div>
+    </ConfirmSheet>
+  );
+}
+
+/* ── Flags: things worth a look, found by rules. A question for a person, never a finding. ── */
+
+const FLAG_SEVERITY: Record<AdminFlag['severity'], { state: string; label: string }> = {
+  urgent: { state: 'FUNDING_FAILED', label: 'Urgent' },
+  review: { state: 'FUNDS_HELD', label: 'Worth a look' },
+  info: { state: 'ACCEPTED', label: 'For information' },
+};
+const FLAG_STATUS_WORD: Record<AdminFlag['status'], string> = {
+  open: 'Open',
+  in_review: 'Being looked at',
+  dismissed: 'Not a concern',
+  confirmed: 'Confirmed',
+  expired: 'Closed itself',
+};
+const FLAG_SUBJECT: Record<AdminFlag['subject']['kind'], string> = { farmer: 'Farmer', buyer: 'Buyer', lot: 'Listing', contract: 'Order', group: 'Group' };
+const FLAG_SECTIONS: Array<{ category: AdminFlag['category']; title: string; hint: string }> = [
+  { category: 'system', title: 'Across the platform', hint: 'Something that affects many people at once.' },
+  { category: 'help', title: 'Someone may need a hand', hint: 'Not a concern about a person. A reason to reach out.' },
+  { category: 'trust', title: 'Worth a look', hint: 'A pattern a person should check. It may have a harmless reason.' },
+];
+const flagOpen = (f: AdminFlag) => f.status === 'open' || f.status === 'in_review';
+
+/** A flag's own numbers, scalars only: ids and counts. */
+function factLines(value: unknown): Array<[string, string]> {
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value as Record<string, unknown>).flatMap(([k, v]): Array<[string, string]> => {
+    if (v === null || v === undefined) return [];
+    if (Array.isArray(v)) return [[words(k), v.length === 1 ? String(v[0]) : `${v.length} items`]];
+    if (typeof v === 'object') return factLines(v).map(([k2, v2]) => [`${words(k)} ${k2.toLowerCase()}`, v2]);
+    return [[words(k), typeof v === 'number' ? v.toLocaleString('en-GH', { maximumFractionDigits: 2 }) : String(v)]];
+  });
+}
+
+function FlagsTab() {
+  const [open, setOpen] = useState<AdminFlag | null>(null);
+  const [showClosed, setShowClosed] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const say = useErrorText();
+  // A trial run's flags are marked shadow and listed only when asked for; once flags go live, both kinds can exist.
+  const query = useQuery({
+    queryKey: ['admin', 'flags'],
+    queryFn: async (): Promise<AdminFlagList> => {
+      const [live, trial] = await Promise.all([api<AdminFlagList>('/api/admin/flags?shadow=0&limit=200'), api<AdminFlagList>('/api/admin/flags?shadow=1&limit=200')]);
+      return { mode: live.mode, flags: [...live.flags, ...trial.flags].sort((a, b) => b.createdAt - a.createdAt), nextCursor: live.nextCursor ?? trial.nextCursor };
+    },
+    refetchInterval: POLL_MS,
+  });
+  const run = useMutation({
+    mutationFn: () => api('/api/admin/flags/run', { method: 'POST', body: JSON.stringify({}) }),
+    onSuccess: () => {
+      setNote('The check ran. New flags show here.');
+      void qc.invalidateQueries({ queryKey: ['admin', 'flags'] });
+    },
+    onError: (err) => setNote(say(err, 'The check did not run. Nothing was changed.')),
+  });
+  const data = query.data;
+  const flags = data?.flags ?? [];
+  const shown = flags.filter((f) => showClosed || flagOpen(f));
+  const closed = flags.length - flags.filter(flagOpen).length;
+  const order = { urgent: 0, review: 1, info: 2 } as const;
+  return (
+    <>
+      <p className="mb-2 px-1 text-subhead text-[var(--label-secondary)]">
+        A flag is a question for a person, not a finding. Nothing here is shown to the people named, and nothing here changes an account, a listing, an order or a payment. A flag closes by itself after 30 days if nobody acts.
+      </p>
+      {data?.mode === 'shadow' && (
+        <p className="mb-3 rounded-notice bg-[var(--orange-wash)] px-3 py-2 text-subhead text-[var(--label)]">
+          Trial run. The rules are running to be tested, and only staff see the results. Some of these flags may be wrong.
+        </p>
+      )}
+      {data?.mode === 'off' && (
+        <p className="mb-3 rounded-notice bg-[var(--fill)] px-3 py-2 text-subhead text-[var(--label)]">Risk checks are switched off on this server, so nothing new is being found.</p>
+      )}
+      <div className="mb-4 flex flex-wrap items-center gap-2 px-1">
+        <button type="button" className={`${pillCls} px-4`} disabled={run.isPending || data?.mode === 'off'} onClick={() => run.mutate()}>
+          {run.isPending ? 'Checking…' : 'Check now'}
+        </button>
+        {closed > 0 && (
+          <button type="button" className={`${pillCls} px-4`} aria-pressed={showClosed} onClick={() => setShowClosed((v) => !v)}>
+            {showClosed ? 'Hide closed' : `Show ${closed} closed`}
+          </button>
+        )}
+      </div>
+      {note && (
+        <p role="status" className="mb-3 px-1 text-footnote text-[var(--label-secondary)]">
+          {note}
+        </p>
+      )}
+      {!data ? (
+        query.isError ? (
+          <LoadGate isError error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} label="the flags" />
+        ) : (
+          <Skeleton lines={4} label="Loading flags" />
+        )
+      ) : shown.length === 0 ? (
+        <EmptyState compact title="Nothing to look at" body="No rule has found anything worth a person's time." />
+      ) : (
+        FLAG_SECTIONS.map((sec) => {
+          const rows = shown.filter((f) => f.category === sec.category).sort((a, b) => order[a.severity] - order[b.severity] || b.createdAt - a.createdAt);
+          if (rows.length === 0) return null;
+          return (
+            <section key={sec.category} className="mb-6" aria-label={sec.title}>
+              <h2 className="px-1 text-title3 text-[var(--label)]">{sec.title}</h2>
+              <p className="mb-2 px-1 text-footnote text-[var(--label-secondary)]">{sec.hint}</p>
+              <ListSection>
+                {rows.map((f) => (
+                  <ListRow
+                    key={f.id}
+                    record
+                    title={f.ruleTitle}
+                    subtitle={
+                      <>
+                        {f.sentence}
+                        <br />
+                        {FLAG_SUBJECT[f.subject.kind]} · {f.ageDays === 0 ? 'found today' : `found ${f.ageDays} ${f.ageDays === 1 ? 'day' : 'days'} ago`}
+                        {f.moneyAtStake ? ` · ${ghs(f.moneyAtStake)} involved` : ''}
+                        {f.shadow ? ' · trial' : ''}
+                        {!flagOpen(f) ? ` · ${FLAG_STATUS_WORD[f.status].toLowerCase()}` : ''}
+                      </>
+                    }
+                    trailing={flagOpen(f) ? <StateBadge state={FLAG_SEVERITY[f.severity].state} label={FLAG_SEVERITY[f.severity].label} /> : <StateBadge state="ACCEPTED" label={FLAG_STATUS_WORD[f.status]} />}
+                    accessory="chevron"
+                    onClick={() => setOpen(f)}
+                  />
+                ))}
+              </ListSection>
+            </section>
+          );
+        })
+      )}
+      {open && <FlagSheet f={open} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+function FlagSheet({ f, onClose }: { f: AdminFlag; onClose: () => void }) {
+  const say = useErrorText();
+  const qc = useQueryClient();
+  const detail = useQuery({
+    queryKey: ['admin', 'flag', f.id],
+    queryFn: () => api<{ flag: AdminFlag & { events: AdminFlagEvent[] } }>(`/api/admin/flags/${encodeURIComponent(f.id)}?shadow=1`),
+  });
+  const closedAlready = !flagOpen(f);
+  const [to, setTo] = useState<'in_review' | 'dismissed' | 'confirmed'>(f.status === 'in_review' ? 'dismissed' : 'in_review');
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: () => api(`/api/admin/flags/${encodeURIComponent(f.id)}`, { method: 'POST', body: JSON.stringify({ to, note: note.trim() }) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'flags'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'flag', f.id] });
+      onClose();
+    },
+    onError: (err) => setProblem(say(err, 'Could not save that. Nothing was changed.')),
+  });
+  const submit = () => {
+    if (note.trim().length < 3) return setProblem('Say why, in a few words. It is kept in the record.');
+    setProblem(null);
+    save.mutate();
+  };
+  const found = factLines(f.found);
+  const needs = factLines(f.minimumEvidence);
+  const events = detail.data?.flag.events ?? [];
+  return (
+    <ConfirmSheet
+      title={f.ruleTitle}
+      confirm={closedAlready ? 'Close' : to === 'in_review' ? 'Mark as being looked at' : to === 'dismissed' ? 'Not a concern' : 'Confirm'}
+      busy={save.isPending}
+      onConfirm={closedAlready ? onClose : submit}
+      onClose={onClose}
+      error={problem}
+      summary={[
+        { label: 'About', value: `${FLAG_SUBJECT[f.subject.kind]} ${f.subject.id.slice(0, 8)}` },
+        { label: 'How serious', value: FLAG_SEVERITY[f.severity].label },
+        { label: 'Where it stands', value: FLAG_STATUS_WORD[f.status] },
+        ...(f.moneyAtStake ? [{ label: 'Money involved', value: ghs(f.moneyAtStake) }] : []),
+        { label: 'Closes itself', value: f.expiresAt ? dateTime(f.expiresAt) : 'Already closed' },
+      ]}
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-subhead leading-relaxed text-[var(--label)]">{f.sentence}</p>
+        {f.shadow && <p className="text-footnote text-[var(--label-secondary)]">This came from a trial run, so it may be wrong. Only staff can see it.</p>}
+
+        {found.length > 0 && (
+          <div>
+            <h3 className="text-subhead font-semibold text-[var(--label)]">What was found</h3>
+            <dl className="mt-1 text-subhead text-[var(--label-secondary)]">
+              {found.map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-3">
+                  <dt>{k}</dt>
+                  <dd className="serial text-[var(--label)]">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            {needs.length > 0 && <p className="mt-1 text-footnote text-[var(--label-secondary)]">The rule needs at least: {needs.map(([k, v]) => `${k.toLowerCase()} ${v}`).join(', ')}.</p>}
+          </div>
+        )}
+
+        {f.harmlessExplanations.length > 0 && (
+          <div>
+            <h3 className="text-subhead font-semibold text-[var(--label)]">Harmless reasons to rule out first</h3>
+            <ul className="mt-1 flex flex-col gap-1 text-subhead text-[var(--label-secondary)]">
+              {f.harmlessExplanations.map((h) => (
+                <li key={h.key}>
+                  {h.label} <span className="font-semibold text-[var(--label)]">({h.state === 'present' ? 'seen' : h.state === 'absent' ? 'not seen' : 'not known'})</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {f.suggestedActions.length > 0 && (
+          <div>
+            <h3 className="text-subhead font-semibold text-[var(--label)]">Things a person might do</h3>
+            <ul className="mt-1 list-disc pl-5 text-subhead text-[var(--label-secondary)]">
+              {f.suggestedActions.map((a) => (
+                <li key={a.key}>{a.label}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {events.length > 0 && (
+          <div>
+            <h3 className="text-subhead font-semibold text-[var(--label)]">What has happened</h3>
+            <ul className="mt-1 flex flex-col gap-1 text-footnote text-[var(--label-secondary)]">
+              {events.map((e) => (
+                <li key={e.id}>
+                  {dateTime(e.at)} · {e.toStatus ? FLAG_STATUS_WORD[e.toStatus] : e.kind === 'opened' ? (e.note ? '' : 'Found') : 'Note'}
+                  {e.reviewer && e.reviewer !== 'system' ? ` · ${e.reviewer.replace(/^admin:/, '')}` : ''}
+                  {e.note ? (e.kind === 'opened' && !e.toStatus ? e.note : `: ${e.note}`) : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {!closedAlready && (
+          <>
+            <SegmentedControl watch={to} role="radiogroup" aria-label="Where this flag stands">
+              {(['in_review', 'dismissed', 'confirmed'] as const).map((d) => (
+                <button key={d} type="button" role="radio" aria-checked={to === d} aria-selected={to === d} className={pillItemCls(to === d)} onClick={() => setTo(d)}>
+                  {d === 'in_review' ? 'Looking' : d === 'dismissed' ? 'Not a concern' : 'Confirmed'}
+                </button>
+              ))}
+            </SegmentedControl>
+            <p className="text-footnote text-[var(--label-secondary)]">
+              {to === 'in_review'
+                ? 'Records that someone is checking. Nothing else happens.'
+                : to === 'dismissed'
+                  ? 'Records that a person looked and it is not a concern. The flag closes.'
+                  : 'Records that a person looked and agrees it needs action. It does not change any account, listing, order or payment: any action is yours to take elsewhere.'}
+            </p>
+            <FormField id="flag-note" label="Why" hint="Kept in the record. The person named never sees it.">
+              <input id="flag-note" className={inputCls} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+            </FormField>
+          </>
+        )}
+      </div>
+    </ConfirmSheet>
+  );
+}
+
+/* ── Groups: farmer groups, cooperatives and agents waiting to be checked ── */
+
+const GROUP_WORD: Record<AdminGroup['kind'], string> = {
+  cooperative: 'Cooperative',
+  farmer_group: 'Farmer group',
+  association: 'Association',
+  agent: 'Agent acting for farmers',
+};
+
+function GroupsTab() {
+  const [open, setOpen] = useState<AdminGroup | null>(null);
+  const query = useQuery({
+    queryKey: ['admin', 'groups'],
+    queryFn: () => api<{ groups: AdminGroup[] }>('/api/admin/groups'),
+    refetchInterval: POLL_MS,
+  });
+  const groups = query.data?.groups;
+  // Waiting ones first, then the newest.
+  const sorted = useMemo(() => (groups ? [...groups].sort((a, b) => Number(a.verifiedAt !== null) - Number(b.verifiedAt !== null) || b.createdAt - a.createdAt) : null), [groups]);
+  return (
+    <>
+      <p className="mb-4 px-1 text-subhead text-[var(--label-secondary)]">Groups that are not yet verified come first. A group owns no produce and is paid nothing; it only helps its members.</p>
+      {!sorted ? (
+        query.isError ? (
+          <LoadGate isError error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} label="the groups" />
+        ) : (
+          <Skeleton lines={4} label="Loading groups" />
+        )
+      ) : sorted.length === 0 ? (
+        <EmptyState compact title="No groups yet" />
+      ) : (
+        <ListSection>
+          {sorted.map((g) => (
+            <ListRow
+              key={g.id}
+              record
+              title={g.name}
+              subtitle={
+                <>
+                  {GROUP_WORD[g.kind]} · {[g.community, g.regionName].filter(Boolean).join(', ')}
+                  <br />
+                  Run by {g.representative.name || 'no name'}
+                  {g.representative.phone ? `, ${g.representative.phone}` : ''} · {g.members} {g.members === 1 ? 'member' : 'members'}
+                  <br />
+                  Started {dateTime(g.createdAt)}
+                </>
+              }
+              trailing={<StateBadge state={g.verifiedAt ? 'SETTLED' : 'ACCEPTED'} label={g.verifiedAt ? 'Verified' : 'Not yet verified'} />}
+              accessory="chevron"
+              onClick={() => setOpen(g)}
+            />
+          ))}
+        </ListSection>
+      )}
+      {open && <VerifyGroupSheet g={open} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+function VerifyGroupSheet({ g, onClose }: { g: AdminGroup; onClose: () => void }) {
+  const say = useErrorText();
+  const qc = useQueryClient();
+  const [problem, setProblem] = useState<string | null>(null);
+  const done = g.verifiedAt !== null;
+  const save = useMutation({
+    mutationFn: () => api(`/api/admin/groups/${g.id}/verify`, { method: 'POST' }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'groups'] });
+      onClose();
+    },
+    onError: (err) => setProblem(say(err, 'Could not save that. Nothing was changed.')),
+  });
+  return (
+    <ConfirmSheet
+      title={g.name}
+      confirm={done ? 'Close' : 'Mark as verified'}
+      busy={save.isPending}
+      onConfirm={() => (done ? onClose() : save.mutate())}
+      onClose={onClose}
+      error={problem}
+      summary={[
+        { label: 'Kind', value: GROUP_WORD[g.kind] },
+        { label: 'Place', value: [g.community, g.regionName].filter(Boolean).join(', ') || 'Not given' },
+        { label: 'Run by', value: g.representative.name ? `${g.representative.name}, ${g.representative.phone ?? 'no phone'}` : g.representative.phone ?? 'Unknown' },
+        { label: 'Members', value: String(g.members) },
+        { label: 'Standing', value: done ? `Verified ${dateTime(g.verifiedAt!)}` : 'Not yet verified' },
+      ]}
+    >
+      <p className="text-footnote text-[var(--label-secondary)]">
+        {done
+          ? 'This group is already verified.'
+          : 'Verify only after you have spoken to the person who runs it and are satisfied the group is real and they run it. Verified says nothing about any member’s produce. There is no way to undo this here.'}
+      </p>
     </ConfirmSheet>
   );
 }

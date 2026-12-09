@@ -49,6 +49,8 @@ export async function upsertMarketPrice(input: {
         pricePerKg: input.pricePerKg,
         source: 'market',
         dataset: 'manual',
+        // Staff typing in a market's quote: one reporter per market, so ten markets are not one voice.
+        reporterKey: `manual:${input.market.trim().toLowerCase()}`,
         refId: `manual:${commodity.code}:${input.market}:${new Date(values.recordedAt).toISOString().slice(0, 10)}`,
         observedAt: values.recordedAt,
       });

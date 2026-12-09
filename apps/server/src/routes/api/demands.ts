@@ -8,7 +8,8 @@ import {
   getLot,
   gradeBandSchema,
   listDemandsByBuyer,
-  listMatchesForDemand,
+  listCandidatesForDemand,
+  listMatchesWithFit,
   listOffersForDemand,
   priceTermsSchema,
   withdrawDemand,
@@ -52,6 +53,15 @@ export async function demandRoutes(app: FastifyInstance): Promise<void> {
     return { demand: { ...demand, priceTerms: demandPriceTerms(demand) } };
   });
 
+  // Lots that could supply this request, best first, each labelled exact or partial with its gaps and
+  // what is missing. Read-only: nobody is asked and nothing is bid.
+  app.get('/demands/:id/candidates', { preHandler: [app.authBuyer] }, async (req) => {
+    const { id } = req.params as { id: string };
+    const demand = await getDemand(id);
+    if (demand.buyerId !== req.user.sub) throw new DomainError('Not your demand', 'FORBIDDEN', 403);
+    return { candidates: await listCandidatesForDemand(id) };
+  });
+
   app.get('/demands/:id', { preHandler: [app.authBuyer] }, async (req) => {
     const { id } = req.params as { id: string };
     const demand = await getDemand(id);
@@ -61,7 +71,7 @@ export async function demandRoutes(app: FastifyInstance): Promise<void> {
     if (demand.buyerId !== req.user.sub) {
       throw new DomainError('Not your demand', 'FORBIDDEN', 403);
     }
-    const matches = await Promise.all((await listMatchesForDemand(id)).map(async (m) => {
+    const matches = await Promise.all((await listMatchesWithFit(id)).map(async (m) => {
           const contract = await getContractByMatchId(m.id);
           const lot = await getLot(m.lotId);
           const farmer = await getFarmerById(lot.farmerId);
@@ -76,6 +86,10 @@ export async function demandRoutes(app: FastifyInstance): Promise<void> {
             allocatedKg: m.allocatedKg,
             score: m.score,
             breakdown: m.breakdown,
+            fit: m.fit,
+            gaps: m.gaps,
+            missing: m.missing,
+            explain: m.explain,
             status: m.status,
             offeredAt: m.offeredAt,
             expiresAt: m.expiresAt,

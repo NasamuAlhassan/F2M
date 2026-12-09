@@ -222,6 +222,8 @@ export const sellConfirm: UssdScreen = {
           readyDate: Date.now() + Number(ctx.data.sellReadyDays) * DAY_MS,
           askingPricePerUnit: ctx.data.sellPrice ? Number(ctx.data.sellPrice) : undefined,
           channel: 'ussd', // basic-phone listing — buyers see the phone, not photos (D-036)
+          // The same request arriving twice (a gateway retry) is one lot, not two.
+          ...(ctx.sessionId ? { clientKey: `ussd:${ctx.sessionId}` } : {}),
         });
     return {
       end: [
