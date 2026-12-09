@@ -92,6 +92,13 @@
       "when": 1796739156573,
       "tag": "0012_sharing_stopped",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796761247130,
+      "tag": "0013_farmer_groups",
+      "breakpoints": true
     }
   ]
 }

@@ -11,10 +11,9 @@ import {
   finishVoiceCall,
   getFarmerByPhone,
   getInboundCallForSession,
-  getLot,
   getVoiceCall,
   normalizePhone,
-  processVoiceListing,
+  queueSms,
   startInboundCall,
   t,
   getMediaStore,
@@ -95,7 +94,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
 
     // The gateway's "this call is over" notice (isActive=0). It comes to this same URL, not
     // only to /voice/events, and it is not an answer: nothing is prompted, the call is closed.
-    // One carrying a recording is still heard below (a farmer who says her listing and hangs up).
+    // One carrying a recording is still heard below (the answer to a step of a call, said as she hung up).
     if (body.isActive === '0' && !body.recordingUrl && body.transcript === undefined) {
       const ended = (query.callId ? await getVoiceCall(query.callId) : undefined) ?? (await getLiveCallForSession(body.sessionId));
       if (ended) await endCallFromGateway(ended);
@@ -161,41 +160,22 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       const locale = farmer?.locale ?? 'en';
       const live = await getInboundCallForSession(body.sessionId);
       if (live) return reply.type('application/xml').send(await answer(live.id));
-      if (!body.recordingUrl && body.transcript === undefined) {
-        const number = e164(phone);
-        // A withheld or foreign number cannot hold an account, so there is nobody to register.
-        if (!number) {
-          return reply
-            .type('application/xml')
-            .send(await sayResponse(t(locale, 'voice.list.notRegistered', { code: config.USSD_SHORTCODE }), locale));
-        }
-        const call = await startInboundCall({ phone: number, locale, sessionRef: body.sessionId });
-        return reply.type('application/xml').send(await answer(call.id));
+      // Words with no call around them are never a listing: nothing is published that has not
+      // been read back and agreed to. Someone still on the line starts the call from the top
+      // (the words are not used); someone gone is told by text that nothing was listed.
+      if (body.isActive === '0') {
+        if (farmer) await queueSms({ phone: farmer.phone, locale, templateKey: 'sms.listingFailed', params: { code: config.USSD_SHORTCODE } });
+        return reply.type('application/xml').send(EMPTY_RESPONSE);
       }
-      // A whole listing in one recording with no call around it (D-038's
-      // one-breath line, still used by older simulator builds): list or refuse.
-
-      const result = await processVoiceListing({
-        phone,
-        audioRef: body.recordingUrl ?? null,
-        transcriptHint: body.transcript ?? null,
-      });
-      if (result.status === 'listed' && result.lotId && result.parsed) {
-        const lot = await getLot(result.lotId);
-        const parsed = JSON.parse(result.parsed) as { commodityCode: string; declaredBand: string };
-        return reply.type('application/xml').send(
-          await sayResponse(
-            t(locale, 'voice.list.confirm', {
-              commodity: t(locale, `commodity.${parsed.commodityCode}`),
-              kg: lot.quantityKg,
-              band: parsed.declaredBand,
-            }),
-            locale,
-          ),
-        );
+      const number = e164(phone);
+      // A withheld or foreign number cannot hold an account, so there is nobody to register.
+      if (!number) {
+        return reply
+          .type('application/xml')
+          .send(await sayResponse(t(locale, 'voice.list.notRegistered', { code: config.USSD_SHORTCODE }), locale));
       }
-      const failKey = result.error === 'not_registered' ? 'voice.list.notRegistered' : 'voice.list.failed';
-      return reply.type('application/xml').send(await sayResponse(t(locale, failKey, { code: config.USSD_SHORTCODE }), locale));
+      const call = await startInboundCall({ phone: number, locale, sessionRef: body.sessionId });
+      return reply.type('application/xml').send(await answer(call.id));
     }
 
     return reply.type('application/xml').send(await answer(callId));

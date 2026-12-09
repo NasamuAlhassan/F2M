@@ -325,7 +325,6 @@ export function PhonePage() {
   const [needsTap, setNeedsTap] = useState(false);
   const redirectsRef = useRef(0);
   const [spoken, setSpoken] = useState('');
-  const [transcript, setTranscript] = useState('');
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const listeningRef = useRef<Listening | null>(null);
@@ -702,41 +701,33 @@ export function PhonePage() {
     }
   }, []);
 
-  /** Where speech goes. In a call, to the Record step's callbackUrl (it
-   *  carries the callId). With no call up, to the open listing line (D-038),
-   *  whose first leg has no callId yet. */
+  /** Where speech goes: the Record step of the call that is up (its callbackUrl
+   *  carries the callId). Nothing is ever sent without a call, so a listing is
+   *  always read back and confirmed before it goes on the market. */
   const sendSpeech = async (fields: { transcript: string } | { recordingUrl: string }): Promise<boolean> => {
     const st = stepRef.current;
-    if (st.record) {
-      const url = st.recordUrl ?? st.digitsUrl;
-      if (!url) {
-        failWire(new WireMessage(t('web.phone.noAnswerUrl', 'The call did not say where to send the answer.')));
-        return false;
-      }
-      return exchange(toPath(url), fields);
+    if (!st.record) return false;
+    const url = st.recordUrl ?? st.digitsUrl;
+    if (!url) {
+      failWire(new WireMessage(t('web.phone.noAnswerUrl', 'The call did not say where to send the answer.')));
+      return false;
     }
-    return openListingLine(fields);
+    return exchange(toPath(url), fields);
   };
 
-  /** Rings the open listing line. With nothing said yet it answers with its
-   *  menu, and the call carries its own id from then on; with a transcript or
-   *  recording it is the one-breath listing. */
-  const openListingLine = (fields: Record<string, string>): Promise<boolean> => {
+  /** Rings the open listing line. It answers with its menu, and the call
+   *  carries its own id from then on. */
+  const openListingLine = (): Promise<boolean> => {
     unlockSound();
     callSessionRef.current = newSessionId('ivr');
     redirectsRef.current = 0;
     setMode('incall');
     setScreen(`… ${t('web.phone.callingLine', 'Calling the listing line')}`);
-    return exchange('/voice/answer', fields);
+    return exchange('/voice/answer', {});
   };
 
   /** Typed text stands in for the recording that ASR would transcribe, for
    *  when the mic isn't available. */
-  const speakListing = useCallback(async () => {
-    if (!transcript.trim()) return;
-    if (await sendSpeech({ transcript: transcript.trim() })) setTranscript('');
-  }, [transcript]);
-
   const sendSpoken = useCallback(async () => {
     if (!spoken.trim()) return;
     if (await sendSpeech({ transcript: spoken.trim() })) setSpoken('');
@@ -748,8 +739,7 @@ export function PhonePage() {
   const listenForAnswer = async () => {
     if (listeningRef.current) return;
     setMicError(null);
-    // A listing is a whole sentence: allow a longer breath in the middle of it.
-    const session = listen(stepRef.current.record ? {} : { quietMs: 2200 });
+    const session = listen();
     listeningRef.current = session;
     setRecording(true);
     let blob: Blob | null;
@@ -789,10 +779,6 @@ export function PhonePage() {
   const stopRecordingAndSpeak = () => listeningRef.current?.finish();
 
   const uploadAndSend = async (blob: Blob) => {
-    if (!stepRef.current.record) {
-      setMode('incall');
-      setScreen(`… ${t('web.phone.callingLine', 'Calling the listing line')}`);
-    }
     setBusy(true);
     setWireError(null);
     let recordingUrl: string;
@@ -1214,7 +1200,7 @@ export function PhonePage() {
             <>
               <button
                 type="button"
-                onClick={() => void openListingLine({})}
+                onClick={() => void openListingLine()}
                 disabled={busy || recording || offline}
                 className={`w-full max-w-[330px] ${btnCls}`}
               >
@@ -1231,7 +1217,7 @@ export function PhonePage() {
               onClick={() => {
                 // Both inside this tap: the sound has to be unlocked by it.
                 void hangUp();
-                void openListingLine({});
+                void openListingLine();
               }}
               disabled={offline}
               className={`mb-3 w-full max-w-[330px] ${btnCls}`}
@@ -1345,6 +1331,7 @@ export function PhonePage() {
                   {t('web.phone.sendAnswer', 'Send')}
                 </button>
               </form>
+              {micError && <Problem className="mt-3">{micError}</Problem>}
             </section>
           )}
 
@@ -1467,82 +1454,19 @@ export function PhonePage() {
             </details>
           </section>
 
-          <section className="certificate p-4 sm:p-5">
-            <h2 id="transcript-label" className={`${cardTitleCls} mb-3`}>
+          <section aria-labelledby="speak-label" className="certificate p-4 sm:p-5">
+            <h2 id="speak-label" className={`${cardTitleCls} mb-3`}>
               {t('web.phone.speakHeading', 'Speak a listing')}
             </h2>
             <p className="mb-3 text-subhead leading-relaxed text-[var(--label-secondary)]">
               {t(
-                'web.phone.speakBody',
-                'Call the voice line and say what you have: the crop, how many bags or baskets, and the quality. The speech model writes it down and turns it into a listing.',
+                'web.phone.speakInCall',
+                'Call the voice line, choose to sell, and answer after each beep. You can speak or type. It reads your listing back and asks you to confirm before buyers see it.',
               )}
             </p>
-            <button
-              type="button"
-              onClick={() => void (recording ? stopRecordingAndSpeak() : startRecording())}
-              disabled={mode !== 'idle' || busy}
-              aria-pressed={recording && mode === 'idle'}
-              className={recordBtnCls(recording && mode === 'idle')}
-            >
-              {recording && mode === 'idle' ? (
-                <>
-                  <span aria-hidden="true" className="ember inline-block h-2.5 w-2.5 rounded-full bg-white" />
-                  {t('web.phone.recording', 'Recording. Tap to stop and send.')}
-                </>
-              ) : (
-                <>
-                  <Glyph name="speak" strokeWidth={2} className="h-5 w-5" />
-                  {t('web.phone.record', 'Record a listing')}
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => void openListingLine({})}
-              disabled={mode !== 'idle' || busy || recording}
-              className={`mt-3 w-full ${btnGhostCls}`}
-            >
+            <button type="button" onClick={() => void openListingLine()} disabled={mode !== 'idle' || busy} className={`w-full ${btnGhostCls}`}>
               {t('web.phone.callLine', 'Call the line and follow the menu')}
             </button>
-            {micError && <Problem className="mt-3">{micError}</Problem>}
-
-            <details className="group mt-4">
-              <summary className={disclosureCls}>
-                {t('web.phone.noMic', 'No microphone? Type it instead')}
-                <Glyph
-                  name="chevron"
-                  strokeWidth={2}
-                  className="h-4 w-4 shrink-0 text-[var(--label-tertiary)] transition-[rotate] duration-[var(--dur-base)] group-open:rotate-180 motion-reduce:transition-none"
-                />
-              </summary>
-              <div className="mt-3">
-                <textarea
-                  id="transcript"
-                  name="transcript"
-                  aria-labelledby="transcript-label"
-                  className={`${inputCls} min-h-24 py-2.5 disabled:opacity-60`}
-                  rows={3}
-                  placeholder={t('web.phone.typedPlaceholder', 'I have ten bags of maize, grade B, ready now')}
-                  value={transcript}
-                  onChange={(e) => setTranscript(e.target.value)}
-                  disabled={mode !== 'idle'}
-                />
-                <p className="mt-2 text-footnote leading-relaxed text-[var(--label-secondary)]">
-                  {t(
-                    'web.phone.typedHelp',
-                    'Typed text skips speech recognition and is used as the transcript, which helps when testing without a microphone.',
-                  )}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void speakListing()}
-                  disabled={mode !== 'idle' || !transcript.trim()}
-                  className={`mt-3 ${btnGhostCls}`}
-                >
-                  {t('web.phone.callTyped', 'Call and speak (typed)')}
-                </button>
-              </div>
-            </details>
           </section>
 
           <section aria-labelledby="messages-label" className="certificate p-4 sm:p-5">

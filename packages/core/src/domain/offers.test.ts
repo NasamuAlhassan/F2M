@@ -271,7 +271,8 @@ describe('accepting creates the order', () => {
     // An odd price: the exact total (3 × 33333 = 99999) differs from any per-kg rounding.
     const bid = await placeBid({ buyerId: buyer.id, lotId: lot.id, units: 3, pricePerUnit: 33333 });
 
-    const { offer, contract } = await acceptOfferThread(bid.id, 'farmer', farmer.id);
+    const { offer, contract: made } = await acceptOfferThread(bid.id, 'farmer', farmer.id);
+    const contract = made!;
     expect(contract.state).toBe('ACCEPTED');
     expect(contract.agreedTotal).toBe(99999);
     expect(contract.holdAmount).toBe(99999);
@@ -312,7 +313,8 @@ describe('accepting creates the order', () => {
     const lot = await onionLot(farmer.id, 10);
     const bid = await placeBid({ buyerId: buyer.id, lotId: lot.id, units: 2, pricePerUnit: 38000 });
     await counterOffer(bid.id, 'farmer', farmer.id, { pricePerUnit: 41000 });
-    const { contract } = await acceptOfferThread(bid.id, 'buyer', buyer.id);
+    const { contract: made } = await acceptOfferThread(bid.id, 'buyer', buyer.id);
+    const contract = made!;
     expect(contract.agreedTotal).toBe(2 * 41000);
   });
 });
@@ -574,7 +576,8 @@ describe('grading an agreed deal', () => {
     const farmer = await newFarmer();
     const lot = await onionLot(farmer.id, 10, 'A');
     const bid = await placeBid({ buyerId: buyer.id, lotId: lot.id, units: 3, pricePerUnit: 33333 });
-    const { contract } = await acceptOfferThread(bid.id, 'farmer', farmer.id);
+    const { contract: made } = await acceptOfferThread(bid.id, 'farmer', farmer.id);
+    const contract = made!;
     await pollPaymentsOnce();
     expect((await getContract(contract.id)).state).toBe('FUNDS_HELD');
 

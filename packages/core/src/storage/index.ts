@@ -19,6 +19,8 @@ export interface MediaStore {
   put(key: string, bytes: Buffer, contentType: string): Promise<void>;
   read(key: string): Promise<Buffer | null>;
   exists(key: string): Promise<boolean>;
+  /** Removing what is not there is not an error. */
+  remove(key: string): Promise<void>;
   /** The address a browser, the voice gateway or the language Space fetches it from. */
   url(key: string, opts?: { absolute?: boolean }): string;
 }
@@ -40,6 +42,9 @@ class DiskStore implements MediaStore {
   }
   async exists(key: string): Promise<boolean> {
     return fs.existsSync(this.file(key));
+  }
+  async remove(key: string): Promise<void> {
+    fs.rmSync(this.file(key), { force: true });
   }
   url(key: string, opts: { absolute?: boolean } = {}): string {
     // Same origin as the portal: relative for browsers, absolute for the voice gateway and the Space.
@@ -79,6 +84,10 @@ class SupabaseStore implements MediaStore {
   async exists(key: string): Promise<boolean> {
     const res = await fetch(this.url(key), { method: 'HEAD' });
     return res.ok;
+  }
+  async remove(key: string): Promise<void> {
+    const res = await fetch(this.objectUrl(key), { method: 'DELETE', headers: { apikey: this.serviceKey, authorization: `Bearer ${this.serviceKey}` } });
+    if (!res.ok && res.status !== 404) throw new Error(`Storage delete failed (${res.status})`);
   }
   url(key: string): string {
     return `${this.base}/storage/v1/object/public/${this.bucket}/${key}`;

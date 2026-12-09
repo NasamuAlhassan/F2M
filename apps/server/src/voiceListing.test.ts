@@ -14,9 +14,8 @@ afterAll(async () => {
   await app.close();
 });
 
-async function callListingLine(phone: string, transcript?: string) {
+async function callListingLine(phone: string) {
   const params: Record<string, string> = { callerNumber: phone };
-  if (transcript !== undefined) params.transcript = transcript;
   const res = await app.inject({
     method: 'POST',
     url: '/voice/answer',
@@ -34,6 +33,19 @@ async function pressOn(xml: string, phone: string, digits: string) {
     method: 'POST',
     url: new URL(url).pathname + new URL(url).search,
     payload: new URLSearchParams({ callerNumber: phone, dtmfDigits: digits }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  expect(res.statusCode).toBe(200);
+  return res.body;
+}
+
+/** Say something at a step that records. */
+async function sayOn(xml: string, phone: string, transcript: string) {
+  const url = new URL(/<Record[^>]*callbackUrl="([^"]+)"/.exec(xml)![1]!.replaceAll('&amp;', '&'));
+  const res = await app.inject({
+    method: 'POST',
+    url: url.pathname + url.search,
+    payload: new URLSearchParams({ callerNumber: phone, transcript }).toString(),
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
   });
   expect(res.statusCode).toBe(200);
@@ -86,19 +98,21 @@ describe('voice listing pipeline (M29, D-038)', () => {
     expect(xml).not.toContain('<Record');
   });
 
-  it('prompt → speech → parsed lot on the marketplace with channel ivr and the phone shown', async () => {
+  it('menu → speech → readback → yes: a lot on the marketplace with channel ivr and the phone shown', async () => {
     const phone = '+233207470101';
-    await registerFarmer({ phone, name: 'Voice Farmer', regionCode: 'NORTHERN' });
+    await registerFarmer({ phone, name: 'Voice Farmer', regionCode: 'NORTHERN', district: 'Tolon' });
 
     // First leg: the line's menu (Phase 2), keys not a recording.
-    const promptXml = await callListingLine(phone);
-    expect(promptXml).toContain('Press 1 to sell produce');
-    expect(promptXml).toContain('<GetDigits');
+    let xml = await callListingLine(phone);
+    expect(xml).toContain('Press 1 to sell produce');
+    expect(xml).toContain('<GetDigits');
 
-    // Second leg: the "recording" arrives (typed transcript in mock mode).
-    const confirmXml = await callListingLine(phone, 'Hello, I have ten bags of maize, good quality, ready now');
-    expect(confirmXml).toContain('We listed your');
-    expect(confirmXml).toContain('Maize');
+    xml = await pressOn(xml, phone, '1');
+    xml = await sayOn(xml, phone, 'Hello, I have ten 50 kg bags of maize, good quality, ready now, 300 cedis each, harvested yesterday');
+    expect(xml).toContain('Your produce is in Tolon');
+    xml = await pressOn(xml, phone, '1');
+    expect(xml).toContain('Press 1 to publish it');
+    await pressOn(xml, phone, '1');
 
     const row = (await db
           .select()
@@ -106,7 +120,7 @@ describe('voice listing pipeline (M29, D-038)', () => {
           .where(eq(schema.voiceListings.phone, phone)))
       .find((r) => r.status === 'listed');
     expect(row).toBeDefined();
-    expect(row!.transcript).toContain('ten bags of maize');
+    expect(row!.transcript).toContain('ten 50 kg bags of maize');
     const lot = await getLot(row!.lotId!);
     expect(lot.channel).toBe('ivr');
     expect(lot.quantityKg).toBe(500); // ten 50kg bags
@@ -129,22 +143,6 @@ describe('voice listing pipeline (M29, D-038)', () => {
     expect(card).toBeDefined();
     expect(card!.channel).toBe('ivr');
     expect(card!.farmerPhone).toBe(phone);
-  });
-
-  it('unintelligible speech fails honestly: no lot, an SMS pointing to USSD, and the call says so', async () => {
-    const phone = '+233207470202';
-    await registerFarmer({ phone, name: 'Mumble Farmer', regionCode: 'VOLTA' });
-    const xml = await callListingLine(phone, 'ehm the weather is fine thank you');
-    expect(xml).toContain('could not understand');
-
-    const row = (await db
-          .select()
-          .from(schema.voiceListings)
-          .where(eq(schema.voiceListings.phone, phone)))[0];
-    expect(row!.status).toBe('failed');
-    expect(row!.lotId).toBeNull();
-    const sms = (await listNotificationsForPhone(phone, 5)).find((n) => n.templateKey === 'sms.listingFailed');
-    expect(sms).toBeDefined();
   });
 
   it('keeps the container the client sent: a WAV upload stays .wav (the language Space cannot read WebM), anything else stays .webm', async () => {

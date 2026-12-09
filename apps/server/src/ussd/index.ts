@@ -13,6 +13,7 @@ import {
   driverRegVehicle,
 } from './screens/driver';
 import { deleteConfirm, helpScreen, reportWhat, reportWhich } from './screens/help';
+import { groupDetail, groupLeaveConfirm, groupsList } from './screens/groups';
 import { home } from './screens/home';
 import { langSettings, langWelcome } from './screens/language';
 import { lotDetail, lotEditPrice, lotEditQty, lotEditReady, lotSoldConfirm, lotsList, lotWithdrawConfirm } from './screens/lots';
@@ -50,6 +51,9 @@ registerScreens(
   lotEditQty,
   lotSoldConfirm,
   lotEditReady,
+  groupsList,
+  groupDetail,
+  groupLeaveConfirm,
   offersList,
   offerDetail,
   offerCounterPrice,

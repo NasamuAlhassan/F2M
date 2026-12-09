@@ -105,6 +105,44 @@ export async function openCase(input: {
   return filed;
 }
 
+/** What a request to be rung back says on the report, and how the desk tells it from other reports. */
+export const CALLBACK_NOTE = 'Please call me back. I want to speak to a person.';
+
+async function callbackCaseIds(caseIds: string[]): Promise<Set<string>> {
+  if (caseIds.length === 0) return new Set();
+  const rows = await db
+    .select({ caseId: supportCaseEvents.caseId })
+    .from(supportCaseEvents)
+    .where(and(inArray(supportCaseEvents.caseId, caseIds), eq(supportCaseEvents.actor, 'reporter'), eq(supportCaseEvents.text, CALLBACK_NOTE)));
+  return new Set(rows.map((r) => r.caseId));
+}
+
+/**
+ * Someone on a phone asks for a person to call them. It goes on the reviewers' desk as a report,
+ * once: asking again gives the same one back. Someone with as many reports open as are allowed is
+ * not turned away, the request is added to their newest. No time is promised.
+ *
+ * Reports have no category of their own for this and no channel for a voice call, so it is filed
+ * as 'other' from a basic phone ('ussd'), which is what both callers are using.
+ */
+export async function requestCallback(reporter: Reporter): Promise<{ case: SupportCase; duplicate: boolean }> {
+  const unresolved = await db
+    .select()
+    .from(supportCases)
+    .where(and(mine(reporter), ne(supportCases.status, 'resolved')))
+    .orderBy(desc(supportCases.createdAt));
+  const asked = await callbackCaseIds(unresolved.map((c) => c.id));
+  const already = unresolved.find((c) => asked.has(c.id));
+  if (already) return { case: already, duplicate: true };
+  try {
+    return await openCase({ reporter, channel: 'ussd', category: 'other', description: CALLBACK_NOTE });
+  } catch (err) {
+    if (!(err instanceof DomainError && err.code === 'TOO_MANY_CASES')) throw err;
+    await addReporterNote(unresolved[0]!.id, reporter, CALLBACK_NOTE);
+    return { case: unresolved[0]!, duplicate: true };
+  }
+}
+
 async function caseRow(id: string): Promise<SupportCase> {
   const c = (await db.select().from(supportCases).where(eq(supportCases.id, id)))[0];
   if (!c) throw notFound('case');
@@ -160,6 +198,7 @@ async function describeForReview(c: SupportCase, now: number) {
   const contract = c.contractId ? (await db.select().from(contracts).where(eq(contracts.id, c.contractId)))[0] : undefined;
   return {
     ...c,
+    callbackRequested: (await callbackCaseIds([c.id])).size > 0,
     overdue: c.status === 'open' && now - c.updatedAt > CASE_OVERDUE_MS,
     reporter: reporter ? { name: reporter.name, phone: reporter.phone } : null,
     order: contract ? { id: contract.id, state: contract.state, commodity: getCommodityById(contract.commodityId).code, quantityKg: contract.quantityKg } : null,

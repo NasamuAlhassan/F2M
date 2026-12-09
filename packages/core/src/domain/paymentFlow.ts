@@ -2,12 +2,13 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import { buyers, contracts, demands, farmers, ledgerEntries, payments, refundRecords, type Contract, type Offer, type Payment } from '../db/schema';
 import { getPaymentProvider } from '../providers/payment/index';
-import { transitionContract } from '../state/contractMachine';
+import { combinedPayments, transitionContract } from '../state/contractMachine';
 import { DomainError, eachOnItsOwn, isTaken, notFound } from './errors';
 import { paymentClaim, type PaymentClaim } from './payments';
 import { ACCOUNTS, postJournal } from './ledger';
 import { acceptOffer } from './matching';
-import { acceptProposal, type Channel, type Party } from './offers';
+import { acceptProposal, agreeCombinedPart, combinedOf, getOffer, type Channel, type Party } from './offers';
+import { giveUpFunding, recoverCombinedOrders } from './combined';
 import { queueBuyerNotification } from './buyerNotifications';
 import { contractsWithGoodsInTransit, resolveJobPayment } from './logistics';
 import { buyerPays, farmerPaid, onFarmerPayout, retryFarmerPayouts } from './settlement';
@@ -92,11 +93,12 @@ export async function initiateHold(contractId: string): Promise<Payment> {
  * disputed re-grade that came back REJECT), it is not pulled back (Phase 3,
  * the same rule as a claim): the buyer gets the rest.
  */
-export async function refundHold(contractId: string, payload?: Record<string, unknown>): Promise<Contract> {
+export async function refundHold(contractId: string, payload?: Record<string, unknown>, declineReasonKey?: string): Promise<Contract> {
   const contract = await getContractRow(contractId);
   const { landed, pending } = await farmerPaid(contractId);
   const refund = contract.holdAmount - landed - pending;
   return transitionContract(contractId, 'CANCELLED_REFUNDED', { type: 'system' }, {
+    declineReasonKey,
     payload: { ...payload, ...(landed + pending > 0 ? { advanceKept: landed + pending } : {}) },
     also: async (tx) => {
       await postJournal(tx, contractId, [
@@ -130,7 +132,7 @@ async function handleCollectionFailure(contractId: string): Promise<void> {
     // Awaited: on serverless a function may stop the moment it answers, taking unawaited work with it.
     await initiateHold(contractId).catch(() => {});
   } else {
-    await transitionContract(contractId, 'CANCELLED', { type: 'system' });
+    await giveUpFunding(contractId, contract.demandId);
   }
 }
 
@@ -148,8 +150,7 @@ async function resumeCollectionFailure(contract: Contract, failedHolds: number):
     if (contract.state === 'FUNDING_FAILED') await transitionContract(contract.id, 'ACCEPTED', { type: 'system' });
     await initiateHold(contract.id);
   } else {
-    if (contract.state === 'ACCEPTED') await transitionContract(contract.id, 'FUNDING_FAILED', { type: 'system' });
-    await transitionContract(contract.id, 'CANCELLED', { type: 'system' });
+    await giveUpFunding(contract.id, contract.demandId);
   }
 }
 
@@ -190,6 +191,8 @@ export async function recoverStuckFunding(now = Date.now()): Promise<number> {
       }
     }, { stillDue: async () => (await getContractRow(contract.id)).state === contract.state });
   }
+  // And combined orders: parts whose money has not come in time, and any unwinding left undone.
+  await items.run(() => recoverCombinedOrders(now));
   items.done();
   return recovered;
 }
@@ -545,13 +548,20 @@ export async function pollPaymentByReference(referenceId: string): Promise<void>
  * Either side accepts the other's proposal in an offer thread (Phase 1): the
  * order is created and the buyer's payment hold starts, exactly as accepting
  * a system offer always has.
+ *
+ * A farmer's yes to a part of a combined order is not a sale: `contract` is null
+ * and nothing is charged until the buyer confirms the whole order.
  */
 export async function acceptOfferThread(
   offerId: string,
   party: Party,
   actorId: string,
   channel: Channel = 'web',
-): Promise<{ offer: Offer; contract: Contract }> {
+  opts: { toldCombined?: boolean } = {},
+): Promise<{ offer: Offer; contract: Contract | null }> {
+  if (party === 'farmer' && (await combinedOf(await getOffer(offerId)))) {
+    return { offer: await agreeCombinedPart(offerId, actorId, channel, opts), contract: null };
+  }
   const { offer, contractId } = await acceptProposal(offerId, party, actorId, channel);
   await initiateHold(contractId);
   return { offer, contract: await getContractRow(contractId) };
@@ -580,7 +590,11 @@ export async function refundMissedPickups(now = Date.now()): Promise<number> {
   for (const contract of held) {
     if (inTransit.has(contract.id)) continue;
     const demand = (await db.select().from(demands).where(eq(demands.id, contract.demandId)))[0];
-    if (demand && now > demand.windowEnd + PICKUP_GRACE_MS) {
+    // A combined order: nobody could collect while a part was unpaid, so that is no miss of
+    // this farmer's, and the day of grace counts from when the last payment was settled.
+    const combined = demand ? await combinedPayments(demand.id) : null;
+    if (combined?.unpaid) continue;
+    if (demand && now > Math.max(demand.windowEnd, combined?.settledAt ?? 0) + PICKUP_GRACE_MS) {
       await refundHold(contract.id, { reason: 'pickup_window_missed' });
       refunded += 1;
     }

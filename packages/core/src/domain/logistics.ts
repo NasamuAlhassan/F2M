@@ -25,7 +25,7 @@ import {
 } from '../db/schema';
 import { t } from '../i18n';
 import { getPaymentProvider } from '../providers/payment/index';
-import { transitionContract } from '../state/contractMachine';
+import { combinedPayments, transitionContract } from '../state/contractMachine';
 import { transitionJob } from '../state/deliveryJobMachine';
 import { queueBuyerNotification } from './buyerNotifications';
 import { driverRouteRegions, getDriverById, getVehicleClass, listVehicleClasses } from './drivers';
@@ -564,11 +564,15 @@ async function notifyDriverCancelled(jobId: string): Promise<void> {
  * truck means the pickup happened.
  */
 export async function confirmJobPickup(jobId: string, driverId: string): Promise<DeliveryJob> {
-  const job = await transitionJob(jobId, 'PICKED_UP', { type: 'driver', id: driverId });
-  const contract = (await db.select().from(contracts).where(eq(contracts.id, job.contractId)))[0];
-  if (contract?.state === 'FUNDS_HELD') {
-    await transitionContract(job.contractId, 'PICKUP_CONFIRMED', { type: 'system' }, { payload: { via: 'driver', jobId } });
-  }
+  // Together: an order that refuses the pickup (a combined order not yet paid for) leaves the job as it was.
+  const job = await db.transaction(async () => {
+    const picked = await transitionJob(jobId, 'PICKED_UP', { type: 'driver', id: driverId });
+    const contract = (await db.select().from(contracts).where(eq(contracts.id, picked.contractId)))[0];
+    if (contract?.state === 'FUNDS_HELD') {
+      await transitionContract(picked.contractId, 'PICKUP_CONFIRMED', { type: 'system' }, { payload: { via: 'driver', jobId } });
+    }
+    return picked;
+  });
   await queueBuyerNotification({
         buyerId: job.buyerId,
         templateKey: 'notif.inTransit',
@@ -1082,12 +1086,20 @@ async function giveBack(job: DeliveryJob, kind: DriverStrike['kind']): Promise<b
 async function collectionClockStart(job: DeliveryJob): Promise<number> {
   const lot = (await db.select({ readyDate: lots.readyDate }).from(lots).where(eq(lots.id, job.lotId)))[0];
   const window = (await db
-      .select({ start: demands.windowStart })
+      .select({ demandId: demands.id, start: demands.windowStart })
       .from(contracts)
       .innerJoin(demands, eq(demands.id, contracts.demandId))
       .where(eq(contracts.id, job.contractId)))[0];
   const inspected = await db.select().from(inspections).where(eq(inspections.contractId, job.contractId));
-  return Math.max(job.fundedAt ?? 0, lot?.readyDate ?? 0, window?.start ?? 0, ...inspected.map((i) => i.completedAt ?? i.dueAt));
+  // A combined order cannot be collected until every part's payment is settled.
+  const combined = window ? await combinedPayments(window.demandId) : null;
+  return Math.max(job.fundedAt ?? 0, lot?.readyDate ?? 0, window?.start ?? 0, combined?.settledAt ?? 0, ...inspected.map((i) => i.completedAt ?? i.dueAt));
+}
+
+/** Whether collecting this order would be refused for now, through no fault of the driver's. */
+async function heldForPayment(contractId: string): Promise<boolean> {
+  const demandId = (await db.select({ id: contracts.demandId }).from(contracts).where(eq(contracts.id, contractId)))[0]?.id;
+  return demandId ? ((await combinedPayments(demandId))?.unpaid ?? false) : false;
 }
 
 /** Tell the driver time is nearly up, and ask the farmer whether the produce has in fact gone. */
@@ -1127,7 +1139,7 @@ export async function releaseNoShows(now = Date.now()): Promise<number> {
       if (job.fundedAt === null || job.driverId === null) return;
       const waited = now - (await collectionClockStart(job));
       if (waited <= due * 0.75) return;
-      if (!(await awaitingCollection(job.contractId))) return;
+      if (!(await awaitingCollection(job.contractId)) || (await heldForPayment(job.contractId))) return;
       const arrived = (await db.select().from(lotEvents).where(and(eq(lotEvents.lotId, job.lotId), eq(lotEvents.type, 'DRIVER_AT_PICKUP'))))
         .some((e) => {
           const p = (typeof e.payload === 'string' ? JSON.parse(e.payload) : e.payload) as { jobId?: string; driverId?: string } | null;

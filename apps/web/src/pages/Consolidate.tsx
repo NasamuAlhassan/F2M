@@ -8,6 +8,7 @@ import { RowIcon, SectionHeader } from '../components/list';
 import { askOf, cedis, isOfferExists, parseCedis, wholeUnitsLeft } from '../components/LotBidForm';
 import { FeeNote } from '../components/FeeNote';
 import { ConfirmSheet, SheetFrame } from '../components/Sheets';
+import { VerificationBadge } from '../components/VerificationBadge';
 import {
   affixInputCls,
   affixTextCls,
@@ -517,6 +518,7 @@ export function PoolBuilder() {
                         <span className="flex flex-wrap items-center gap-2">
                           <span className="text-headline text-[var(--label)]">{farmer}</span>
                           {graded ? <GradeBadge grade={lot.declaredBand} /> : <NotGraded />}
+                          <VerificationBadge verification={lot.farmerVerification} showUnverified />
                         </span>
                         <span className="block text-subhead text-[var(--label-secondary)]">
                           {place ? `${place}, ` : ''}

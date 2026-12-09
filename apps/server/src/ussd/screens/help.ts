@@ -1,4 +1,4 @@
-import { getContract, getCommodityById, listDealsFor, openCase, requestDeletion, t, type CaseCategory } from '@ftm/core';
+import { getContract, getCommodityById, listDealsFor, openCase, requestCallback, requestDeletion, t, type CaseCategory } from '@ftm/core';
 import type { UssdCtx, UssdScreen } from '../machine';
 import { invalid } from './common';
 
@@ -20,14 +20,26 @@ async function file(ctx: UssdCtx, contractId: string | null) {
   return { end: [{ key: filed.duplicate ? 'ussd.report.already' : 'ussd.report.done', params: { ref: filed.case.reference } }] };
 }
 
+/** "Ask a person to call me": filed for the reviewers, with a reference and no promise of when. */
+async function callMe(ctx: UssdCtx) {
+  const filed = await requestCallback(reporter(ctx)!);
+  return { end: [{ key: 'ussd.callback.done', params: { ref: filed.case.reference } }] };
+}
+
 export const helpScreen: UssdScreen = {
   key: 'help',
   // A short menu: the "how it works" text alone nearly fills a screen in some languages.
-  render: (ctx) => [{ key: 'ussd.help.report' }, { key: 'ussd.help.about' }, ...(reporter(ctx) ? [{ key: 'ussd.help.delete' }] : []), { key: 'ussd.common.back' }],
+  render: (ctx) => [
+    { key: 'ussd.help.report' },
+    { key: 'ussd.help.about' },
+    ...(reporter(ctx) ? [{ key: 'ussd.help.delete' }, { key: 'ussd.help.callback' }] : []),
+    { key: 'ussd.common.back' },
+  ],
   handleInput: (input, ctx) => {
     if (input === '1') return { next: 'report_what' };
     if (input === '2') return { end: [{ key: 'ussd.help' }] };
     if (input === '3' && reporter(ctx)) return { next: 'delete_confirm' };
+    if (input === '4' && reporter(ctx)) return callMe(ctx);
     if (input === '0') return { next: home(ctx) };
     return invalid();
   },
@@ -35,17 +47,20 @@ export const helpScreen: UssdScreen = {
 
 export const reportWhat: UssdScreen = {
   key: 'report_what',
-  render: () => [
+  render: (ctx) => [
     { key: 'ussd.report.what' },
     { key: 'ussd.report.payment' },
     { key: 'ussd.report.quality' },
     { key: 'ussd.report.delivery' },
     { key: 'ussd.report.fraud' },
     { key: 'ussd.report.other' },
+    // A driver's menu comes straight here, not through Help.
+    ...(ctx.driver ? [{ key: 'ussd.report.callback' }] : []),
     { key: 'ussd.common.back' },
   ],
   handleInput: async (input, ctx) => {
     if (input === '0') return { next: home(ctx) };
+    if (input === '6' && ctx.driver) return callMe(ctx);
     const category = CATEGORIES[Number(input) - 1];
     const who = reporter(ctx);
     if (!category || !who) return invalid();

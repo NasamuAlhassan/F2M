@@ -1,5 +1,5 @@
 import { t } from '../i18n';
-import { listCommodities, listUnits } from './registries';
+import { listCommodities, listRegions, listUnits } from './registries';
 import type { GradeBand } from './types';
 import {
   COMMODITY_SYNONYMS,
@@ -141,6 +141,71 @@ function readUnit(commodityId: string, tokens: string[], numbers: NumberMention[
   const tied = scored.length > 1 && scored[0]!.score === scored[1]!.score;
   const best = tied ? undefined : scored[0]?.unit;
   return { code: best?.code, kg: best?.kgPerUnit, names: units.flatMap((u) => u.names) };
+}
+
+const PLACE_LEAD = /^(in|at|near|from|around)$/;
+const ARTICLE = /^(the|a|an|my|our)$/;
+const SETTLEMENT = /^(village|town|community)$/;
+const CONTAINER = /^(bags?|sacks?|crates?|baskets?|bowls?|olonkas?|tubers?|bunch(es)?|kgs?|kilos?)$/;
+/** Words that follow "in", "at" or "from" without naming a town, or that end a name. */
+const NOT_A_PLACE = new Set(
+  (
+    'a an the my our your his her their this that these those it its them they i we you he she is are was were be been will would can ' +
+    'in at near from around for of on to with by and or but so if as is who which where when ' +
+    'cedi cedis ghana ghc ghs gh price money cash each per every all total least once fact bulk stock order need advance case person charge ' +
+    'day days week weeks month months year years morning afternoon evening night today tomorrow yesterday now soon last next time season moment ' +
+    'monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december ' +
+    'good bad very fine fair poor excellent quality condition dry wet clean fresh grade ready harvest harvested harvesting available ' +
+    'sell selling sold buy buyer buyers interested large small quantity quantities plenty few some many ' +
+    'home house farm store storage room warehouse shed field bush yard compound market district region area side'
+  ).split(' '),
+);
+
+/**
+ * The town or village named in a sentence ("in Garu"), in the words the farmer used. There is no
+ * list of towns, so this takes what follows "in", "at", "near" or "from" and refuses what is clearly
+ * something else. Two different places is a question, not a choice made here, and whatever is taken
+ * is read back before anything is published.
+ */
+export function findPlace(english: string, transcript: string = english): string | undefined {
+  const split = (text: string): string[] => text.match(/[\p{L}\p{M}\p{N}]+(?:['’-][\p{L}\p{M}\p{N}]+)*/gu) ?? [];
+  const nameWord = (word: string | undefined): word is string =>
+    word !== undefined && !/\d/.test(word) && !NOT_A_PLACE.has(word.toLowerCase()) && !CONTAINER.test(word.toLowerCase()) && scanNumbers(words(word)).length === 0 && !findCommodity(word).code;
+
+  const found = new Map<string, string[]>();
+  // A name does not run across a comma or a full stop.
+  for (const part of english.split(/[.,;:!?]+/)) {
+    const tokens = split(part);
+    const lower = tokens.map((w) => w.toLowerCase());
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (!PLACE_LEAD.test(lower[i]!)) continue;
+      let at = i + 1;
+      let article = false;
+      if (ARTICLE.test(lower[at] ?? '')) {
+        article = true;
+        at += 1;
+      }
+      if (SETTLEMENT.test(lower[at] ?? '')) {
+        article = false;
+        at += 1;
+        if (/^(of|called|named)$/.test(lower[at] ?? '')) at += 1;
+      }
+      const name: string[] = [];
+      while (name.length < 3 && nameWord(tokens[at])) name.push(tokens[at++]!);
+      if (name.length === 0 || CONTAINER.test(lower[at] ?? '')) continue; // "in jute sacks"
+      // "in the Upper East" is a place; "in the sun" is not.
+      if (article && name[0]![0] === name[0]![0]!.toLowerCase()) continue;
+      found.set(name.join(' ').toLowerCase(), name);
+    }
+  }
+  // "Garu in the Upper East region": the region is where Garu is, not a second place.
+  if (found.size > 1) for (const r of listRegions()) found.delete(t('en', r.nameKey).toLowerCase());
+  if (found.size !== 1) return undefined;
+  const name = [...found.values()][0]!.map((w) => w.toLowerCase());
+
+  const own = split(transcript);
+  const start = own.findIndex((_, i) => name.every((w, k) => own[i + k]?.toLowerCase() === w));
+  return start < 0 ? undefined : own.slice(start, start + name.length).join(' ').slice(0, 80);
 }
 
 /**

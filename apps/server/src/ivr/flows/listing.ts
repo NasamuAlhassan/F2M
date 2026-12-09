@@ -8,6 +8,7 @@ import {
   listUnits,
   parseCountAnswer,
   fillGaps,
+  findPlace,
   parseListingDraft,
   parsePriceAnswer,
   queueSms,
@@ -20,7 +21,24 @@ import {
 } from '@ftm/core';
 import type { Heard, IvrCtx, IvrFlow, IvrNode, IvrResult } from '../machine';
 import { shortListingEntry, shortListingNodes } from './listingShort';
-import { cropSay, DAY_MS, farmerOf, flash, HINT_KEY, HINT_NUMBER, priceSay, takeFlash, typedCount, typedPrice, unitSay } from './common';
+import {
+  cropSay,
+  DAY_MS,
+  farmerOf,
+  flash,
+  HINT_KEY,
+  HINT_NUMBER,
+  keysOnly,
+  priceSay,
+  SPEECH_TRIES,
+  takeFlash,
+  tried,
+  tries,
+  typedCount,
+  typedPrice,
+  typeOrSay,
+  unitSay,
+} from './common';
 
 /**
  * Listing by voice (Phase 2, vision §5.2, docs/PHASE2.md). The farmer first
@@ -43,11 +61,6 @@ type State = ListingState;
 
 const st = (ctx: IvrCtx) => ctx.state as State & Record<string, unknown>;
 export const draftOf = (ctx: IvrCtx): Draft => (st(ctx).draft ??= {});
-const tries = (ctx: IvrCtx, field: string) => (st(ctx).tries ??= {})[field] ?? 0;
-const tried = (ctx: IvrCtx, field: string) => {
-  const t = (st(ctx).tries ??= {});
-  t[field] = (t[field] ?? 0) + 1;
-};
 
 const CROP_PAGE = 4;
 
@@ -68,10 +81,18 @@ function merge(ctx: IvrCtx, parsed: ListingDraft): void {
   }
 }
 
+/** A place said along with the produce is kept in the farmer's words and not asked for; the readback states it. */
+function keepPlace(ctx: IvrCtx, heard: Heard): void {
+  const place = findPlace(heard.english, heard.transcript);
+  if (!place) return;
+  draftOf(ctx).community = place;
+  draftOf(ctx).placeOk = true;
+}
+
 /** The next thing to ask, in the vision's order; the readback once nothing is missing. */
 function nextStep(ctx: IvrCtx): IvrResult {
   const d = draftOf(ctx);
-  if (!d.commodityCode) return { next: tries(ctx, 'crop') >= 2 ? 'list_crop_keys' : 'list_crop_say' };
+  if (!d.commodityCode) return { next: tries(ctx, 'crop') >= SPEECH_TRIES ? 'list_crop_keys' : 'list_crop_say' };
   if (!d.unitCode) {
     const units = listUnits(getCommodityByCode(d.commodityCode).id);
     if (units.length === 1) d.unitCode = units[0]!.code;
@@ -94,7 +115,7 @@ function nextStep(ctx: IvrCtx): IvrResult {
 function notUnderstood(ctx: IvrCtx, field: string, keypadNode?: string): IvrResult {
   tried(ctx, field);
   flash(ctx, 'voice.common.sorry');
-  if (keypadNode && tries(ctx, field) >= 2) return { next: keypadNode };
+  if (keypadNode && tries(ctx, field) >= SPEECH_TRIES) return { next: keypadNode };
   return nextStep(ctx);
 }
 
@@ -118,6 +139,7 @@ const intro: IvrNode = {
       // read back in the review step, and published only on the farmer's 1 (D-052, D-056).
       const { draft, aiFilled } = heard.assist ? fillGaps(rules, heard.assist.draft) : { draft: rules, aiFilled: [] as string[] };
       merge(ctx, draft);
+      keepPlace(ctx, heard);
       if (aiFilled.length > 0) draftOf(ctx).aiFilled = [...new Set([...(draftOf(ctx).aiFilled ?? []), ...aiFilled])];
     }
     return nextStep(ctx);
@@ -133,6 +155,7 @@ const cropSayNode: IvrNode = {
     const found = heard ? findCommodity(heard.english) : { ambiguous: false };
     if (!found.code) return notUnderstood(ctx, 'crop', 'list_crop_keys');
     merge(ctx, { ...(heard ? parseListingDraft(heard.english, { commodityCode: found.code }) : {}), commodityCode: found.code });
+    if (heard) keepPlace(ctx, heard);
     return nextStep(ctx);
   },
 };
@@ -194,8 +217,15 @@ const unitNode: IvrNode = {
 
 const qtyNode: IvrNode = {
   key: 'list_qty',
-  input: 'numberOrSpeech',
-  say: (ctx) => [...takeFlash(ctx), { key: 'voice.listing.askQty', params: { unit: unitSay(ctx, draftOf(ctx).unitCode!) } }, HINT_NUMBER],
+  input: typeOrSay('qty'),
+  say: (ctx) => {
+    const d = draftOf(ctx);
+    const unit = unitSay(ctx, d.unitCode!);
+    const ask: I18nText = keysOnly(ctx, 'qty')
+      ? { key: 'voice.short.askQty', params: { unit, commodity: cropSay(ctx, d.commodityCode!) } }
+      : { key: 'voice.listing.askQty', params: { unit } };
+    return [...takeFlash(ctx), ask, HINT_NUMBER];
+  },
   onDigits: (digits, ctx) => {
     const n = typedCount(digits);
     if (n === null) return notUnderstood(ctx, 'qty');
@@ -214,8 +244,12 @@ const qtyNode: IvrNode = {
 // ── 4. price ─────────────────────────────────────────────────────────────
 const priceNode: IvrNode = {
   key: 'list_price',
-  input: 'numberOrSpeech',
-  say: (ctx) => [...takeFlash(ctx), { key: 'voice.listing.askPrice', params: { unit: unitSay(ctx, draftOf(ctx).unitCode!) } }, HINT_NUMBER],
+  input: typeOrSay('price'),
+  say: (ctx) => [
+    ...takeFlash(ctx),
+    { key: keysOnly(ctx, 'price') ? 'voice.short.askPrice' : 'voice.listing.askPrice', params: { unit: unitSay(ctx, draftOf(ctx).unitCode!) } },
+    HINT_NUMBER,
+  ],
   onDigits: (digits, ctx) => {
     const price = typedPrice(digits);
     if (price === undefined) return notUnderstood(ctx, 'price');
@@ -282,14 +316,17 @@ const qualityNode: IvrNode = {
 };
 
 // ── 7. place ─────────────────────────────────────────────────────────────
-async function placeName(ctx: IvrCtx): Promise<string> {
+async function placeName(ctx: IvrCtx, community?: string | null): Promise<string> {
   const farmer = (await farmerOf(ctx))!;
-  const region = t(ctx.locale, getRegion(farmer.regionCode).nameKey);
-  return farmer.district ? `${farmer.district}, ${region}` : region;
+  const parts = [community, farmer.district, t(ctx.locale, getRegion(farmer.regionCode).nameKey)].filter((p): p is string => Boolean(p));
+  // A community that is also the registered district is said once.
+  return parts.filter((p, i) => parts.findIndex((q) => q.toLowerCase() === p.toLowerCase()) === i).join(', ');
 }
 
 const placeNode: IvrNode = {
   key: 'list_place',
+  // With only a region on file there is no place to confirm: ask where it is.
+  redirect: async (ctx) => (!(await farmerOf(ctx))!.district && !draftOf(ctx).community && tries(ctx, 'community') < SPEECH_TRIES ? 'list_community' : null),
   say: async (ctx) => [...takeFlash(ctx), { key: 'voice.listing.askPlace', params: { place: await placeName(ctx) } }, HINT_KEY],
   onDigits: (digits, ctx) => {
     if (digits === '1') {
@@ -309,7 +346,7 @@ const communityNode: IvrNode = {
     // A place name is a proper noun: keep it as heard in the farmer's own
     // language, not as the translation, and read it back for a yes.
     const name = heard?.transcript.replace(/[.,!?]+$/, '').trim();
-    if (!name) return notUnderstood(ctx, 'community');
+    if (!name) return notUnderstood(ctx, 'community', 'list_place');
     draftOf(ctx).community = name.slice(0, 80);
     draftOf(ctx).placeOk = true;
     return nextStep(ctx);
@@ -339,7 +376,7 @@ export async function reviewLines(ctx: IvrCtx): Promise<I18nText[]> {
     r === 0 ? { key: 'voice.listing.reviewReadyNow' } : r === 1 ? { key: 'voice.listing.reviewReadyTomorrow' } : { key: 'voice.listing.reviewReadyDays', params: { n: r } },
   );
   lines.push({ key: 'voice.listing.reviewQuality', params: { band: d.declaredBand! } });
-  lines.push({ key: 'voice.listing.reviewPlace', params: { place: d.community ? `${d.community}, ${await placeName(ctx)}` : await placeName(ctx) } });
+  lines.push({ key: 'voice.listing.reviewPlace', params: { place: await placeName(ctx, d.community) } });
   return lines;
 }
 
