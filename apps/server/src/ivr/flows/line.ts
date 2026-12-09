@@ -6,6 +6,7 @@ import {
   listOffersForFarmer,
   markLotSold,
   parsePriceAnswer,
+  requestCallback,
   unitsAvailable,
   updateLot,
   withdrawLot,
@@ -17,11 +18,11 @@ import {
 import { eq } from 'drizzle-orm';
 import type { IvrCtx, IvrFlow, IvrNode, IvrResult } from '../machine';
 import { canJoin } from './join';
-import { cropSay, DAY_MS, farmerOf, flash, HINT_KEY, HINT_NUMBER, priceSay, takeFlash, typedCount, typedPrice, unitSay } from './common';
+import { cropSay, DAY_MS, farmerOf, flash, forgetTries, HINT_KEY, HINT_NUMBER, keysOnly, priceSay, takeFlash, tried, typedCount, typedPrice, typeOrSay, unitSay } from './common';
 
 /**
  * The listing line (Phase 2, vision §5.5): a registered farmer who calls hears
- * 1 sell, 2 my listings, 3 offers waiting (a new number joins first, join.ts). Listings can be heard one by one
+ * 1 sell, 2 my listings, 3 offers waiting, 4 a call back from a person (a new number joins first, join.ts). Listings can be heard one by one
  * and changed — quantity, price, ready date, sold elsewhere, removed — the
  * same moves as the USSD "My lots" screen.
  */
@@ -52,11 +53,17 @@ const menu: IvrNode = {
       ...takeFlash(ctx),
       { key: 'voice.line.welcome', params: { name: (await farmerOf(ctx))!.name } },
       { key: 'voice.line.menu' },
+      { key: 'voice.line.person' },
       ...(waiting > 0 ? [{ key: 'voice.line.offersWaiting', params: { n: waiting } }] : []),
       { key: 'voice.common.hintAgain' },
     ];
   },
-  onDigits: (digits, ctx) => {
+  onDigits: async (digits, ctx) => {
+    if (digits === '4') {
+      const { case: filed } = await requestCallback({ kind: 'farmer', id: (await farmerOf(ctx))!.id });
+      flash(ctx, 'voice.line.personAsked', { ref: filed.reference });
+      return { next: 'line_menu' };
+    }
     if (digits === '1') {
       delete ctx.state.draft;
       delete ctx.state.tries;
@@ -105,6 +112,7 @@ const lots: IvrNode = {
       case '1':
         return { next: 'line_lot_qty' };
       case '2':
+        forgetTries(ctx, 'lotPrice');
         return { next: 'line_lot_price' };
       case '3':
         return { next: 'line_lot_ready' };
@@ -162,8 +170,12 @@ const lotQty: IvrNode = {
 
 const lotPrice: IvrNode = {
   key: 'line_lot_price',
-  input: 'numberOrSpeech',
-  say: async (ctx) => [...takeFlash(ctx), { key: 'voice.listing.askPrice', params: { unit: unitSay(ctx, await unitCodeOf(await getLot(ctx.state.lotId as string))) } }, HINT_NUMBER],
+  input: typeOrSay('lotPrice'),
+  say: async (ctx) => [
+    ...takeFlash(ctx),
+    { key: keysOnly(ctx, 'lotPrice') ? 'voice.short.askPrice' : 'voice.listing.askPrice', params: { unit: unitSay(ctx, await unitCodeOf(await getLot(ctx.state.lotId as string))) } },
+    HINT_NUMBER,
+  ],
   onDigits: (digits, ctx) => {
     const price = typedPrice(digits);
     if (price === undefined) {
@@ -175,6 +187,7 @@ const lotPrice: IvrNode = {
   onSpeech: (heard, ctx) => {
     const price = heard ? parsePriceAnswer(heard.english) : undefined;
     if (price === undefined) {
+      tried(ctx, 'lotPrice');
       flash(ctx, 'voice.common.sorry');
       return { next: 'line_lot_price' };
     }

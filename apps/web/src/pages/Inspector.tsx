@@ -21,6 +21,7 @@ import {
   fieldCls,
   FormField,
   GradeBadge,
+  gradeNote,
   gradeWord,
   LoadGate,
   PageHeader,
@@ -560,6 +561,7 @@ function ReportForm({ job, name, awaitingPickup }: { job: InspectorJob; name: st
             <RadioCard key={b} name="inspect-band" value={b} checked={draft.band === b} onChange={() => set({ band: b })} title={gradeWord(b, t)} />
           ))}
         </div>
+        <p className="mt-2 px-4 text-footnote text-[var(--label-secondary)]">{gradeNote(t)}</p>
       </FieldSet>
       <FormField id="inspect-observations" label={t('web.inspector.seen', 'What you saw')} error={problems.observations} className="mb-5">
         <textarea
@@ -663,7 +665,7 @@ function DoneJob({ job, name }: { job: InspectorJob; name: string }) {
       <PageHeader title={name} summary={t('web.inspector.sentOn', 'Report sent {when}', { when: dateTime(job.completedAt, code) })} />
       {f && (
         <>
-          <ListSection header={t('web.inspector.judged', 'Judged by eye')}>
+          <ListSection header={t('web.inspector.judged', 'Judged by eye')} footer={gradeNote(t)}>
             <ListRow title={gradeWord(f.gradeBand, t)} leading={<GradeBadge grade={f.gradeBand} decorative />} />
             <ListCell>
               <p className="whitespace-pre-wrap break-words text-body text-[var(--label)]">{f.observations}</p>

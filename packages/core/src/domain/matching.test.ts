@@ -6,7 +6,7 @@ import { getContract, listContractsForFarmer } from './contracts';
 import { createDemand } from './demands';
 import { registerFarmer } from './farmers';
 import { getLot, registerLot } from './lots';
-import { clockCompatible, runMatching, scoreLotForDemand } from './matching';
+import { clockCompatible, gradeAccepted, runMatching, scoreLotForDemand } from './matching';
 import { acceptProposal, getOffer, listOfferEvents, rejectOffer, sweepOffers } from './offers';
 import { getDemand } from './demands';
 import { getTrace } from './trace';
@@ -174,5 +174,15 @@ describe('offer lifecycle (yam fixtures)', () => {
     await runMatching({ demandId: demand.id });
     expect(await openOfferFor(farmer.id, lot.id)).toBeUndefined();
     expect((await listOfferEvents(offer.id)).map((e) => e.action)).toEqual(['bid', 'expire']);
+  });
+});
+
+describe('the lowest grade a buyer takes', () => {
+  it('is a limit, except where the farmer was never asked about quality', () => {
+    const demand = { minBand: 'B' };
+    expect(gradeAccepted({ declaredBand: 'A', qualityDeclared: true }, demand)).toBe(true);
+    expect(gradeAccepted({ declaredBand: 'B', qualityDeclared: true }, demand)).toBe(true);
+    expect(gradeAccepted({ declaredBand: 'C', qualityDeclared: true }, demand)).toBe(false);
+    expect(gradeAccepted({ declaredBand: 'C', qualityDeclared: false }, demand)).toBe(true);
   });
 });

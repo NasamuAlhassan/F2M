@@ -115,6 +115,17 @@ export const offerDetail: UssdScreen = {
       price: formatGhs(v.current.pricePerUnit),
       total: formatGhs(v.current.total),
     };
+    if (offer.turn === 'farmer' && v.combined) {
+      // The yes asked for here is to be part of a combined order, and the screen says so.
+      return [
+        { key: 'ussd.offer.combinedProposal', params },
+        ...(v.group ? [{ key: 'ussd.offer.groupLine', params: { group: v.group.name } }] : []),
+        { key: 'ussd.offer.yes' },
+        { key: 'ussd.offer.counter' },
+        { key: 'ussd.offer.no' },
+        { key: 'ussd.common.back' },
+      ];
+    }
     if (offer.turn === 'farmer') {
       return [
         { key: 'ussd.offer.theirProposal', params },
@@ -127,7 +138,7 @@ export const offerDetail: UssdScreen = {
       ];
     }
     return [
-      { key: 'ussd.offer.yourProposal', params },
+      { key: v.combined ? 'ussd.offer.combinedWaiting' : 'ussd.offer.yourProposal', params },
       ...expiresLabel(ctx, v.expiresAt),
       { key: 'ussd.offer.withdraw' },
       { key: 'ussd.common.back' },
@@ -141,7 +152,8 @@ export const offerDetail: UssdScreen = {
     try {
       if (offer.turn === 'farmer') {
         if (input === '1') {
-          const { offer: done } = await acceptOfferThread(offerId, 'farmer', ctx.farmer.id, 'ussd');
+          const { offer: done, contract } = await acceptOfferThread(offerId, 'farmer', ctx.farmer.id, 'ussd');
+          if (!contract) return { end: [{ key: 'ussd.offer.combinedAgreed' }] };
           const { v, unit, commodity } = await view(ctx, done);
           return { end: [{ key: 'ussd.offer.agreed', params: { units: v.current.units, unit, commodity, total: formatGhs(v.current.total) } }] };
         }
@@ -195,11 +207,12 @@ export const offerCounterUnits: UssdScreen = {
 export const offerCounterConfirm: UssdScreen = {
   key: 'offer_counter_confirm',
   render: async (ctx) => {
-    const { unit, commodity } = await view(ctx, await getOffer(String(ctx.data.offerId)));
+    const { v, unit, commodity } = await view(ctx, await getOffer(String(ctx.data.offerId)));
     const units = Number(ctx.data.counterUnits);
     const price = Number(ctx.data.counterPrice);
     return [
       { key: 'ussd.offer.counterConfirm', params: { units, unit, commodity, price: formatGhs(price), total: formatGhs(units * price) } },
+      ...(v.combined ? [{ key: 'ussd.offer.combinedNote' }] : []),
       { key: 'ussd.common.confirm' },
       { key: 'ussd.common.cancel' },
     ];
@@ -215,7 +228,8 @@ export const offerCounterConfirm: UssdScreen = {
               { units: Number(ctx.data.counterUnits), pricePerUnit: Number(ctx.data.counterPrice) },
               'ussd',
             );
-      return { end: [{ key: 'ussd.offer.counterSent', params: { buyer: (await view(ctx, sent)).buyer } }] };
+      const { v, buyer } = await view(ctx, sent);
+      return { end: [v.combined ? { key: 'ussd.offer.combinedAgreed' } : { key: 'ussd.offer.counterSent', params: { buyer } }] };
     } catch (err) {
       const polite = gone(err);
       if (polite) return polite;

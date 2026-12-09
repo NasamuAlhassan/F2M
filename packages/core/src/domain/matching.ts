@@ -24,6 +24,8 @@ import { engineBid } from './offers';
 import { bestBand, formatGhs, priceTermsSchema, type ClockConfig, type GradeBand, type ScoreBreakdown } from './types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Why an order was cancelled when its combined order could not be paid for in full. */
+export const COMBINED_SHORT = 'decline.combinedShort';
 const BAND_RANK: Record<string, number> = { A: 3, B: 2, C: 1 };
 
 const WEIGHTS: Record<'storable' | 'perishable', Record<string, number>> = {
@@ -37,10 +39,11 @@ export interface FarmerStats {
 }
 
 export async function farmerStats(farmerId: string): Promise<FarmerStats> {
-  const all = (await db.select({ state: contracts.state }).from(contracts).where(eq(contracts.farmerId, farmerId)));
+  const all = (await db.select({ state: contracts.state, reason: contracts.declineReasonKey }).from(contracts).where(eq(contracts.farmerId, farmerId)));
   return {
     settled: all.filter((c) => c.state === 'SETTLED').length,
-    defaulted: all.filter((c) => c.state === 'CANCELLED_REFUNDED').length,
+    // A combined order that fell short on someone else's payment is not this farmer's failure.
+    defaulted: all.filter((c) => c.state === 'CANCELLED_REFUNDED' && c.reason !== COMBINED_SHORT).length,
   };
 }
 
@@ -70,6 +73,14 @@ export function scoreLotForDemand(args: {
   const components = { quantityFit, distance, qualityBand, windowFit, farmerHistory };
   const score = Object.entries(components).reduce((sum, [k, v]) => sum + v * (weights[k] ?? 0), 0);
   return { score, breakdown: { ...components, distanceKm: Math.round(distanceKm * 10) / 10, weights } };
+}
+
+/**
+ * The buyer's "lowest grade you take" is a limit, not a preference. A lot whose farmer was never
+ * asked about quality has no grade to refuse; grading at pickup settles it.
+ */
+export function gradeAccepted(lot: Pick<Lot, 'declaredBand' | 'qualityDeclared'>, demand: Pick<Demand, 'minBand'>): boolean {
+  return !lot.qualityDeclared || (BAND_RANK[lot.declaredBand] ?? 0) >= (BAND_RANK[demand.minBand] ?? 0);
 }
 
 /** Clock-compatibility hard filter. */
@@ -116,7 +127,7 @@ async function matchDemand(demand: Demand, onlyLotId?: string): Promise<OfferRes
       .from(lots)
       .where(and(eq(lots.commodityId, demand.commodityId), inArray(lots.status, ['registered', 'matched']), gt(lots.remainingKg, 0))));
   if (onlyLotId) candidates = candidates.filter((l) => l.id === onlyLotId);
-  candidates = candidates.filter((l) => clockCompatible(l, demand, commodity.clock));
+  candidates = candidates.filter((l) => clockCompatible(l, demand, commodity.clock) && gradeAccepted(l, demand));
 
   // A lot gets ONE shot per request (D-016): an offer thread that ever existed
   // for this lot+request — open, refused or lapsed — blocks another, so freed

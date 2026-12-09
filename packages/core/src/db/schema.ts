@@ -212,6 +212,11 @@ export const demands = f2m.table(
     // 'request' = a buyer's public request; 'deal' = the record behind a negotiated
     // order (Phase 1) — never shown as a request, never re-opened for matching.
     origin: text('origin', { enum: ['request', 'deal'] }).notNull().default('request'),
+    // One combined order from several farmers (docs/specs/groups.md). Null = an ordinary request.
+    // Set: the buyer is charged only on confirming parts that add up to at least this.
+    combinedMinKg: doublePrecision('combined_min_kg'),
+    combinedReadyAt: bigint('combined_ready_at', { mode: 'number' }), // the buyer was told the minimum is reached
+    combinedConfirmedAt: bigint('combined_confirmed_at', { mode: 'number' }),
     createdAt: createdAt(),
   },
   (t) => [index('demands_buyer_idx').on(t.buyerId), index('demands_commodity_status_idx').on(t.commodityId, t.status)],
@@ -821,6 +826,8 @@ export const offers = f2m.table(
       .notNull()
       .references(() => farmers.id),
     demandId: text('demand_id').references(() => demands.id), // set when it started from a buyer request
+    // The group that put this listing forward for a combined order. The offer stays the farmer's own.
+    organisationId: text('organisation_id').references(() => organisations.id),
     status: text('status', { enum: OFFER_STATUSES }).notNull().default('open'),
     turn: text('turn', { enum: ['buyer', 'farmer'] }), // who must act; null once closed
     units: doublePrecision('units').notNull(), // in the listing's unit
@@ -853,13 +860,69 @@ export const offerEvents = f2m.table(
       .notNull()
       .references(() => offers.id),
     by: text('by', { enum: ['buyer', 'farmer', 'system'] }).notNull(),
-    action: text('action', { enum: ['bid', 'counter', 'accept', 'reject', 'withdraw', 'expire'] }).notNull(),
+    // 'agree': a farmer's yes to be part of a combined order. Not a sale yet.
+    action: text('action', { enum: ['bid', 'counter', 'agree', 'accept', 'reject', 'withdraw', 'expire'] }).notNull(),
     units: doublePrecision('units'),
     pricePerUnit: bigint('price_per_unit', { mode: 'number' }),
     channel: text('channel', { enum: ['web', 'ussd', 'ivr', 'system'] }).notNull(),
     createdAt: createdAt(),
   },
   (t) => [index('offer_events_offer_idx').on(t.offerId)],
+);
+
+/**
+ * Farmer groups, cooperatives and agents acting for farmers (docs/specs/groups.md).
+ * A group owns no produce and is paid nothing: it only knows who joined it, and which
+ * of its members' own offers it put forward. An aggregator who buys is a buyer, not this.
+ */
+export const ORGANISATION_KINDS = ['cooperative', 'farmer_group', 'association', 'agent'] as const;
+export const organisations = f2m.table(
+  'organisations',
+  {
+    id: id(),
+    name: text('name').notNull(),
+    kind: text('kind', { enum: ORGANISATION_KINDS }).notNull(),
+    regionCode: text('region_code')
+      .notNull()
+      .references(() => regions.code),
+    community: text('community'),
+    /** Who is authorised to act for the group: one farmer login, the person who created it. */
+    representativeFarmerId: text('representative_farmer_id')
+      .notNull()
+      .references(() => farmers.id),
+    verifiedAt: bigint('verified_at', { mode: 'number' }),
+    verifiedBy: text('verified_by'),
+    closedAt: bigint('closed_at', { mode: 'number' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('organisations_representative_idx').on(t.representativeFarmerId)],
+);
+
+/** One row per invitation, so what a farmer agreed to, and when, is kept. */
+export const MEMBERSHIP_STATUSES = ['invited', 'active', 'declined', 'left', 'removed'] as const;
+export const organisationMembers = f2m.table(
+  'organisation_members',
+  {
+    id: id(),
+    organisationId: text('organisation_id')
+      .notNull()
+      .references(() => organisations.id),
+    farmerId: text('farmer_id')
+      .notNull()
+      .references(() => farmers.id),
+    status: text('status', { enum: MEMBERSHIP_STATUSES }).notNull().default('invited'),
+    invitedAt: bigint('invited_at', { mode: 'number' }).notNull(),
+    answeredAt: bigint('answered_at', { mode: 'number' }), // the farmer's own yes or no
+    answerChannel: text('answer_channel', { enum: ['web', 'ussd'] }),
+    endedAt: bigint('ended_at', { mode: 'number' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('organisation_members_farmer_idx').on(t.farmerId),
+    uniqueIndex('organisation_members_open_idx')
+      .on(t.organisationId, t.farmerId)
+      .where(sql`status in ('invited', 'active')`),
+  ],
 );
 
 export const ussdSessions = f2m.table('ussd_sessions', {
@@ -902,6 +965,8 @@ export type Driver = typeof drivers.$inferSelect;
 export type DeliveryJob = typeof deliveryJobs.$inferSelect;
 export type DeliveryJobOffer = typeof deliveryJobOffers.$inferSelect;
 export type Offer = typeof offers.$inferSelect;
+export type Organisation = typeof organisations.$inferSelect;
+export type OrganisationMember = typeof organisationMembers.$inferSelect;
 export type OfferEvent = typeof offerEvents.$inferSelect;
 
 /**

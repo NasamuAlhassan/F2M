@@ -6,7 +6,7 @@ import { AppIcon, CropMark, cropAccent, Glyph } from '../components/engrave';
 import { LangSwitch } from '../components/LangSwitch';
 import { OfflineBar } from '../components/OfflineBar';
 import { SkipLink } from '../components/SkipLink';
-import { btnGhostCls, btnTintedCls, BusyLabel, Card, EmptyState, errorText, GradeBadge, PageHeader, Skeleton, toast } from '../components/ui';
+import { btnGhostCls, btnTintedCls, BusyLabel, Card, EmptyState, errorText, GradeBadge, gradeNote, PageHeader, Skeleton, toast } from '../components/ui';
 import { usePublicConfig } from '../components/publicConfig';
 import { useT } from '../lib/i18n';
 import { useScrolled } from '../lib/useScrolled';
@@ -252,6 +252,7 @@ export function PublicTracePage() {
                     </span>
                   )}
                 </div>
+                {shownGrade && <p className="mt-3 text-footnote text-[var(--label-secondary)]">{gradeNote(t)}</p>}
 
                 <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-[var(--separator)] pt-4">
                   {units !== null && (

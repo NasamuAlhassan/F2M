@@ -23,6 +23,7 @@ import {
   isLocaleReviewed,
   t,
   tDraft,
+  verificationMap,
 } from '@ftm/core';
 import { desc, eq, gt, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -116,6 +117,7 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
               quantityKg: c.quantityKg,
               bestPricePerKg: terms[bestBand(terms)] ?? 0,
               holdAmount: c.holdAmount,
+              farmerId: c.farmerId,
               farmerName: farmer?.name ?? null,
               lotCode: lot?.lotCode ?? null,
               distanceKm: breakdown?.distanceKm ?? null,
@@ -125,7 +127,10 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
           }));
 
     const offers = await Promise.all((await listOffersForBuyer(buyerId, 'open')).map((o) => describeOffer(o)));
-    return { lots, demands, matches, offers, simulateEnabled: config.PAYMENT_PROVIDER === 'mock' && config.simulatorEnabled };
+    // So the buyer's list can say who has not been verified yet, as the market does.
+    const standing = await verificationMap('farmer', matches.map((m) => m.farmerId));
+    const marked = matches.map(({ farmerId, ...m }) => ({ ...m, farmerVerification: standing.get(farmerId) ?? null }));
+    return { lots, demands, matches: marked, offers, simulateEnabled: config.PAYMENT_PROVIDER === 'mock' && config.simulatorEnabled };
   });
 
   // The Voice & SMS simulation: render the exact alert templates for a match
@@ -221,7 +226,7 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
       const offer = await getOffer(offerId);
       if (offer.buyerId !== req.user.sub) throw new DomainError('Not your offer', 'FORBIDDEN', 403);
       const { contract } = await acceptOfferThread(offerId, 'farmer', offer.farmerId, 'system');
-      return { contract: { id: contract.id, state: contract.state } };
+      return { contract: contract && { id: contract.id, state: contract.state } };
     }
     if (!contractId) throw new DomainError('Say which offer to accept', 'VALIDATION', 400);
     const contract = await getContract(contractId);

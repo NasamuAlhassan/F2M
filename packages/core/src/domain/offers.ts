@@ -10,6 +10,7 @@ import {
   matches,
   offerEvents,
   offers,
+  organisations,
   units,
   type Demand,
   type Lot,
@@ -18,9 +19,10 @@ import {
 } from '../db/schema';
 import { t } from '../i18n';
 import { queueBuyerNotification } from './buyerNotifications';
+import { noteIfCombinedReady } from './combined';
 import { DomainError, notFound } from './errors';
 import { haversineKm, resolvePoint } from './geo';
-import { farmerStats, scoreLotForDemand } from './matching';
+import { clockCompatible, farmerStats, gradeAccepted, scoreLotForDemand } from './matching';
 import { queueSms } from './notifications';
 import { publishLive } from './events';
 import { observePrice } from './priceIntel';
@@ -45,6 +47,8 @@ export type Channel = 'web' | 'ussd' | 'ivr' | 'system';
 const HOUR_MS = 60 * 60 * 1000;
 /** A proposal waiting this long on the farmer gets one reminder SMS. */
 export const OFFER_REMINDER_AFTER_MS = 3 * HOUR_MS;
+/** How long a farmer's yes to a combined order waits for the rest of it (never past the delivery window). */
+export const COMBINED_YES_MS = 72 * HOUR_MS;
 
 // ── reading ────────────────────────────────────────────────────────────────
 
@@ -114,6 +118,10 @@ export interface OfferView {
   buyer: { id: string; name: string; company: string | null };
   farmer: { id: string; name: string; regionName: string };
   requestId: string | null;
+  /** Set when this is one part of a combined order: it becomes a sale only when the buyer confirms the whole. */
+  combined: { minKg: number; confirmed: boolean } | null;
+  /** The group that put this listing forward, if one did. */
+  group: { id: string; name: string; kind: string; verified: boolean } | null;
   current: { units: number; pricePerUnit: number; total: number; by: Party; at: number };
   expiresAt: number | null;
   contractId: string | null;
@@ -179,6 +187,8 @@ export async function describeOffer(offer: Offer, opts: { photoUrl?: (lotId: str
       regionName: farmer ? t('en', getRegion(farmer.regionCode).nameKey) : '',
     },
     requestId: offer.demandId,
+    combined: await combinedOf(offer).then((d) => (d ? { minKg: d.combinedMinKg!, confirmed: d.combinedConfirmedAt !== null } : null)),
+    group: await groupOf(offer.organisationId),
     current: {
       units: offer.units,
       pricePerUnit: offer.pricePerUnit,
@@ -191,6 +201,44 @@ export async function describeOffer(offer: Offer, opts: { photoUrl?: (lotId: str
     history,
     createdAt: offer.createdAt,
   };
+}
+
+// ── combined orders (docs/specs/groups.md) ────────────────────────────────
+
+/** The request behind this thread when it asks for one combined order, else null. */
+export async function combinedOf(offer: Pick<Offer, 'demandId'>): Promise<Demand | null> {
+  if (!offer.demandId) return null;
+  const demand = (await db.select().from(demands).where(eq(demands.id, offer.demandId)))[0];
+  return demand && demand.combinedMinKg !== null ? demand : null;
+}
+
+export async function groupOf(organisationId: string | null): Promise<OfferView['group']> {
+  if (!organisationId) return null;
+  const org = (await db.select().from(organisations).where(eq(organisations.id, organisationId)))[0];
+  return org ? { id: org.id, name: org.name, kind: org.kind, verified: org.verifiedAt !== null } : null;
+}
+
+function combinedYesUntil(demand: Demand, lot: Lot, now: number): number {
+  return Math.min(demand.windowEnd, now + Math.max(proposalTtlMs(lot), COMBINED_YES_MS));
+}
+
+/** No yes is taken for an order that can no longer be confirmed. */
+function assertStillWanted(demand: Demand): void {
+  if (demand.status === 'cancelled' || demand.status === 'expired' || demand.windowEnd <= Date.now()) {
+    throw new DomainError('The buyer has closed this request', 'OFFER_CLOSED', 409);
+  }
+}
+
+/**
+ * A farmer's yes to a combined order must be given knowing that is what it is. A yes
+ * (or a counter, which is a yes at another price) by IVR is taken only from a call that
+ * has said so (`toldCombined`); otherwise the farmer is texted where to answer.
+ */
+async function assertToldCombined(offer: Offer, channel: Channel, toldCombined: boolean): Promise<void> {
+  if (channel !== 'ivr' || toldCombined) return;
+  await notifyFarmerSms(offer, 'sms.combinedUseUssd');
+  // The one code the voice flows already treat as "not here, not now".
+  throw new DomainError('Answer a combined order by dialling the short code', 'NOT_YOUR_TURN', 409);
 }
 
 // ── validation helpers ────────────────────────────────────────────────────
@@ -253,7 +301,8 @@ async function releaseHeldDemand(offer: Offer): Promise<void> {
   const freed = sql`least(${demands.quantityKg}, ${demands.remainingKg} + ${offer.heldDemandKg})`;
   (await db.update(demands)
         .set({ remainingKg: freed, status: sql`case when ${freed} >= ${demands.quantityKg} then 'open' else 'partially_matched' end` })
-        .where(and(eq(demands.id, offer.demandId), notInArray(demands.status, ['expired', 'cancelled']))));
+        // A confirmed combined order is closed: nothing reopens it.
+        .where(and(eq(demands.id, offer.demandId), notInArray(demands.status, ['expired', 'cancelled']), isNull(demands.combinedConfirmedAt))));
 }
 
 /**
@@ -292,12 +341,15 @@ async function notifyFarmerTurn(offer: Offer, templateKey: 'sms.bidReceived' | '
   const buyer = (await db.select().from(buyers).where(eq(buyers.id, offer.buyerId)))[0];
   if (!farmer || !lot) return;
   const commodity = getCommodityById(lot.commodityId);
+  const combined = await combinedOf(offer);
+  const group = await groupOf(offer.organisationId);
   await queueSms({
         phone: farmer.phone,
         locale: farmer.locale,
-        templateKey,
+        templateKey: combined && templateKey === 'sms.bidReceived' ? (group ? 'sms.groupAsk' : 'sms.combinedAsk') : templateKey,
         params: {
           buyer: buyer?.company ?? buyer?.name ?? 'A buyer',
+          group: group?.name ?? '',
           ...await sayUnits(farmer.locale, offer, lot),
           commodity: t(farmer.locale, commodity.nameKey),
           price: formatGhs(offer.pricePerUnit),
@@ -306,7 +358,8 @@ async function notifyFarmerTurn(offer: Offer, templateKey: 'sms.bidReceived' | '
         },
         lotId: lot.id,
       });
-  await queueVoiceCall({ phone: farmer.phone, locale: farmer.locale, flow: 'bid', offerId: offer.id });
+  // No automatic call for a combined part; a farmer who calls in can answer it.
+  if (!combined) await queueVoiceCall({ phone: farmer.phone, locale: farmer.locale, flow: 'bid', offerId: offer.id });
 }
 
 async function notifyBuyer(offer: Offer, templateKey: string, extra: Record<string, string | number> = {}): Promise<void> {
@@ -330,7 +383,7 @@ async function notifyBuyer(offer: Offer, templateKey: string, extra: Record<stri
       });
 }
 
-async function notifyFarmerSms(offer: Offer, templateKey: string): Promise<void> {
+export async function notifyFarmerSms(offer: Offer, templateKey: string, extra: Record<string, string> = {}): Promise<void> {
   const farmer = (await db.select().from(farmers).where(eq(farmers.id, offer.farmerId)))[0];
   const lot = (await db.select().from(lots).where(eq(lots.id, offer.lotId)))[0];
   const buyer = (await db.select().from(buyers).where(eq(buyers.id, offer.buyerId)))[0];
@@ -347,6 +400,7 @@ async function notifyFarmerSms(offer: Offer, templateKey: string): Promise<void>
           price: formatGhs(offer.pricePerUnit),
           total: formatGhs(Math.round(offer.units * offer.pricePerUnit)),
           code: config.USSD_SHORTCODE,
+          ...extra,
         },
         lotId: lot.id,
         contractId: offer.contractId ?? undefined,
@@ -415,6 +469,11 @@ export async function offerOnRequest(input: RequestOfferInput): Promise<Offer> {
   }
   if (demand.commodityId !== lot.commodityId) throw new DomainError('That listing is a different crop from the request', 'WRONG_CROP');
   await assertProposal(lot, input.units, input.pricePerUnit);
+  const combined = demand.combinedMinKg !== null;
+  // Parts of one order go to one buyer together, so each must meet what was asked.
+  if (combined && !(gradeAccepted(lot, demand) && clockCompatible(lot, demand, getCommodityById(lot.commodityId).clock))) {
+    throw new DomainError('That listing does not meet the grade or date this order asks for', 'DOES_NOT_FIT', 409);
+  }
   const kg = input.units * (await lotUnit(lot)).kgPerUnit;
   if (kg > demand.remainingKg + 1e-9) {
     throw new DomainError(`The buyer needs only ${Math.floor(demand.remainingKg)}kg more`, 'MORE_THAN_NEEDED', 409);
@@ -440,14 +499,19 @@ export async function offerOnRequest(input: RequestOfferInput): Promise<Offer> {
                     pricePerUnit: input.pricePerUnit,
                     proposedBy: 'farmer',
                     proposedAt: now,
-                    expiresAt: now + proposalTtlMs(lot),
+                    expiresAt: combined ? combinedYesUntil(demand, lot, now) : now + proposalTtlMs(lot),
                     heldDemandKg: kg,
                   })
                   .returning())[0]!;
       return row;
     });
   await record(offer.id, 'farmer', 'bid', input.channel ?? 'web', input.units, input.pricePerUnit);
-  await notifyBuyer(offer, 'notif.farmerOffered');
+  if (combined) {
+    await notifyFarmerSms(offer, 'sms.combinedAgreed');
+    await noteIfCombinedReady(demand.id);
+  } else {
+    await notifyBuyer(offer, 'notif.farmerOffered');
+  }
   return offer;
 }
 
@@ -456,7 +520,7 @@ export async function offerOnRequest(input: RequestOfferInput): Promise<Offer> {
  * request that fits a listing becomes a buyer bid at the request's price for
  * the listing's declared grade, holding that many kg of the request.
  */
-export async function engineBid(args: { demandId: string; lot: Lot; units: number; pricePerUnit: number }): Promise<Offer> {
+export async function engineBid(args: { demandId: string; lot: Lot; units: number; pricePerUnit: number; organisationId?: string }): Promise<Offer> {
   const { lot } = args;
   const demand = (await db.select().from(demands).where(eq(demands.id, args.demandId)))[0]!;
   const kg = args.units * (await lotUnit(lot)).kgPerUnit;
@@ -471,6 +535,7 @@ export async function engineBid(args: { demandId: string; lot: Lot; units: numbe
                     buyerId: demand.buyerId,
                     farmerId: lot.farmerId,
                     demandId: demand.id,
+                    organisationId: args.organisationId ?? null,
                     turn: 'farmer',
                     units: args.units,
                     pricePerUnit: args.pricePerUnit,
@@ -520,9 +585,16 @@ export async function counterOffer(
   actorId: string,
   input: { units?: number; pricePerUnit: number },
   channel: Channel = 'web',
+  opts: { toldCombined?: boolean } = {},
 ): Promise<Offer> {
   const offer = await loadForMove(offerId, party, actorId);
   assertTurn(offer, party);
+  const combined = await combinedOf(offer);
+  const farmerInCombined = combined !== null && party === 'farmer';
+  if (farmerInCombined) {
+    assertStillWanted(combined);
+    await assertToldCombined(offer, channel, opts.toldCombined ?? false);
+  }
   const lot = (await db.select().from(lots).where(eq(lots.id, offer.lotId)))[0]!;
   const unitsNext = input.units ?? offer.units;
   await assertProposal(lot, unitsNext, input.pricePerUnit);
@@ -543,7 +615,7 @@ export async function counterOffer(
         proposedBy: party,
         proposedAt: now,
         turn: next,
-        expiresAt: now + proposalTtlMs(lot),
+        expiresAt: farmerInCombined ? combinedYesUntil(combined, lot, now) : now + proposalTtlMs(lot),
         reminderSentAt: null,
         updatedAt: now,
       })
@@ -555,7 +627,38 @@ export async function counterOffer(
   await record(offer.id, party, 'counter', channel, unitsNext, input.pricePerUnit);
   if (next === 'farmer') await notifyFarmerTurn(updated, 'sms.counterReceived');
   else await notifyBuyer(updated, 'notif.farmerCountered');
+  if (farmerInCombined) {
+    await notifyFarmerSms(updated, 'sms.combinedAgreed');
+    await noteIfCombinedReady(combined.id);
+  }
   return updated;
+}
+
+/**
+ * A farmer's yes to be part of a combined order, on the terms in front of them.
+ * Nothing is sold and nothing is charged: the thread now waits on the buyer, who
+ * confirms all the parts together (domain/combined.ts).
+ */
+export async function agreeCombinedPart(offerId: string, farmerId: string, channel: Channel = 'web', opts: { toldCombined?: boolean } = {}): Promise<Offer> {
+  const offer = await loadForMove(offerId, 'farmer', farmerId);
+  assertTurn(offer, 'farmer');
+  const demand = await combinedOf(offer);
+  if (!demand) throw new DomainError('This offer is not part of a combined order', 'NOT_COMBINED', 409);
+  assertStillWanted(demand);
+  await assertToldCombined(offer, channel, opts.toldCombined ?? false);
+  const lot = (await db.select().from(lots).where(eq(lots.id, offer.lotId)))[0]!;
+  await assertProposal(lot, offer.units, offer.pricePerUnit);
+  const now = Date.now();
+  const agreed = (await db
+      .update(offers)
+      .set({ turn: 'buyer', proposedBy: 'farmer', proposedAt: now, expiresAt: combinedYesUntil(demand, lot, now), reminderSentAt: null, updatedAt: now })
+      .where(and(eq(offers.id, offer.id), eq(offers.status, 'open'), eq(offers.turn, 'farmer')))
+      .returning())[0];
+  if (!agreed) throw justChanged();
+  await record(offer.id, 'farmer', 'agree', channel, offer.units, offer.pricePerUnit);
+  await notifyFarmerSms(agreed, 'sms.combinedAgreed');
+  await noteIfCombinedReady(demand.id);
+  return agreed;
 }
 
 /**
@@ -619,10 +722,20 @@ async function expireOffer(offer: Offer): Promise<Offer> {
  * creates the order (demand → match → contract in ACCEPTED, exact agreed
  * total), takes the units off the listing and closes the thread. The caller
  * then starts the payment hold (acceptOfferThread in paymentFlow does both).
+ * A part of a combined order is accepted only with the others (confirmCombinedOrder).
  */
-export async function acceptProposal(offerId: string, party: Party, actorId: string, channel: Channel = 'web'): Promise<{ offer: Offer; contractId: string }> {
+export async function acceptProposal(
+  offerId: string,
+  party: Party,
+  actorId: string,
+  channel: Channel = 'web',
+  opts: { withWholeOrder?: boolean } = {},
+): Promise<{ offer: Offer; contractId: string }> {
   const offer = await loadForMove(offerId, party, actorId);
   assertTurn(offer, party);
+  if (!opts.withWholeOrder && (await combinedOf(offer))) {
+    throw new DomainError('This is part of a combined order: it is confirmed with the other parts, not on its own', 'COMBINED_ORDER', 409);
+  }
   const now = Date.now();
 
   const result = await db.transaction(async (tx) => {
@@ -639,7 +752,7 @@ export async function acceptProposal(offerId: string, party: Party, actorId: str
       const taken = (await tx
               .update(offers)
               .set({ status: 'accepted', turn: null, heldDemandKg: 0, updatedAt: now })
-              .where(and(eq(offers.id, offer.id), eq(offers.status, 'open')))
+              .where(and(eq(offers.id, offer.id), eq(offers.status, 'open'), eq(offers.units, offer.units), eq(offers.pricePerUnit, offer.pricePerUnit)))
               .returning({ id: offers.id }));
       if (taken.length === 0) throw justChanged();
       const lot = (await tx.select().from(lots).where(eq(lots.id, offer.lotId)))[0]!;
@@ -716,10 +829,14 @@ export async function acceptProposal(offerId: string, party: Party, actorId: str
                   })
                   .returning())[0]!;
 
-      const remainingKg = Math.max(0, lot.remainingKg - kg);
-      (await tx.update(lots)
-              .set({ remainingKg, status: remainingKg > 1e-9 ? lot.status : 'contracted' })
-              .where(eq(lots.id, lot.id)));
+      // Taken from what is there now, in one statement: another sale of this listing may have
+      // gone through since it was read above, and two must never sell the same bags.
+      const left = sql`greatest(0, ${lots.remainingKg} - ${kg}::double precision)`;
+      const reduced = (await tx.update(lots)
+              .set({ remainingKg: left, status: sql`case when ${left} > 1e-9 then ${lots.status} else 'contracted' end` })
+              .where(and(eq(lots.id, lot.id), inArray(lots.status, ['registered', 'matched']), sql`${lots.remainingKg} >= ${kg - 1e-9}::double precision`))
+              .returning({ remainingKg: lots.remainingKg }))[0];
+      if (!reduced) throw new DomainError('Not enough is left on this listing now', 'NOT_ENOUGH_LEFT', 409);
       (await tx.update(offers).set({ contractId: contract.id }).where(eq(offers.id, offer.id)));
       await appendLotEvent(tx, {
               lotId: lot.id,
@@ -728,7 +845,7 @@ export async function acceptProposal(offerId: string, party: Party, actorId: str
               actorId,
               payload: { contractId: contract.id, offerId: offer.id, allocatedKg: kg, units: offer.units },
             });
-      return { contractId: contract.id, soldOut: remainingKg <= 1e-9 };
+      return { contractId: contract.id, soldOut: reduced.remainingKg <= 1e-9 };
     });
 
   await record(offer.id, party, 'accept', channel, offer.units, offer.pricePerUnit);
@@ -737,7 +854,8 @@ export async function acceptProposal(offerId: string, party: Party, actorId: str
   await notifyBuyer(closed, 'notif.dealAgreed');
   // Nothing left to sell: the other bids end now, not hours later on their own
   // clock, so those buyers can look elsewhere and any request kg they held free up.
-  if (result.soldOut) await closeOffersForLot(offer.lotId, 'withdrawn');
+  // A combined order does this once all its parts are committed (domain/combined.ts).
+  if (result.soldOut && !opts.withWholeOrder) await closeOffersForLot(offer.lotId, 'withdrawn');
   return { offer: closed, contractId: result.contractId };
 }
 
@@ -815,6 +933,16 @@ export async function withdrawDemand(demandId: string, buyerId: string): Promise
   for (const offer of ended) await notifyFarmerSms(offer, 'sms.offerEnded');
   publishLive({ topic: 'demands', audience: [`buyer:${buyerId}`, 'role:farmer'] });
   return closed;
+}
+
+/** A combined order has been confirmed: the parts the buyer did not take are over. */
+export async function closeUnconfirmedParts(demandId: string): Promise<void> {
+  for (const offer of await db.select().from(offers).where(and(eq(offers.demandId, demandId), eq(offers.status, 'open')))) {
+    const closed = await close(offer, 'withdrawn');
+    if (!closed) continue;
+    await record(offer.id, 'buyer', 'withdraw', 'web');
+    await notifyFarmerSms(closed, 'sms.offerEnded');
+  }
 }
 
 /** Open threads on a listing that is leaving the market are closed with it. */

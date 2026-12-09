@@ -30,10 +30,12 @@ import {
 } from '../db/schema';
 import { DomainError, notFound } from './errors';
 import { withdrawLot } from './lots';
+import { endGroupsFor, groupRecordsFor } from './groups';
 import { jobEscrowBalance } from './ledger';
 import { owedRefunds } from './paymentFlow';
 import { rejectOffer, withdrawDemand, withdrawOffer } from './offers';
 import type { SubjectKind } from './verification';
+import { getMediaStore } from '../storage';
 
 /**
  * Consent, a copy of your data, and deletion (concept doc: data protection).
@@ -47,15 +49,16 @@ import type { SubjectKind } from './verification';
  * and Ghana's Data Protection Act, 2012 (Act 843) also has registration duties that
  * are the owner's to meet.
  */
-export const PRIVACY_VERSION = '2026-12.3';
+export const PRIVACY_VERSION = '2026-12.4';
 
 export const PRIVACY_NOTICE: string[] = [
   'Farm to Market keeps your name, phone number, region and mobile-money number, and what you list, buy, carry and are paid.',
   'It uses them to match and complete sales, to send you messages about them, and to settle problems.',
-  'People you trade with see your name and, once a sale is paid for, your phone number. F2M staff see what they need to help you, and an inspector sent to check produce sees the names, phone numbers and pickup place.',
+  'People you trade with see your name and, once a sale is paid for, your phone number. If you list produce by phone call or by dialling the short code, signed-in buyers can see your number before that, so they can call you. F2M staff see what they need to help you, and an inspector sent to check produce sees the names, phone numbers and pickup place.',
+  'If you join a farmer group, the person who runs it sees your phone number and name, your listings, and what you sell through the group and are paid for it.',
   'A driver can share their location during a delivery, and on the driver page sharing starts when the produce is loaded. The driver can turn it off, and the buyer and farmer are then told it is off. F2M keeps only the latest position. The buyer and farmer of that delivery, and F2M staff, can see it on a map. It is deleted when the driver arrives, gives up the job or turns sharing off, or after six hours with no update.',
   'The map comes from OpenFreeMap (using OpenStreetMap data), so OpenFreeMap learns which area you are looking at and your internet address.',
-  'Photos of produce may be graded by an AI service, and voice notes may be turned into text by a speech service.',
+  'Photos of produce may be graded by an AI service. What you say on a call may be recorded, and turned into text and translated by services on computers outside Ghana.',
   'You can ask for a copy of your data, or ask for your account to be deleted. Records of sales and money, including the mobile-money numbers payments went to, are kept after deletion.',
   'F2M never asks for your mobile-money PIN.',
 ];
@@ -109,6 +112,7 @@ export async function exportData(s: Subject) {
     profile: mine,
     consents: await db.select().from(consents).where(and(eq(consents.subjectKind, s.kind), eq(consents.subjectId, s.id))),
     listings: s.kind === 'farmer' ? await db.select().from(lots).where(eq(lots.farmerId, s.id)) : [],
+    groups: s.kind === 'farmer' ? await groupRecordsFor(s.id) : [],
     requests: s.kind === 'buyer' ? await db.select().from(demands).where(eq(demands.buyerId, s.id)) : [],
     orders: myContracts.map((c) => ({ id: c.id, state: c.state, quantityKg: c.quantityKg, agreedTotal: c.agreedTotal, platformFee: s.kind === 'buyer' ? c.platformFee : undefined, createdAt: c.createdAt })),
     deliveries: myJobs.map((j) => ({ id: j.id, jobCode: j.jobCode, state: j.state, fee: j.quoteAmount, sharedLocation: j.driverSeenAt ? { lat: j.driverLat, lng: j.driverLng, at: j.driverSeenAt } : null })),
@@ -235,11 +239,16 @@ export async function completeDeletion(requestId: string, reviewer: string): Pro
   if (s.kind === 'farmer') {
     const live = await db.select({ id: lots.id }).from(lots).where(and(eq(lots.farmerId, s.id), inArray(lots.status, ['registered', 'matched'])));
     for (const l of live) await withdrawLot(l.id, s.id);
+    await endGroupsFor(s.id);
   }
   if (s.kind === 'buyer') {
     const live = await db.select({ id: demands.id }).from(demands).where(and(eq(demands.buyerId, s.id), inArray(demands.status, ['open', 'partially_matched'])));
     for (const d of live) await withdrawDemand(d.id, s.id);
   }
+
+  const recordings = phone
+    ? (await db.select({ audioRef: voiceListings.audioRef }).from(voiceListings).where(eq(voiceListings.phone, phone))).map((r) => r.audioRef)
+    : [];
 
   await db.transaction(async (tx) => {
     const taken = await tx
@@ -295,4 +304,11 @@ export async function completeDeletion(requestId: string, reviewer: string): Pro
       await tx.update(voiceListings).set({ phone: gone, audioRef: null, transcript: null, translatedText: null, parsed: null }).where(eq(voiceListings.phone, phone));
     }
   });
+
+  // The recordings F2M itself holds (a carrier keeps its own). After the records are gone: a file
+  // that will not delete must not leave the account half removed.
+  for (const ref of recordings) {
+    const key = /recordings\/[\w-]+\.(wav|webm)$/.exec(ref ?? '')?.[0];
+    if (key) await getMediaStore().remove(key).catch((err) => console.error(`[privacy] recording ${key} not removed:`, err));
+  }
 }

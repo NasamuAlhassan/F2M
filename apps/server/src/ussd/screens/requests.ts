@@ -188,6 +188,7 @@ export const requestConfirm: UssdScreen = {
           total: formatGhs(units * price),
         },
       },
+      ...(d.combinedMinKg !== null ? [{ key: 'ussd.offer.combinedNote' }] : []),
       { key: 'ussd.common.confirm' },
       { key: 'ussd.common.cancel' },
     ];
@@ -203,6 +204,7 @@ export const requestConfirm: UssdScreen = {
           pricePerUnit: Number(ctx.data.requestPrice),
           channel: 'ussd',
         });
+    if ((await getDemand(offer.demandId!)).combinedMinKg !== null) return { end: [{ key: 'ussd.offer.combinedAgreed' }] };
     const buyer = await getBuyerById(offer.buyerId);
     return { end: [{ key: 'ussd.offer.counterSent', params: { buyer: buyer?.company ?? buyer?.name ?? '' } }] };
   },

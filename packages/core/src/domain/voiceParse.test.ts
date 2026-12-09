@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findCommodity, parseCounterAnswer, parseCountAnswer, parseListingDraft, parsePriceAnswer } from './voiceParse';
+import { findCommodity, findPlace, parseCounterAnswer, parseCountAnswer, parseListingDraft, parsePriceAnswer } from './voiceParse';
 
 /** Phase 2: reading a farmer's sentence into listing fields, leaving out what wasn't clearly said. */
 describe('parseListingDraft', () => {
@@ -66,5 +66,40 @@ describe('single answers', () => {
   it('a counter-offer: quantity and price, or a price alone', () => {
     expect(parseCounterAnswer('I can sell the 10 bags, but I want 2,100 cedis per bag', 'RICE')).toEqual({ units: 10, pricePerUnit: 210000 });
     expect(parseCounterAnswer('2100', 'RICE')).toEqual({ pricePerUnit: 210000 });
+  });
+});
+
+describe('the place named in a sentence', () => {
+  it('takes the town as the farmer said it', () => {
+    expect(findPlace('I have 50 bags of maize in Garu, 250 cedis each')).toBe('Garu');
+    expect(findPlace('The maize is in Garu.')).toBe('Garu');
+    expect(findPlace('ten bags of maize at pusiga')).toBe('pusiga');
+    expect(findPlace('my maize is in my village Tilli, near the river')).toBe('Tilli');
+    expect(findPlace('I have maize in the village of Bolga Zuarungu')).toBe('Bolga Zuarungu');
+    expect(findPlace('rice from Garu in the Upper East region')).toBe('Garu');
+  });
+
+  it('keeps the spelling of the farmer’s own language, and takes nothing the farmer did not say', () => {
+    expect(findPlace('I have maize in Garu', 'M mɔri kawɛ Garu')).toBe('Garu');
+    expect(findPlace('I have maize in Garu', 'M mɔri kawɛ')).toBeUndefined();
+  });
+
+  it('does not mistake a time, a price, a container or a state for a place', () => {
+    for (const said of [
+      'I have 50 bags of maize, ready in two weeks',
+      'harvested in the morning, selling at 250 cedis',
+      'ten bags of maize in good condition',
+      'maize in jute sacks',
+      'I have maize in my store at home',
+      'it is ready from tomorrow',
+      'I am interested in selling maize at once',
+      'I harvested in December',
+    ]) {
+      expect(findPlace(said), said).toBeUndefined();
+    }
+  });
+
+  it('asks rather than choose between two places', () => {
+    expect(findPlace('maize in Garu and rice in Pusiga')).toBeUndefined();
   });
 });

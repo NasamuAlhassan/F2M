@@ -16,6 +16,7 @@ import { accountRoutes } from './routes/api/account';
 import { aiRoutes } from './routes/api/ai';
 import { alertRoutes } from './routes/api/alerts';
 import { demandRoutes } from './routes/api/demands';
+import { groupRoutes } from './routes/api/groups';
 import { lotRoutes } from './routes/api/lots';
 import { contractRoutes } from './routes/api/contracts';
 import { dealRoutes } from './routes/api/deals';
@@ -221,6 +222,7 @@ export async function buildServer(opts: { logger?: boolean } = {}): Promise<Fast
   await app.register(registryRoutes, { prefix: '/api' });
   await app.register(lotRoutes, { prefix: '/api' });
   await app.register(demandRoutes, { prefix: '/api' });
+  await app.register(groupRoutes, { prefix: '/api' });
   await app.register(contractRoutes, { prefix: '/api' });
   await app.register(dealRoutes, { prefix: '/api' });
   await app.register(logisticsRoutes, { prefix: '/api' });

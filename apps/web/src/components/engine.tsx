@@ -1,13 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, cropWord, dateTime, ghs, sellerName } from '../api';
+import { api, cropWord, dateTime, ghs, sellerName, type Verification } from '../api';
 import { useT, type Translate } from '../lib/i18n';
 import { formatMsisdn } from '../lib/phone';
 import { Glyph } from './engrave';
 import { MoneyState, type MoneyStateKind } from './MoneyState';
 import { SheetFrame } from './Sheets';
 import { btnGhostCls, btnTintedCls, BusyLabel, pillCls, pushNav, Skeleton, StateBadge } from './ui';
+import { VerificationBadge } from './VerificationBadge';
 
 // The matching pieces on the buyer's Orders page: a match arrives as a status
 // card, and a sheet shows what the farmer's phone gets.
@@ -44,6 +45,7 @@ export interface FeedMatch {
   bestPricePerKg: number;
   holdAmount: number;
   farmerName: string | null;
+  farmerVerification?: Verification | null;
   lotCode: string | null;
   distanceKm: number | null;
   logisticsEstimate: number | null;
@@ -181,6 +183,7 @@ export function MatchBanner({
                 {t('web.engine.qtyCrop', '{kg} kg {crop}', { kg: match.quantityKg, crop: cropWord(match.commodityName, code) })}
               </h2>
               <p className="text-subhead text-[var(--label-secondary)]">{t('web.engine.from', 'from {farmer}', { farmer })}</p>
+              <VerificationBadge verification={match.farmerVerification} showUnverified className="mt-1" />
             </div>
             <StateBadge state={match.state} />
           </div>
@@ -273,6 +276,7 @@ export function MatchRow({
               <> · {t('web.engine.transportLine', 'transport about {price}', { price: ghs(match.logisticsEstimate, code) })}</>
             )}
           </p>
+          <VerificationBadge verification={match.farmerVerification} showUnverified className="mt-1" />
         </div>
         <StateBadge state={match.state} />
       </div>

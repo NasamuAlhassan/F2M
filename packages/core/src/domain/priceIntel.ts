@@ -498,7 +498,8 @@ export async function priceGuidance(input: GuidanceInput): Promise<PriceGuidance
   const params = { low: lowShown, high: highShown, mid: unit ? suggested.perUnit!.mid : suggested.perKg.mid };
 
   if (input.price === undefined || input.price === null) {
-    return { ...base, verdict: 'unknown', deviation: null, suggested, messageKey: 'price.hint.range', params };
+    const messageKey = estimate.confidence === 'reference' ? 'price.hint.sample' : 'price.hint.range';
+    return { ...base, verdict: 'unknown', deviation: null, suggested, messageKey, params };
   }
   if (!Number.isFinite(input.price) || input.price <= 0) {
     throw new DomainError('Enter a price above zero', 'INVALID_PRICE');
@@ -511,6 +512,12 @@ export async function priceGuidance(input: GuidanceInput): Promise<PriceGuidance
   let verdict: Verdict = 'fair';
   if (stretch >= FAR) verdict = above ? 'very_high' : 'very_low';
   else if (stretch >= NEAR) verdict = above ? 'high' : 'low';
+
+  // Made-up sample figures are no ground for calling a price good or bad. The distance from
+  // them is still returned, for the check that catches a slipped zero.
+  if (estimate.confidence === 'reference') {
+    return { ...base, verdict: 'unknown', deviation, suggested, messageKey: 'price.hint.sample', params };
+  }
 
   // Who the warning protects: a seller too high loses the sale, a buyer too low is declined;
   // a seller too low gives money away, a buyer too high overpays.

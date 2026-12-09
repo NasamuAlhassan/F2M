@@ -51,8 +51,8 @@ export type IvrResult =
 
 export interface IvrNode {
   key: string;
-  /** How this step listens. Default: one key press. */
-  input?: IvrInput;
+  /** How this step listens. Default: one key press. A function when it changes during a call. */
+  input?: IvrInput | ((ctx: IvrCtx) => IvrInput);
   /** Where 0 goes. Without it, 0 reaches onDigits like any key. */
   back?: string;
   /** This step uses 9 itself (a long menu), so 9 is not "hear again" here. */
@@ -71,6 +71,8 @@ export interface IvrFlow {
   entry: string;
   nodes: IvrNode[];
 }
+
+const inputOf = (node: IvrNode, ctx: IvrCtx): IvrInput | undefined => (typeof node.input === 'function' ? node.input(ctx) : node.input);
 
 // One registry for every flow's nodes, so a call can move between them (the
 // listing line's menu hands over to the listing and offer steps).
@@ -201,7 +203,7 @@ export async function handleVoiceAnswer(req: VoiceAnswerRequest): Promise<string
     }
     const gate = await node.guard?.(ctx);
     if (gate) return end(gate, { result: 'gone' });
-    const { xml, pending } = await promptResponse(speak(await node.say(ctx)), call.locale, req.callbackUrl(call.id), node.input);
+    const { xml, pending } = await promptResponse(speak(await node.say(ctx)), call.locale, req.callbackUrl(call.id), inputOf(node, ctx));
     const holds = (ctx.state._holds as number | undefined) ?? 0;
     if (pending && holds < MAX_HOLDS) {
       // The farmer's own voice for this step is still being made: a short
@@ -313,7 +315,7 @@ export async function handleVoiceAnswer(req: VoiceAnswerRequest): Promise<string
   }
   ctx.state._misses = 0;
 
-  const input = node.input ?? 'key';
+  const input = inputOf(node, ctx) ?? 'key';
   const isNumberStep = input === 'number' || input === 'numberOrSpeech';
   if (isNumberStep ? digits === '*' : digits === '9' && !node.ownsNine) return prompt(node);
   if (!isNumberStep && digits === '0' && node.back) return go({ next: node.back });

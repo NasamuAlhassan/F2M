@@ -30,6 +30,7 @@ const createDemandSchema = z.object({
   regionCode: z.string(),
   gpsLat: z.number().optional(),
   gpsLng: z.number().optional(),
+  combinedMinKg: z.number().positive().optional(),
 });
 
 export async function demandRoutes(app: FastifyInstance): Promise<void> {

@@ -82,7 +82,7 @@ export function PriceHint(props: PriceCheckArgs) {
           : { wash: 'bg-[var(--orange-wash)]', mark: 'bg-[var(--orange)]', glyph: 'alert' as const };
 
   const text = `${data.message}${data.trendText ? ` ${data.trendText}.` : ''}${
-    data.estimate?.confidence === 'reference' || data.estimate?.confidence === 'low' ? ` ${t('web.prices.hintThin', 'Based on very little recent data.')}` : ''
+    data.estimate?.confidence === 'low' ? ` ${t('web.prices.hintThin', 'Based on very little recent data.')}` : ''
   }`;
 
   return (

@@ -24,17 +24,18 @@ want to explain what a real phone would see.
 
 ## Before you start (10 minutes ahead)
 
-1. **Wake the language Space.** Open `/phone?as=farmer`, tap **Speak a listing**,
-   and say one short sentence. The first call in each language loads a model and
-   can take a while; after that it answers in a second or two.
+1. **Wake the language Space.** Open `/phone?as=farmer`, tap **Call the voice
+   line**, and answer one question by speaking. The first call in each language loads
+   a model and can take a while; after that it answers in a second or two.
 2. **Use Chrome or Edge**, and allow the microphone when asked.
 3. Sign every web account in once, so nobody types passwords on camera.
 
 ## A full run
 
 1. **Farmer lists** on the basic phone: dial the menu (choose a language, register,
-   then list), or **Speak a listing** in one breath ("I have ten bags of maize,
-   ready next week"). The phone reads the listing back; press **1** to publish.
+   then list), or **Call the voice line**, choose to sell, and say it after the beep
+   ("I have ten bags of maize, ready next week"). The call reads the listing back;
+   press **1** to publish.
 2. **Buyer finds it**: Market on the website, then make an offer. Or post a
    request under Orders and let the matching alert farmers.
 3. **Farmer answers** on the phone: the offer arrives as an SMS and a call in the
