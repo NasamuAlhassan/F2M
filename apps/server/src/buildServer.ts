@@ -9,6 +9,7 @@ import { accountRoleId, config, DomainError, getAccountByAuthUser, verifyAccessT
   getMediaStore,
   type Account,
   inspectorForLogin,
+  reporterForLogin,
 } from '@ftm/core';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
@@ -21,6 +22,8 @@ import { lotRoutes } from './routes/api/lots';
 import { contractRoutes } from './routes/api/contracts';
 import { dealRoutes } from './routes/api/deals';
 import { adminRoutes } from './routes/api/admin';
+import { adminFlagRoutes } from './routes/api/adminFlags';
+import { adminPriceRoutes } from './routes/api/adminPrices';
 import { caseRoutes } from './routes/api/cases';
 import { devRoutes } from './routes/api/dev';
 import { privacyRoutes } from './routes/api/privacy';
@@ -31,6 +34,8 @@ import { marketRoutes } from './routes/api/market';
 import { farmerPortalRoutes } from './routes/api/farmerPortal';
 import { notificationRoutes } from './routes/api/notifications';
 import { offerRoutes } from './routes/api/offers';
+import { outlookRoutes } from './routes/api/outlook';
+import { adviceRoutes } from './routes/api/advice';
 import { priceRoutes } from './routes/api/prices';
 import { streamRoutes } from './routes/api/stream';
 import { publicRoutes } from './routes/api/public';
@@ -172,6 +177,14 @@ export async function buildServer(opts: { logger?: boolean } = {}): Promise<Fast
     if (!inspector) return reply.code(403).send({ error: { code: 'FORBIDDEN', message: 'Inspector login required' } });
     req.inspector = inspector;
   });
+  // Price reporters: a login a reviewer appointed to report market prices. Known by user id, like inspectors.
+  app.decorateRequest('reporter', null as unknown as FastifyRequest['reporter']);
+  app.decorate('authReporter', async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!(await readLogin(req))) return unauthorized(reply, 'Reporter login required');
+    const reporter = await reporterForLogin(req.login.authUserId);
+    if (!reporter) return reply.code(403).send({ error: { code: 'FORBIDDEN', message: 'Reporter login required' } });
+    req.reporter = reporter;
+  });
   app.decorate('authBuyer', roleGuard(['buyer'], 'Buyer login required'));
   app.decorate('authDriver', roleGuard(['driver'], 'Driver login required'));
   app.decorate('authFarmer', roleGuard(['farmer'], 'Farmer login required'));
@@ -231,6 +244,8 @@ export async function buildServer(opts: { logger?: boolean } = {}): Promise<Fast
   await app.register(engineRoutes, { prefix: '/api' });
   await app.register(marketRoutes, { prefix: '/api' });
   await app.register(priceRoutes, { prefix: '/api' });
+  await app.register(outlookRoutes, { prefix: '/api' });
+  await app.register(adviceRoutes, { prefix: '/api' });
   // The live stream needs one long-lived process (docs/HOSTING.md): off on Vercel, where the
   // web polls instead and an open stream would hold a function for minutes per tab.
   if (!process.env.VERCEL) await app.register(streamRoutes, { prefix: '/api' });
@@ -239,6 +254,8 @@ export async function buildServer(opts: { logger?: boolean } = {}): Promise<Fast
   await app.register(farmerPortalRoutes, { prefix: '/api' });
   await app.register(publicRoutes, { prefix: '/api' });
   await app.register(adminRoutes, { prefix: '/api' });
+  await app.register(adminPriceRoutes, { prefix: '/api' });
+  await app.register(adminFlagRoutes, { prefix: '/api' });
   await app.register(caseRoutes, { prefix: '/api' });
   await app.register(privacyRoutes, { prefix: '/api' });
   await app.register(inspectionRoutes, { prefix: '/api' });

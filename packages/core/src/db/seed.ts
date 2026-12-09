@@ -3,7 +3,7 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { RubricDoc, ClockConfig } from '../domain/types';
 import { loadRegistries } from '../domain/registries';
 import { db } from './client';
-import { commodities, marketPrices, priceObservations, regions, rubrics, units, vehicleClasses } from './schema';
+import { commodities, cropCalendar, marketPrices, priceObservations, regions, rubrics, units, vehicleClasses, type CropCalendarKind } from './schema';
 
 // Approximate region centroids — distance fallback when a farmer has no GPS fix.
 const REGION_SEED: Array<{ code: string; lat: number; lng: number }> = [
@@ -831,9 +831,90 @@ export async function seed(opts: { refresh?: boolean } = {}): Promise<void> {
     await vehicles.onConflictDoNothing();
   }
 
+  await seedCropCalendar(commodityId);
+
   // The registries are cached in memory (domain/registries.ts): refresh them from what was just written.
   await loadRegistries();
-  console.log('Seed complete: regions, commodities, units, rubrics, market prices, vehicle rate card.');
+  console.log('Seed complete: regions, commodities, units, rubrics, market prices, vehicle rate card, crop calendar.');
+}
+
+// ── Crop calendar ───────────────────────────────────────────────────────────
+// Curated by hand, never scraped and never guessed: each row is a fact a person read in the source named on it,
+// on the date given (docs/research/intelligence-forecast.md section 2, data-sources.md "Crop calendars",
+// intelligence-advice.md section 2.1). A month the source does not give is null, not filled in. Confirm all with
+// an extension officer. Rows with `snippet` come from a search-engine summary of the page, not the page itself.
+const GIEWS_URL = 'https://www.fao.org/giews/countrybrief/country.jsp?code=GHA';
+const GIEWS_TITLE = 'FAO GIEWS country brief, Ghana, 19 August 2025';
+const HANDBOOK_URL = 'https://poverty-action.org/sites/default/files/Community%20Extension%20Agent%20Maize%20Handbook.pdf';
+const HANDBOOK_TITLE = 'Community Extension Agent Maize Handbook (IPA), northern Ghana, undated';
+
+interface CalendarSeed {
+  zone: 'north' | 'south' | null;
+  commodity: string | null;
+  kind: CropCalendarKind;
+  monthFrom: number | null;
+  monthTo: number | null;
+  sourceTitle: string;
+  sourceUrl: string;
+  readOn: string;
+  note: string;
+}
+
+const CALENDAR_SEED: CalendarSeed[] = [
+  {
+    zone: 'north', commodity: null, kind: 'sowing', monthFrom: 5, monthTo: 7,
+    sourceTitle: GIEWS_TITLE, sourceUrl: GIEWS_URL, readOn: '2026-12-09',
+    note: 'Cereal sowing, May to July. The north has one rainy season.',
+  },
+  {
+    zone: 'south', commodity: 'MAIZE', kind: 'harvest', monthFrom: null, monthTo: 9,
+    sourceTitle: GIEWS_TITLE, sourceUrl: GIEWS_URL, readOn: '2026-12-09',
+    note: 'Main-season (first-season) maize harvest ends in September. The brief gives no start month. The south has two rainy seasons.',
+  },
+  {
+    zone: null, commodity: 'RICE', kind: 'harvest', monthFrom: 9, monthTo: 10,
+    sourceTitle: GIEWS_TITLE, sourceUrl: GIEWS_URL, readOn: '2026-12-09',
+    note: 'Rice harvest expected September to October. The notes do not say which zone.',
+  },
+  {
+    zone: 'north', commodity: 'MAIZE', kind: 'sowing', monthFrom: 5, monthTo: 7,
+    sourceTitle: HANDBOOK_TITLE, sourceUrl: HANDBOOK_URL, readOn: '2026-12-08',
+    note: 'Savanna planting late May to July.',
+  },
+  {
+    zone: 'north', commodity: 'MAIZE', kind: 'harvest', monthFrom: 10, monthTo: 11,
+    sourceTitle: HANDBOOK_TITLE, sourceUrl: HANDBOOK_URL, readOn: '2026-12-08',
+    note: 'Harvest late October to November.',
+  },
+  {
+    zone: 'south', commodity: 'MAIZE', kind: 'harvest', monthFrom: 12, monthTo: null,
+    sourceTitle: GIEWS_TITLE + ' (search-engine snippet, not read in full)', sourceUrl: GIEWS_URL, readOn: '2026-12-09',
+    note: 'Second-season maize is harvested from December. The end month is not given. To confirm.',
+  },
+  {
+    zone: null, commodity: null, kind: 'lean', monthFrom: 6, monthTo: 8,
+    sourceTitle: 'Cadre Harmonise lean season for Ghana, June to August 2025, as quoted by FAO (search-engine snippet, not read in full)', sourceUrl: GIEWS_URL, readOn: '2026-12-09',
+    note: 'Stated for 2025, for the whole country. To confirm.',
+  },
+];
+
+async function seedCropCalendar(commodityId: (code: string) => string): Promise<void> {
+  const have = await db.select().from(cropCalendar);
+  const key = (r: { zone: string | null; commodityId: string | null; kind: string; monthFrom: number | null; monthTo: number | null; sourceUrl: string; sourceTitle: string }) =>
+    [r.zone, r.commodityId, r.kind, r.monthFrom, r.monthTo, r.sourceUrl, r.sourceTitle].join('|');
+  const known = new Set(have.map(key));
+  const fresh = CALENDAR_SEED.map((c) => ({
+    zone: c.zone,
+    commodityId: c.commodity ? commodityId(c.commodity) : null,
+    kind: c.kind,
+    monthFrom: c.monthFrom,
+    monthTo: c.monthTo,
+    sourceTitle: c.sourceTitle,
+    sourceUrl: c.sourceUrl,
+    readOn: c.readOn,
+    note: c.note,
+  })).filter((r) => !known.has(key(r)));
+  if (fresh.length > 0) await db.insert(cropCalendar).values(fresh);
 }
 
 // Reference market prices (GHS/kg → pesewas). Placeholder data clearly marked

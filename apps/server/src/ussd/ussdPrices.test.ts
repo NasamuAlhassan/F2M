@@ -31,7 +31,7 @@ describe('USSD market prices with live data (D-053)', () => {
     const responses = await dial('+233559990077', ['3', '1']); // an unregistered phone browses maize
     const prices = responses[responses.length - 1]!;
     expect(prices).toContain('Latest Maize prices:');
-    expect(prices).toMatch(/Market price \(per kg\): GHS 4\.\d\d/);
+    expect(prices).toMatch(/F2M estimate, \d{4}-\d\d-\d\d: GHS 4\.\d\d\/kg, from \d+ reports\./);
   });
 });
 
@@ -49,15 +49,15 @@ describe('USSD sell flow with price advice (D-053)', () => {
   it('warns before confirming when the price is far off the market', async () => {
     const responses = await dial(PHONE, [...toPrice, '900']); // GHS 900 a bag vs ~GHS 400
     const confirm = responses[responses.length - 1]!;
-    expect(confirm).toContain('Far above the market');
+    expect(confirm).toContain('Far above recent prices');
     expect(confirm).toContain('1. Confirm'); // a warning, not a block: it is still her choice
   });
 
   it('stays quiet for a sensible price', async () => {
     const responses = await dial(PHONE, [...toPrice, '410']);
     const confirm = responses[responses.length - 1]!;
-    expect(confirm).not.toContain('above the market');
-    expect(confirm).not.toContain('below the market');
+    expect(confirm).not.toContain('above recent prices');
+    expect(confirm).not.toContain('below recent prices');
   });
 
   it('still lets her list at the odd price', async () => {

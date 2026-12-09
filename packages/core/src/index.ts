@@ -5,6 +5,11 @@ export { db, dbEngine, closeDb, type Db } from './db/client';
 export { runMigrations } from './db/migrate';
 export * as schema from './db/schema';
 export {
+  PRICE_OBSERVATION_STATUSES,
+  PRICE_REPORTER_KINDS,
+  type PriceReporter,
+  type PriceReporterKind,
+  type PriceObservationStatus,
   CONTRACT_STATES,
   DELIVERY_JOB_STATES,
   LOT_EVENT_TYPES,
@@ -55,6 +60,7 @@ export * from './domain/buyers';
 export * from './domain/contracts';
 export * from './domain/payments';
 export * from './domain/matching';
+export * from './domain/matchFit';
 export * from './domain/geo';
 export * from './domain/ledger';
 export * from './domain/paymentFlow';
@@ -73,6 +79,106 @@ export * from './domain/gradingFlow';
 export * from './domain/marketPrices';
 export * from './domain/priceIntel';
 export * from './domain/priceFeeds';
+export {
+  buildBoard,
+  evaluateCrop,
+  boardSentence,
+  sparklineSentence,
+  baselineMedian,
+  outlierVerdict,
+  reporterFactor,
+  OFFICIAL_DATASETS,
+  PRACTICE_DATASETS,
+  type Board,
+  type BoardCrop,
+  type BoardRow,
+  type BoardStatus,
+  type CropCtx,
+  type CropResult,
+  type Line,
+  type ProvenanceKind,
+} from './domain/priceBoard';
+export * from './domain/priceReporters';
+export * from './advice/rules';
+export * from './advice/catalog';
+export * from './advice/engine';
+export * from './advice/facts';
+export * from './advice/service';
+export * from './domain/risk/index';
+export { MOFA_DATASET, importMofaCsv, normaliseMarket, parseMofaCsv, type MofaParse } from './domain/priceImportMofa';
+export { getFetch, getFetches, recordFetch, type FetchResult } from './domain/sourceFetches';
+export {
+  AUTO_PRICE_SOURCES,
+  MANUAL_PRICE_SOURCES,
+  fetchMofa,
+  fetchWfp,
+  pickNewestCsv,
+  priceFetchEnabled,
+  runPriceFetch,
+  scheduledPriceFetch,
+  startScheduledPriceFetch,
+  type FetchOutcome,
+  type PriceSource,
+} from './domain/priceFetch';
+export {
+  SKILL_GATE,
+  directionCounts,
+  dueForecasts,
+  intervalCoverage,
+  logForecast,
+  mase,
+  medianPercentError,
+  naive,
+  resolveForecast,
+  rollingOrigin,
+  scoreMethod,
+  seasonalNaive,
+  trailingMean,
+  type ForecastLogInput,
+  type SkillReport,
+} from './domain/priceBacktest';
+export {
+  OUTLOOK_DISCLAIMER_KEY,
+  NORTH_REGIONS,
+  actualFor,
+  buildProfile,
+  calendarFor,
+  cropSkill,
+  isSuppressed,
+  listOutlookSwitches,
+  monthlySeries,
+  outlookSkill,
+  priceOutlook,
+  recordOutlook,
+  resolveDueOutlooks,
+  setOutlookSwitch,
+  shrink,
+  shrinkWeight,
+  zoneOf,
+  type CalendarNote,
+  type ForwardMove,
+  type Outlook,
+  type OutlookKind,
+  type OutlookStatus,
+  type PriceOutlook,
+  type SkillView,
+} from './domain/outlook';
+export {
+  buyerCadences,
+  cadenceOf,
+  cadenceOutlook,
+  answeredRecently,
+  demandOutlook,
+  intentionMonth,
+  intentionsOutlook,
+  recordIntention,
+  supplyOutlook,
+  type Cadence,
+  type CadenceOutlook,
+  type DemandOutlook,
+  type IntentionsOutlook,
+  type SupplyOutlook,
+} from './domain/supplyOutlook';
 export * from './domain/events';
 export * from './domain/alerts';
 export * from './domain/supply';

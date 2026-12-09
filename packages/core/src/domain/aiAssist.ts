@@ -211,19 +211,21 @@ export async function understandRequest(text: string): Promise<RequestFields | n
   return Object.keys(out).length > 0 ? out : null;
 }
 
-// ── 3. Advice on an offer: arithmetic, not a model ───────────────────────────
+// ── 3. Context for an offer: arithmetic, not a model ─────────────────────────
 
 export interface OfferAdvice {
-  action: 'accept' | 'counter' | 'none';
+  /** Where the offer sits against recent prices. Context only: it never says to accept or to counter. */
+  position: 'below' | 'inside' | 'above' | 'unknown';
   verdict: string;
-  suggestedPricePerUnit: number | null;
+  /** Recent prices per unit, pesewas, or null when there is not enough to say. */
+  range: { low: number; high: number } | null;
   message: string;
 }
 
 /**
- * Should this proposal be accepted, countered, or is there too little data to
- * say? Pure price arithmetic against the market range — the number suggested is
- * the market's middle, never invented — so it works with the assist off.
+ * Where does this proposal sit against recent prices? Pure arithmetic over the price
+ * history, so it works with the assist off. It names the range and leaves the decision to
+ * the person: F2M never tells anyone to accept or to counter (docs/VISION.md, section 17).
  */
 export async function adviseOffer(offerId: string, party: 'buyer' | 'farmer', locale = 'en'): Promise<OfferAdvice> {
   const offer = (await db.select().from(offers).where(eq(offers.id, offerId)))[0];
@@ -241,16 +243,17 @@ export async function adviseOffer(offerId: string, party: 'buyer' | 'farmer', lo
       side: party === 'farmer' ? 'sell' : 'buy',
     });
   const solid = g.estimate && g.estimate.confidence !== 'reference' && g.estimate.confidence !== 'low';
-  if (!solid || !g.suggested?.perUnit) {
-    return { action: 'none', verdict: g.verdict, suggestedPricePerUnit: null, message: t(locale, 'advice.none') };
+  const perUnit = g.suggested?.perUnit;
+  if (!solid || !perUnit) {
+    return { position: 'unknown', verdict: g.verdict, range: null, message: t(locale, 'advice.none') };
   }
-  const params = { ...guidanceParams(g), suggested: guidanceParams({ ...g, params: { mid: g.suggested.perUnit.mid } }).mid! };
-  // From the farmer's side a price at or above the range is good news; from the buyer's, at or below.
-  const favourable = party === 'farmer' ? g.verdict === 'fair' || g.verdict === 'high' || g.verdict === 'very_high' : g.verdict === 'fair' || g.verdict === 'low' || g.verdict === 'very_low';
-  if (favourable) {
-    return { action: 'accept', verdict: g.verdict, suggestedPricePerUnit: null, message: t(locale, 'advice.accept', params) };
-  }
-  return { action: 'counter', verdict: g.verdict, suggestedPricePerUnit: g.suggested.perUnit.mid, message: t(locale, 'advice.counter', params) };
+  const position = g.verdict === 'fair' ? 'inside' : g.verdict === 'low' || g.verdict === 'very_low' ? 'below' : 'above';
+  return {
+    position,
+    verdict: g.verdict,
+    range: { low: perUnit.low, high: perUnit.high },
+    message: t(locale, `advice.context.${position}`, guidanceParams(g)),
+  };
 }
 
 // ── 4. A look at a listing photo ─────────────────────────────────────────────

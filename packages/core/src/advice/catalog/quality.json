@@ -1,0 +1,35 @@
+[
+  {
+    "id": "quality.declare",
+    "version": 1,
+    "audience": "farmer",
+    "topic": "quality",
+    "trigger": {
+      "all": [
+        {
+          "fact": "lot.present",
+          "op": "eq",
+          "value": true
+        },
+        {
+          "fact": "lot.qualityDeclared",
+          "op": "eq",
+          "value": false
+        }
+      ]
+    },
+    "messageKey": "advice.rule.quality.declare",
+    "shortKey": "advice.short.quality.declare",
+    "showsPrice": false,
+    "source": {
+      "title": "F2M matching and grading rules (platform design)",
+      "url": "/prices",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "PLATFORM",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  }
+]

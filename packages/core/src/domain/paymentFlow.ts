@@ -99,6 +99,9 @@ export async function refundHold(contractId: string, payload?: Record<string, un
   const refund = contract.holdAmount - landed - pending;
   return transitionContract(contractId, 'CANCELLED_REFUNDED', { type: 'system' }, {
     declineReasonKey,
+    // A timer or the grader ends these: who acted is 'system'; the reason ('pickup_window_missed', 'grade_reject',
+    // 'combined_order_short') is the caller's own, so a risk check can tell a missed pickup from a rejected grade.
+    endReason: typeof payload?.reason === 'string' ? payload.reason : undefined,
     payload: { ...payload, ...(landed + pending > 0 ? { advanceKept: landed + pending } : {}) },
     also: async (tx) => {
       await postJournal(tx, contractId, [

@@ -72,9 +72,28 @@ export interface TransitionExtra {
   receiptDueAt?: number;
   /** RECEIVED from a claim: the deduction agreed or decided. */
   deductionAmount?: number;
+  /**
+   * A move to DECLINED, EXPIRED, CANCELLED or CANCELLED_REFUNDED records who ended the order: by default the actor
+   * making the move ('system' for a timer or the grader). A caller that knows better says so here; one that is
+   * unsure passes nothing. Risk checks read it (domain/risk); it never changes what happens to the order.
+   */
+  endedBy?: Contract['endedBy'];
+  /** ...and why, as a short code (contracts.endReasonKey). */
+  endReason?: string;
   payload?: Record<string, unknown>;
   /** Extra work (e.g. ledger postings) that must commit atomically with the transition. */
   also?: (tx: DbLike, contract: Contract) => void | Promise<void>;
+}
+
+/**
+ * Why an order ended when the caller said nothing: what the move itself tells. A pickup that never happened, a
+ * grade of REJECT and a re-grade that came back REJECT all arrive as CANCELLED_REFUNDED, so callers name those.
+ */
+function defaultEndReason(from: ContractState, to: ContractState): string | null {
+  if (to === 'DECLINED') return 'offer_declined';
+  if (to === 'EXPIRED') return 'offer_expired';
+  if (to === 'CANCELLED' && from === 'FUNDING_FAILED') return 'funding_failed';
+  return null;
 }
 
 /**
@@ -157,7 +176,11 @@ export async function transitionContract(
       updates.settledAt = now;
       updates.closedAt = now;
     }
-    if (TERMINAL_RELEASING_STATES.includes(to)) updates.closedAt = now;
+    if (TERMINAL_RELEASING_STATES.includes(to)) {
+      updates.closedAt = now;
+      updates.endedBy = extra.endedBy ?? actor.type;
+      updates.endReasonKey = extra.endReason ?? defaultEndReason(contract.state, to);
+    }
     if (extra.declineReasonKey) updates.declineReasonKey = extra.declineReasonKey;
     if (extra.disputeNote) updates.disputeNote = extra.disputeNote;
 

@@ -10,6 +10,7 @@ import {
   contractPriceTerms,
   db,
   DomainError,
+  fitForContract,
   formatGhs,
   getCommodityById,
   getContract,
@@ -109,6 +110,8 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
               logisticsEstimate = null;
             }
             const terms = contractPriceTerms(c);
+            // Exact or partial, the gaps, what is missing, and the one-line reason (added; the fields below are as before).
+            const fit = await fitForContract(c);
             return {
               contractId: c.id,
               state: c.state,
@@ -123,6 +126,10 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
               distanceKm: breakdown?.distanceKm ?? null,
               logisticsEstimate,
               createdAt: c.createdAt,
+              fit: fit?.fit ?? null,
+              gaps: fit?.gaps ?? [],
+              missing: fit?.missing ?? [],
+              explain: fit?.explain ?? null,
             };
           }));
 

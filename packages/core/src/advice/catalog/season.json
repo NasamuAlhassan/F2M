@@ -1,0 +1,134 @@
+[
+  {
+    "id": "season.harvest-low",
+    "version": 1,
+    "audience": "farmer",
+    "topic": "season",
+    "trigger": {
+      "all": [
+        {
+          "fact": "crop.code",
+          "op": "in",
+          "value": [
+            "MAIZE"
+          ]
+        },
+        {
+          "fact": "crop.clockType",
+          "op": "eq",
+          "value": "storable"
+        },
+        {
+          "fact": "month",
+          "op": "in",
+          "value": [
+            8,
+            9
+          ]
+        },
+        {
+          "any": [
+            {
+              "fact": "lot.present",
+              "op": "eq",
+              "value": false
+            },
+            {
+              "fact": "lot.remainingKg",
+              "op": "gt",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    "minData": {
+      "all": [
+        {
+          "fact": "season.present",
+          "op": "eq",
+          "value": true
+        },
+        {
+          "fact": "season.years",
+          "op": "gte",
+          "value": 5
+        }
+      ]
+    },
+    "notEnoughKey": "advice.notEnough.season",
+    "messageKey": "advice.rule.season.harvest-low",
+    "shortKey": "advice.short.season.harvest-low",
+    "showsPrice": false,
+    "source": {
+      "title": "WFP Ghana wholesale food prices 2006-2023 on HDX, with F2M's own calculation of the usual season",
+      "url": "https://data.humdata.org/dataset/wfp-food-prices-for-ghana",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "COMPUTED",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  },
+  {
+    "id": "season.lean-high",
+    "version": 1,
+    "audience": "both",
+    "topic": "season",
+    "trigger": {
+      "all": [
+        {
+          "fact": "crop.code",
+          "op": "eq",
+          "value": "MAIZE"
+        },
+        {
+          "fact": "crop.clockType",
+          "op": "eq",
+          "value": "storable"
+        },
+        {
+          "fact": "month",
+          "op": "in",
+          "value": [
+            4,
+            5,
+            6,
+            7
+          ]
+        }
+      ]
+    },
+    "minData": {
+      "all": [
+        {
+          "fact": "season.present",
+          "op": "eq",
+          "value": true
+        },
+        {
+          "fact": "season.years",
+          "op": "gte",
+          "value": 5
+        }
+      ]
+    },
+    "notEnoughKey": "advice.notEnough.season",
+    "messageKey": "advice.rule.season.lean-high",
+    "shortKey": "advice.short.season.lean-high",
+    "buyerMessageKey": "advice.rule.season.lean-high.buyer",
+    "buyerShortKey": "advice.short.season.lean-high.buyer",
+    "showsPrice": false,
+    "source": {
+      "title": "Amewu, Arhin and Pauw 2021, IFPRI SSP Working Paper 60, and a 2023 study of 30 African countries (American Journal of Agricultural Economics); usual season from WFP Ghana prices on HDX",
+      "url": "https://cgspace.cgiar.org/server/api/core/bitstreams/a2c80dbd-c26d-4cb7-b09a-62f46d00b8ad/content",
+      "readOn": "2026-12-09"
+    },
+    "evidenceGrade": "SNIPPET",
+    "reviewer": null,
+    "reviewState": "published-research",
+    "expiresOn": "2027-06-30",
+    "status": "live"
+  }
+]
