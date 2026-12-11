@@ -340,7 +340,12 @@ export async function markDelivered(contractId: string, via: 'driver' | 'no_tran
   return delivered;
 }
 
-/** Pay the driver: their job becomes delivered and the fee goes out (the owner's "driver paid on delivery"). */
+/**
+ * Pay the driver: their job becomes delivered and the fee goes out (the owner's "driver paid on delivery").
+ * "Delivery" here is the delivery confirmed, not the driver's own "arrived": the buyer's receipt, the
+ * automatic receipt when the buyer stays silent past RECEIPT_WINDOW_HOURS, or a claim about the produce
+ * rather than the transport (fileClaim). A claim about the transport waits for F2M's review of it (resolveClaim).
+ */
 async function payDriver(contractId: string, actor: { type: 'buyer' | 'system'; id?: string }): Promise<void> {
   const job = await getJobForContract(contractId);
   if (!job) return;
