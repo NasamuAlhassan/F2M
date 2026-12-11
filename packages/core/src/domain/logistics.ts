@@ -22,6 +22,8 @@ import {
   type VehicleClass,
   lotEvents,
   type Contract,
+  type Demand,
+  type Lot,
 } from '../db/schema';
 import { t } from '../i18n';
 import { getPaymentProvider } from '../providers/payment/index';
@@ -75,6 +77,16 @@ export async function getJobForContract(contractId: string): Promise<DeliveryJob
       .orderBy(desc(deliveryJobs.createdAt)))[0];
 }
 
+/** getJobForContract for many orders in one query: each order's newest job, by order id (none: left out). */
+export async function getJobsForContracts(contractIds: string[]): Promise<Map<string, DeliveryJob>> {
+  const out = new Map<string, DeliveryJob>();
+  const unique = [...new Set(contractIds)];
+  if (unique.length === 0) return out;
+  const rows = await db.select().from(deliveryJobs).where(inArray(deliveryJobs.contractId, unique)).orderBy(desc(deliveryJobs.createdAt));
+  for (const job of rows) if (!out.has(job.contractId)) out.set(job.contractId, job);
+  return out;
+}
+
 /** The published rate for one trip: the vehicle's base fee plus its rate per kilometre. Pesewas. */
 export function transportFare(vehicle: Pick<VehicleClass, 'baseFee' | 'perKmRate'>, distanceKm: number): number {
   return vehicle.baseFee + Math.round(vehicle.perKmRate * distanceKm);
@@ -96,6 +108,16 @@ export async function quoteTransport(contractId: string, vehicleClassCode?: stri
   if (!vehicleClass) {
     throw new DomainError('No vehicle class carries this load in one trip', 'NO_VEHICLE_CLASS', 409);
   }
+  return transportQuoteFor(contract, lot, demand, vehicleClass);
+}
+
+/** quoteTransport's figures, from the order, its listing, its request and a vehicle class already read. */
+export function transportQuoteFor(
+  contract: Pick<Contract, 'quantityKg'>,
+  lot: Pick<Lot, 'gpsLat' | 'gpsLng' | 'regionCode'>,
+  demand: Pick<Demand, 'gpsLat' | 'gpsLng' | 'regionCode'>,
+  vehicleClass: VehicleClass,
+): TransportQuote {
   if (vehicleClass.capacityKg < contract.quantityKg) {
     throw new DomainError(`A ${vehicleClass.code} cannot carry ${contract.quantityKg}kg`, 'OVER_CAPACITY', 409);
   }
@@ -147,6 +169,16 @@ export async function requestTransport(
   }
   const quote = await quoteTransport(contractId, vehicleClassCode);
   const job = await db.transaction(async (tx) => {
+      // Asked again with the order's row held to the end: a double tap that passed the checks
+      // above together with the first finds its job, and no second driver or fee is asked for.
+      const order = (await tx.select({ state: contracts.state }).from(contracts).where(eq(contracts.id, contractId)).for('update'))[0];
+      if (order?.state !== 'FUNDS_HELD') {
+        throw new DomainError('Transport is requested after the produce hold is secured', 'INVALID_STATE', 409);
+      }
+      const live = await getJobForContract(contractId);
+      if (live && (LIVE_JOB_STATES as readonly string[]).includes(live.state)) {
+        throw new DomainError('A transport job already exists for this contract', 'JOB_EXISTS', 409);
+      }
       let jobCode = generateJobCode();
       while ((await tx.select().from(deliveryJobs).where(eq(deliveryJobs.jobCode, jobCode)))[0]) jobCode = generateJobCode();
       const inserted = (await tx
@@ -727,6 +759,26 @@ export async function initiateJobRelease(jobId: string): Promise<Payment> {
             .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending'))));
   }
   return payment;
+}
+
+/**
+ * Sweep: a driver's fee whose payout failed is sent again. The job waits at DELIVERED with the
+ * fee held until a payout lands; nothing else sends it once the job is delivered. Only jobs whose
+ * every payout failed: one on its way or landed is never sent twice.
+ */
+export async function retryDriverPayouts(): Promise<number> {
+  let sent = 0;
+  const items = eachOnItsOwn();
+  for (const job of await db.select().from(deliveryJobs).where(eq(deliveryJobs.state, 'DELIVERED'))) {
+    await items.run(async () => {
+      const payouts = await db.select({ status: payments.status }).from(payments).where(and(eq(payments.jobId, job.id), eq(payments.direction, 'disbursement')));
+      if (payouts.length === 0 || payouts.some((p) => p.status !== 'failed')) return;
+      await initiateJobRelease(job.id);
+      sent += 1;
+    }, { stillDue: async () => (await getJob(job.id)).state === 'DELIVERED' });
+  }
+  items.done();
+  return sent;
 }
 
 /**

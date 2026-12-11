@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { registerBuyer } from './buyers';
+import { getDriverByPhone, registerDriver } from './drivers';
 import { DomainError } from './errors';
-import { registerFarmer, updateFarmerProfile } from './farmers';
+import { getFarmerByPhone, registerFarmer, updateFarmerProfile } from './farmers';
 import { registerLot } from './lots';
 import { listNotificationsForPhone } from './notifications';
 
@@ -41,5 +43,23 @@ describe('farmer profile + listing receipts (M30, D-040)', () => {
     expect((await updateFarmerProfile(farmer.id, {})).locale).toBe('dag'); // no-op keeps it
     await expect((() => updateFarmerProfile(farmer.id, { locale: 'xx' }))()).rejects.toThrow(DomainError);
     await expect((() => registerFarmer({ phone: '+233209990504', name: 'Bad', regionCode: 'NORTHERN', locale: 'zz' }))()).rejects.toThrow(/Unknown locale/);
+  });
+});
+
+describe('one phone, one role (D-021)', () => {
+  it('a buyer\'s or a driver\'s number cannot also register as a farmer, however it is written', async () => {
+    // A buyer who signed up on the web, then dials the short code and picks "Register".
+    await registerBuyer({ phone: '0209990511', name: 'Web Buyer', regionCode: 'NORTHERN' });
+    await expect(registerFarmer({ phone: '+233209990511', name: 'Same Person', regionCode: 'NORTHERN' })).rejects.toMatchObject({ code: 'ROLE_TAKEN', status: 409 });
+    await registerDriver({ phone: '233209990512', name: 'Phone Driver', regionCode: 'NORTHERN', vehicleClassCode: 'van' });
+    await expect(registerFarmer({ phone: '0209990512', name: 'Same Driver', regionCode: 'NORTHERN' })).rejects.toMatchObject({ code: 'ROLE_TAKEN', status: 409 });
+    expect(await getFarmerByPhone('0209990511')).toBeUndefined();
+    expect(await getFarmerByPhone('0209990512')).toBeUndefined();
+  });
+
+  it('a buyer\'s number cannot also register as a driver', async () => {
+    await registerBuyer({ phone: '+233209990513', name: 'Web Buyer Two', regionCode: 'NORTHERN' });
+    await expect(registerDriver({ phone: '0209990513', name: 'Same Buyer', regionCode: 'NORTHERN', vehicleClassCode: 'van' })).rejects.toMatchObject({ code: 'ROLE_TAKEN', status: 409 });
+    expect(await getDriverByPhone('0209990513')).toBeUndefined();
   });
 });

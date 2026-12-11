@@ -22,14 +22,17 @@ import {
 import type { Heard, IvrCtx, IvrFlow, IvrNode, IvrResult } from '../machine';
 import { shortListingEntry, shortListingNodes } from './listingShort';
 import {
+  again,
   cropSay,
   DAY_MS,
   farmerOf,
   flash,
+  HINT_AGAIN,
   HINT_KEY,
   HINT_NUMBER,
   keysOnly,
   priceSay,
+  slipped,
   SPEECH_TRIES,
   takeFlash,
   tried,
@@ -186,7 +189,7 @@ const cropKeys: IvrNode = {
       return { next: page > 0 ? 'list_crop_keys' : 'list_intro' };
     }
     const pick = all[page * CROP_PAGE + Number(digits) - 1];
-    if (!/^[1-4]$/.test(digits) || !pick) return { next: 'list_crop_keys' };
+    if (!/^[1-4]$/.test(digits) || !pick) return again('list_crop_keys');
     st(ctx).cropPage = 0;
     merge(ctx, { commodityCode: pick.code });
     return nextStep(ctx);
@@ -209,7 +212,7 @@ const unitNode: IvrNode = {
   onDigits: (digits, ctx) => {
     const units = listUnits(getCommodityByCode(draftOf(ctx).commodityCode!).id);
     const pick = /^[1-8]$/.test(digits) ? units[Number(digits) - 1] : undefined;
-    if (!pick) return { next: 'list_unit' };
+    if (!pick) return again('list_unit');
     draftOf(ctx).unitCode = pick.code;
     return nextStep(ctx);
   },
@@ -228,7 +231,7 @@ const qtyNode: IvrNode = {
   },
   onDigits: (digits, ctx) => {
     const n = typedCount(digits);
-    if (n === null) return notUnderstood(ctx, 'qty');
+    if (n === null) return slipped(notUnderstood(ctx, 'qty'));
     draftOf(ctx).unitQty = n;
     return nextStep(ctx);
   },
@@ -252,7 +255,7 @@ const priceNode: IvrNode = {
   ],
   onDigits: (digits, ctx) => {
     const price = typedPrice(digits);
-    if (price === undefined) return notUnderstood(ctx, 'price');
+    if (price === undefined) return slipped(notUnderstood(ctx, 'price'));
     draftOf(ctx).pricePerUnit = price;
     return nextStep(ctx);
   },
@@ -268,9 +271,10 @@ const priceNode: IvrNode = {
 const HARVEST_DAYS: Record<string, number> = { '1': 0, '2': 1, '3': 3, '4': 10, '5': -1 };
 const harvestNode: IvrNode = {
   key: 'list_harvest',
-  say: (ctx) => [...takeFlash(ctx), { key: 'voice.listing.askHarvest' }, HINT_KEY],
+  // The questions here are asked only for what was not understood, so there is no one step before: 9 hears it again, and no 0.
+  say: (ctx) => [...takeFlash(ctx), { key: 'voice.listing.askHarvest' }, HINT_AGAIN],
   onDigits: (digits, ctx) => {
-    if (HARVEST_DAYS[digits] === undefined) return { next: 'list_harvest' };
+    if (HARVEST_DAYS[digits] === undefined) return again('list_harvest');
     draftOf(ctx).harvestedDaysAgo = HARVEST_DAYS[digits];
     return nextStep(ctx);
   },
@@ -281,12 +285,12 @@ const readyNode: IvrNode = {
   key: 'list_ready',
   say: (ctx) => {
     const { clock } = getCommodityByCode(draftOf(ctx).commodityCode!);
-    return [...takeFlash(ctx), { key: clock.allowsForward ? 'voice.listing.askReady' : 'voice.listing.askReadyPerishable' }, HINT_KEY];
+    return [...takeFlash(ctx), { key: clock.allowsForward ? 'voice.listing.askReady' : 'voice.listing.askReadyPerishable' }, HINT_AGAIN];
   },
   onDigits: (digits, ctx) => {
     const { clock } = getCommodityByCode(draftOf(ctx).commodityCode!);
     const days = READY_DAYS[digits];
-    if (days === undefined || (!clock.allowsForward && days > 1)) return { next: 'list_ready' };
+    if (days === undefined || (!clock.allowsForward && days > 1)) return again('list_ready');
     draftOf(ctx).readyInDays = days;
     return nextStep(ctx);
   },
@@ -302,7 +306,7 @@ const qualityNode: IvrNode = {
     { key: 'voice.common.yesNo' },
   ],
   onDigits: (digits, ctx) => {
-    if (digits !== '1' && digits !== '2') return { next: 'list_quality' };
+    if (digits !== '1' && digits !== '2') return again('list_quality');
     const s = st(ctx);
     s.qYes = (s.qYes ?? 0) + (digits === '1' ? 1 : 0);
     s.qIdx = (s.qIdx ?? 0) + 1;
@@ -327,14 +331,14 @@ const placeNode: IvrNode = {
   key: 'list_place',
   // With only a region on file there is no place to confirm: ask where it is.
   redirect: async (ctx) => (!(await farmerOf(ctx))!.district && !draftOf(ctx).community && tries(ctx, 'community') < SPEECH_TRIES ? 'list_community' : null),
-  say: async (ctx) => [...takeFlash(ctx), { key: 'voice.listing.askPlace', params: { place: await placeName(ctx) } }, HINT_KEY],
+  say: async (ctx) => [...takeFlash(ctx), { key: 'voice.listing.askPlace', params: { place: await placeName(ctx) } }, HINT_AGAIN],
   onDigits: (digits, ctx) => {
     if (digits === '1') {
       draftOf(ctx).placeOk = true;
       return nextStep(ctx);
     }
     if (digits === '2') return { next: 'list_community' };
-    return { next: 'list_place' };
+    return again('list_place');
   },
 };
 
@@ -382,12 +386,12 @@ export async function reviewLines(ctx: IvrCtx): Promise<I18nText[]> {
 
 const reviewNode: IvrNode = {
   key: 'list_review',
-  say: async (ctx) => [...takeFlash(ctx), ...await reviewLines(ctx), { key: 'voice.listing.reviewMenu' }, HINT_KEY],
+  say: async (ctx) => [...takeFlash(ctx), ...await reviewLines(ctx), { key: 'voice.listing.reviewMenu' }, HINT_AGAIN],
   onDigits: (digits, ctx) => {
     if (digits === '1') return publishListing(ctx);
     if (digits === '2') return { next: 'list_change' };
     if (digits === '3') return { end: [{ key: 'voice.listing.cancelled' }], outcome: { result: 'cancelled' } };
-    return { next: 'list_review' };
+    return again('list_review');
   },
 };
 
@@ -422,7 +426,7 @@ const changeNode: IvrNode = {
         delete d.community;
         break;
       default:
-        return { next: 'list_change' };
+        return again('list_change');
     }
     return nextStep(ctx);
   },

@@ -138,6 +138,12 @@ export function NewDemandForm({
   useEffect(() => {
     if (!commodity) return;
     const maxDays = commodity.clock.maxWindowDays;
+    // The first day can be at most maxDays from now: tomatoes cannot be booked a month ahead.
+    const latestStart = isoDay(Date.now() + maxDays * 86400000);
+    if (windowStart > latestStart) {
+      setWindowStart(latestStart);
+      return;
+    }
     const start = new Date(windowStart).getTime();
     const end = new Date(windowEnd).getTime();
     const lastAllowed = start + (maxDays - 1) * 86400000;
@@ -207,6 +213,10 @@ export function NewDemandForm({
     if (!Number.isFinite(start)) return undefined;
     return new Date(start + (commodity.clock.maxWindowDays - 1) * 86400000).toISOString().slice(0, 10);
   })();
+
+  // The first day: from today to maxWindowDays ahead, the same limit the server holds.
+  const today = isoDay(Date.now());
+  const lastStartDay = commodity ? isoDay(Date.now() + commodity.clock.maxWindowDays * 86400000) : undefined;
 
   type Values = { unitQty: string; minQty: string; basePrice: string; terms: typeof terms; windowStart: string; windowEnd: string };
   const values: Values = { unitQty, minQty: combined ? minQty : '', basePrice, terms, windowStart, windowEnd };
@@ -519,6 +529,8 @@ export function NewDemandForm({
               className={fieldCls}
               type="date"
               name="window-start"
+              min={today}
+              max={lastStartDay}
               value={windowStart}
               onChange={(e) => {
                 setWindowStart(e.target.value);

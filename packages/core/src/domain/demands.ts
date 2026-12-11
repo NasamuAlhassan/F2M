@@ -68,10 +68,18 @@ export async function createDemand(input: CreateDemandInput): Promise<Demand> {
     throw new DomainError('Delivery window must end after it starts', 'INVALID_WINDOW');
   }
   if (input.windowEnd < now) throw new DomainError('Delivery window is in the past', 'INVALID_WINDOW');
-  // The commodity clock constrains the window: tomato demand cannot book next month.
-  if (input.windowEnd > now + commodity.clock.maxWindowDays * DAY_MS) {
+  // The commodity clock constrains the window: at most maxWindowDays long, counted from its first day (as the
+  // request form counts it), and starting within that many days, so tomato demand cannot book next month.
+  const maxWindowMs = commodity.clock.maxWindowDays * DAY_MS;
+  if (input.windowEnd - input.windowStart > maxWindowMs) {
     throw new DomainError(
       `Delivery window exceeds ${commodity.clock.maxWindowDays} days for ${commodity.code}`,
+      'WINDOW_TOO_FAR',
+    );
+  }
+  if (input.windowStart > now + maxWindowMs) {
+    throw new DomainError(
+      `Delivery window must start within ${commodity.clock.maxWindowDays} days for ${commodity.code}`,
       'WINDOW_TOO_FAR',
     );
   }

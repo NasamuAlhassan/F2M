@@ -209,7 +209,8 @@ export interface ContractDetail {
     agreedTotal?: number | null;
     deductionAmount?: number | null;
   };
-  match: { score: number; expiresAt: number | null; breakdown: MatchRow['breakdown'] };
+  /** `fit` is the server's own word for the match; null on an order made before it existed. */
+  match: { score: number; expiresAt: number | null; breakdown: MatchRow['breakdown']; fit?: 'exact' | 'partial' | null; gaps?: Array<{ kind: string; sentence: string }> };
   lot: { id: string; lotCode: string; quantityKg: number; declaredBand: string; status: string };
   farmer: { id: string; name: string; phone: string; regionCode: string; district: string | null; regionName?: string } | null;
   commodity: { code: string; name: string };
@@ -329,6 +330,8 @@ export interface FarmerContractRow {
 export interface ContractListRow {
   /** Manual rail: pesewas booked back to the buyer and not yet sent. 0 otherwise. */
   refundOwed?: number;
+  /** Pesewas actually returned to the buyer on a refunded order, fee included; null otherwise. Older servers leave it out. */
+  refundAmount?: number | null;
   id: string;
   state: string;
   quantityKg: number;
@@ -913,6 +916,8 @@ export interface AdminReporter {
   name: string;
   regionCode: string;
   kind: 'agent' | 'aggregator' | 'driver' | 'queen';
+  /** The web login holding this phone number; null when there is none, so they report by phone menu only. */
+  authUserId: string | null;
   reliability: number;
   status: 'active' | 'paused';
   createdAt: number;

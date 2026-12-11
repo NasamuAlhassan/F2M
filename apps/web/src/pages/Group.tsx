@@ -40,6 +40,7 @@ export function GroupPage() {
     refetchInterval: POLL.active,
   });
   const back = { to: '/farmer/dashboard', label: t('web.farmer.title', 'Seller desk') };
+  const leave = useNavigate();
 
   if (!data) {
     return (
@@ -60,7 +61,7 @@ export function GroupPage() {
 
       {group.status === 'invited' ? (
         <div className="mb-8">
-          <GroupInvite group={group} />
+          <GroupInvite group={group} onDeclined={() => leave('/farmer/dashboard', { replace: true })} />
         </div>
       ) : (
         <>

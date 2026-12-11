@@ -143,11 +143,30 @@ describe('reports over the web', () => {
     const buyer = await testBuyer();
     const id = (await send('POST', '/api/cases', buyerToken, { category: 'quality', description: 'Mould on one bag' })).json().case.id as string;
     await db.update(schema.supportCases).set({ updatedAt: Date.now() - 3 * 24 * 60 * 60 * 1000 }).where(eq(schema.supportCases.id, id));
+    await db.update(schema.supportCaseEvents).set({ createdAt: Date.now() - 3 * 24 * 60 * 60 * 1000 }).where(eq(schema.supportCaseEvents.caseId, id));
     const row = ((await send('GET', '/api/admin/cases', admin())).json().cases as Array<{ id: string; overdue: boolean }>).find((c) => c.id === id);
     expect(row?.overdue).toBe(true);
     await send('POST', `/api/admin/cases/${id}`, admin(), { answer: 'Please send a photo of the bag.' });
     const notes = (await db.select().from(schema.buyerNotifications).where(eq(schema.buyerNotifications.buyerId, buyer.id))).map((n) => n.message);
     expect(notes.some((m) => m.includes('Please send a photo of the bag.'))).toBe(true);
+  });
+
+  it('a report nobody at F2M has picked up stays overdue, however often the reporter chases it', async () => {
+    const farmer = await registerFarmer({ phone: phone(), name: 'Waiting Farmer', regionCode: 'NORTHERN' });
+    const token = await testToken('farmer', farmer.id, farmer.phone);
+    const id = (await send('POST', '/api/cases', token, { category: 'payment', description: 'My money has not come' })).json().case.id as string;
+    // Filed three days ago, and untouched by the desk since.
+    const filedAt = Date.now() - 3 * 24 * 60 * 60 * 1000;
+    await db.update(schema.supportCases).set({ createdAt: filedAt, updatedAt: filedAt }).where(eq(schema.supportCases.id, id));
+    await db.update(schema.supportCaseEvents).set({ createdAt: filedAt }).where(eq(schema.supportCaseEvents.caseId, id));
+    const overdue = async () => ((await send('GET', '/api/admin/cases', admin())).json().cases as Array<{ id: string; overdue: boolean }>).find((c) => c.id === id)?.overdue;
+    expect(await overdue()).toBe(true);
+
+    expect((await send('POST', `/api/cases/${id}/notes`, token, { text: 'Any news? Still waiting.' })).statusCode).toBe(200);
+    expect(await overdue()).toBe(true); // chasing it must not hide it from the desk
+
+    await send('POST', `/api/admin/cases/${id}`, admin(), { note: 'Looking at the payment now' });
+    expect(await overdue()).toBe(false); // a reviewer picking it up is what stops the clock
   });
 });
 

@@ -116,7 +116,7 @@ export function LanguageSection({
           const locked = !l.live;
           // Honesty (PRODUCT.md): a language not yet signed off by a native speaker is machine translated.
           const machine = !locked && l.code !== 'en' && !l.reviewed;
-          const noteId = locked || machine ? `${titleId}-${l.code}-note` : undefined;
+          const noteId = locked ? `${titleId}-${l.code}-note` : machine ? `${titleId}-machine` : undefined;
           return (
             <button
               key={l.code}
@@ -144,11 +144,6 @@ export function LanguageSection({
                     {t('web.language.comingSoon', 'Coming soon: being checked by a native speaker')}
                   </span>
                 )}
-                {machine && (
-                  <span id={noteId} className="block text-subhead text-[var(--label-secondary)]">
-                    {t('web.language.machine', 'Machine translated, being checked')}
-                  </span>
-                )}
               </span>
               <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center text-[var(--tint)]">
                 {on && <Glyph name="check" strokeWidth={2.25} className="h-5 w-5" />}
@@ -157,7 +152,12 @@ export function LanguageSection({
           );
         })}
       </div>
-      <SectionFooter>{t('web.language.note', 'These screens, your offers, receipts and voice calls all use this language.')}</SectionFooter>
+      <SectionFooter>
+        {t('web.language.note', 'These screens, your offers, receipts and voice calls all use this language.')}
+        {locales.some((l) => l.live && l.code !== 'en' && !l.reviewed) && (
+          <span id={`${titleId}-machine`}> {t('web.language.machineAll', 'Languages other than English are machine translated and still being checked.')}</span>
+        )}
+      </SectionFooter>
     </section>
   );
 }

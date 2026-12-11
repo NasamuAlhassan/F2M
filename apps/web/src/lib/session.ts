@@ -28,9 +28,9 @@ export const HOME_FOR: Record<Role, string> = {
 
 /** The first path segments each role may be sent back to after signing in. */
 const NEXT_ALLOWED: Record<Role, string[]> = {
-  buyer: ['market', 'orders', 'contracts', 'demands', 'lots', 'prices', 'deals', 'admin', 'inspector', 'help', 'privacy', 'terms'],
-  farmer: ['farmer', 'prices', 'deals', 'admin', 'inspector', 'help', 'privacy', 'terms'],
-  driver: ['driver', 'prices', 'deals', 'admin', 'inspector', 'help', 'privacy', 'terms'],
+  buyer: ['market', 'orders', 'contracts', 'demands', 'lots', 'prices', 'deals', 'admin', 'inspector', 'report-price', 'help', 'privacy', 'terms'],
+  farmer: ['farmer', 'prices', 'deals', 'admin', 'inspector', 'report-price', 'help', 'privacy', 'terms'],
+  driver: ['driver', 'prices', 'deals', 'admin', 'inspector', 'report-price', 'help', 'privacy', 'terms'],
 };
 
 /** Whether a `?next=` is the reviewer's desk, which a login with no profile may open (the server checks). */
@@ -41,6 +41,11 @@ export function isAdminNext(next: string | null | undefined): boolean {
 /** The same for the inspector's jobs: an inspector may have no buyer, farmer or driver profile. */
 export function isInspectorNext(next: string | null | undefined): boolean {
   return !!next && /^\/inspector(?:[/?#]|$)/.test(next);
+}
+
+/** The same for the price reporter's form: a reporter is appointed by staff and may have no profile (the server checks). */
+export function isReporterNext(next: string | null | undefined): boolean {
+  return !!next && /^\/report-price(?:[/?#]|$)/.test(next);
 }
 
 /**

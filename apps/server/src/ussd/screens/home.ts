@@ -5,14 +5,17 @@ import { invalid } from './common';
 /** The "what I will have" line is offered again only after this many days without an answer, so the menu stays short for those who just gave one. */
 const INTENT_ASK_EVERY_DAYS = 30;
 
+/** She is greeted by her first name: a full name runs to 60 letters, and the menu below it needs the room. */
+const greeting = (name: string) => [...(name.trim().split(/\s+/)[0] ?? '')].slice(0, 20).join('');
+
 export const home: UssdScreen = {
   key: 'home',
   render: async (ctx) => {
     // The badge counts negotiations waiting on HER answer (Phase 1).
     const openOffers = ctx.farmer ? (await listOffersForFarmer(ctx.farmer.id, 'open')).filter((o) => o.turn === 'farmer').length : 0;
+    // No title line: the greeting opens the screen, and every character is needed for the choices.
     const lines: I18nText[] = [
-      { key: 'ussd.home.title' },
-      { key: 'ussd.home.hello', params: { name: ctx.farmer?.name ?? '' } },
+      { key: 'ussd.home.hello', params: { name: greeting(ctx.farmer?.name ?? '') } },
       { key: 'ussd.home.sell' },
       { key: 'ussd.home.offers', params: { badge: openOffers > 0 ? ` (${openOffers})` : '' } },
       { key: 'ussd.home.lots' },
@@ -38,8 +41,10 @@ export const home: UssdScreen = {
         ctx.data.sellPage = 0;
         return { next: 'sell_commodity' };
       case '2':
+        ctx.data.offersPage = 0;
         return { next: 'offers_list' };
       case '3':
+        ctx.data.lotsPage = 0;
         return { next: 'lots_list' };
       case '4':
         return { next: 'payments' };
@@ -51,10 +56,13 @@ export const home: UssdScreen = {
       case '7':
         return { next: 'lang_settings' };
       case '8':
+        ctx.data.requestsPage = 0;
         return { next: 'requests_list' };
       case '9':
         // Only where the menu offers it.
-        return ctx.farmer && (await listGroupsForFarmer(ctx.farmer.id)).length > 0 ? { next: 'groups_list' } : invalid();
+        if (!ctx.farmer || (await listGroupsForFarmer(ctx.farmer.id)).length === 0) return invalid();
+        ctx.data.groupsPage = 0;
+        return { next: 'groups_list' };
       case '10':
         if (!ctx.reporter) return invalid();
         ctx.data.reportPage = 0;

@@ -31,25 +31,33 @@ import {
 } from '@ftm/core';
 import type { UssdScreen } from '../machine';
 import { eq } from 'drizzle-orm';
-import { DAY_MS, invalid, listLines, parseSelection } from './common';
-import { parseGhs } from './offers';
+import { clip, DAY_MS, invalid, linesThatFit, listLines, pageKeys, paginate, parseCount, parseGhsAmount, parseSelection } from './common';
 
-const MAX_LOTS = 5;
+/** Lots on one screen, newest first; 9 shows older ones, so a lot with an order waiting is never out of reach. */
+const PER_PAGE = 4;
 
 /** Order states whose screen offers "3. Ask for an inspector". The grade screen already carries two choices and a reason, so it is left out there. */
 const ASK_INSPECTOR_STATES = ['FUNDS_HELD', 'PICKUP_CONFIRMED', 'DISPUTED', 'CLAIMED'];
 
+/** Order states in which a driver may still be on the road: before the grade. After it, the screens are about money. */
+const ON_THE_ROAD_STATES = ['FUNDS_HELD', 'PICKUP_CONFIRMED', 'DISPUTED'];
+
+/** How much of the grader's note the grade screen shows: the rest of the screen is the money and the two choices. */
+const REASON_CHARS = 48;
+
 export const lotsList: UssdScreen = {
   key: 'lots_list',
   render: async (ctx) => {
-    if (!ctx.farmer) return [{ key: 'ussd.lots.none' }];
-    const lots = (await listLotsByFarmer(ctx.farmer.id)).slice(0, MAX_LOTS);
-    ctx.data.lotIds = lots.map((l) => l.id);
-    if (lots.length === 0) return [{ key: 'ussd.lots.none' }, { key: 'ussd.common.back' }];
+    if (!ctx.farmer) return [{ key: 'ussd.lots.none' }, { key: 'ussd.common.back' }];
+    const all = await listLotsByFarmer(ctx.farmer.id);
+    ctx.data.lotIds = all.map((l) => l.id);
+    if (all.length === 0) return [{ key: 'ussd.lots.none' }, { key: 'ussd.common.back' }];
+    const { pageItems, hasMore, page } = paginate(all, (ctx.data.lotsPage as number) ?? 0, PER_PAGE);
+    ctx.data.lotsPage = page;
     return [
       { key: 'ussd.lots.title' },
       ...listLines(
-        lots.map((l) => {
+        pageItems.map((l) => {
           const commodity = getCommodityById(l.commodityId);
           return t(ctx.locale, 'ussd.lots.item', {
             code: l.lotCode,
@@ -58,14 +66,17 @@ export const lotsList: UssdScreen = {
             status: t(ctx.locale, `ussd.lotstatus.${l.status}`),
           });
         }),
-        { hasMore: false },
+        { hasMore },
       ),
     ];
   },
   handleInput: (input, ctx) => {
-    if (input === '0') return { next: 'home' };
     const lotIds = (ctx.data.lotIds as string[]) ?? [];
-    const idx = parseSelection(input, lotIds.length, 0);
+    const { pageItems, hasMore, start } = paginate(lotIds, (ctx.data.lotsPage as number) ?? 0, PER_PAGE);
+    const turn = pageKeys(input, ctx, 'lotsPage', hasMore);
+    if (turn === 'leave') return { next: 'home' };
+    if (turn) return { next: 'lots_list' };
+    const idx = parseSelection(input, pageItems.length, start);
     if (idx === null) return invalid();
     ctx.data.lotId = lotIds[idx];
     return { next: 'lot_detail' };
@@ -82,21 +93,25 @@ export const lotDetail: UssdScreen = {
   render: async (ctx) => {
     const lot = await getLot(String(ctx.data.lotId));
     const commodity = getCommodityById(lot.commodityId);
-    const lines: I18nText[] = [
-      {
-        key: 'ussd.lot.detail',
-        params: {
-          code: lot.lotCode,
-          kg: lot.quantityKg,
-          commodity: t(ctx.locale, commodity.nameKey),
-          band: t(ctx.locale, `band.${lot.declaredBand}`),
-          status: t(ctx.locale, `ussd.lotstatus.${lot.status}`),
-        },
-      },
-    ];
-
     const contract = await activeContract(lot.id);
     ctx.data.lotContractId = contract?.id ?? null;
+    // With an order, the lines below say where it stands; the band she declared and the lot's status would only crowd them.
+    const lines: I18nText[] = [
+      contract
+        ? { key: 'ussd.lot.order', params: { code: lot.lotCode, kg: lot.quantityKg, commodity: t(ctx.locale, commodity.nameKey) } }
+        : {
+            key: 'ussd.lot.detail',
+            params: {
+              code: lot.lotCode,
+              kg: lot.quantityKg,
+              commodity: t(ctx.locale, commodity.nameKey),
+              band: t(ctx.locale, `band.${lot.declaredBand}`),
+              status: t(ctx.locale, `ussd.lotstatus.${lot.status}`),
+            },
+          },
+    ];
+    // A line that informs but is not a choice (the grader's reason, the asking price) goes in only if the screen still fits.
+    let extra: { at: number; line: I18nText } | null = null;
     if (contract?.state === 'FUNDS_HELD') {
       lines.push({ key: 'ussd.lot.pickup' });
       // Phase 2 (vision §10.2): the farmer can ask for transport by phone too —
@@ -123,7 +138,7 @@ export const lotDetail: UssdScreen = {
       });
       const grading = (await finishedGradings(contract.id))[0];
       const reasons = grading?.reasons ? (JSON.parse(grading.reasons) as Array<{ observation: string }>) : [];
-      if (reasons[0]) lines.push({ key: 'ussd.grade.reason', params: { observation: reasons[0].observation } });
+      if (reasons[0]) extra = { at: lines.length, line: { key: 'ussd.grade.reason', params: { observation: clip(reasons[0].observation, REASON_CHARS) } } };
       lines.push({ key: 'ussd.grade.agree' });
       if (grading?.provider !== 'inspector') lines.push({ key: 'ussd.grade.dispute' });
     } else if (contract?.state === 'DELIVERED') {
@@ -140,16 +155,17 @@ export const lotDetail: UssdScreen = {
           { key: 'ussd.claim.refuse' },
         );
       } else {
-        lines.push({ key: 'ussd.lot.claimReview' });
+        // The sweep answers for a farmer who stayed silent; say so, as her text message does.
+        lines.push({ key: claim?.farmerAnswer === 'no_answer' ? 'ussd.lot.claimNoAnswer' : 'ussd.lot.claimReview' });
       }
     } else if (lot.askingPricePerUnit) {
-      lines.push({ key: 'ussd.lot.askingUnit', params: { price: formatGhs(lot.askingPricePerUnit) } });
+      extra = { at: lines.length, line: { key: 'ussd.lot.askingUnit', params: { price: formatGhs(lot.askingPricePerUnit) } } };
     } else if (lot.askingPricePerKg) {
-      lines.push({ key: 'ussd.lot.asking', params: { price: formatGhs(lot.askingPricePerKg) } });
+      extra = { at: lines.length, line: { key: 'ussd.lot.asking', params: { price: formatGhs(lot.askingPricePerKg) } } };
     }
     // Where the driver is, when they are sharing it and the place they are heading for is pinned.
-    // Not on the grade screen, which is already a full page of money.
-    const job = contract && contract.state !== 'GRADED' ? await getJobForContract(contract.id) : undefined;
+    // Only while the produce is on its way: from the grade on, the screen is a full page of money.
+    const job = contract && ON_THE_ROAD_STATES.includes(contract.state) ? await getJobForContract(contract.id) : undefined;
     const truck = job ? await driverTracking(job) : null;
     if (truck && truck.distanceKm !== null) {
       const mins = Math.max(1, Math.round((Date.now() - truck.at) / 60_000));
@@ -161,6 +177,7 @@ export const lotDetail: UssdScreen = {
       lines.push({ key: 'ussd.lot.withdraw' }, { key: 'ussd.lot.editPrice' }, { key: 'ussd.lot.editQty' }, { key: 'ussd.lot.sold' }, { key: 'ussd.lot.editReady' });
     }
     lines.push({ key: 'ussd.common.back' });
+    if (extra && linesThatFit(ctx.locale, lines, [extra.line]).length > 0) lines.splice(extra.at, 0, extra.line);
     return lines;
   },
   handleInput: async (input, ctx) => {
@@ -259,10 +276,9 @@ export const lotEditPrice: UssdScreen = {
   render: async (ctx) => [{ key: 'ussd.lot.pricePrompt', params: { unit: await unitName(ctx, String(ctx.data.lotId)) } }],
   handleInput: async (input, ctx) => {
     if (!ctx.farmer) return invalid();
-    const cleared = input.trim() === '0';
-    const pesewas = cleared ? null : parseGhs(input);
-    if (!cleared && pesewas === null) return { error: { key: 'ussd.offer.priceInvalid' } };
-    const lot = await updateLot(String(ctx.data.lotId), ctx.farmer.id, { askingPricePerUnit: pesewas });
+    const typed = parseGhsAmount(input);
+    if (typed === null) return { error: { key: 'ussd.offer.priceInvalid' } };
+    const lot = await updateLot(String(ctx.data.lotId), ctx.farmer.id, { askingPricePerUnit: typed === 0 ? null : typed }); // 0: let buyers make offers
     return updatedEnd(lot.lotCode);
   },
 };
@@ -272,8 +288,8 @@ export const lotEditQty: UssdScreen = {
   render: async (ctx) => [{ key: 'ussd.lot.qtyPrompt', params: { unit: await unitName(ctx, String(ctx.data.lotId)) } }],
   handleInput: async (input, ctx) => {
     if (!ctx.farmer) return invalid();
-    const n = Number(input.trim());
-    if (!Number.isFinite(n) || n <= 0 || n > 100000) return { error: { key: 'ussd.sell.qtyInvalid' } };
+    const n = parseCount(input, { whole: false });
+    if (n === null || n <= 0 || n > 100000) return { error: { key: 'ussd.sell.qtyInvalid' } };
     const lot = await updateLot(String(ctx.data.lotId), ctx.farmer.id, { units: n });
     return updatedEnd(lot.lotCode);
   },

@@ -83,10 +83,18 @@ export async function registerAccount(input: RegisterAccountInput): Promise<Acco
     } else {
       buyerId = buyer?.id ?? (await registerBuyer({ phone, name: input.name, company: input.company, regionCode: input.regionCode })).id;
     }
-    return (await db
+    const made = (await db
               .insert(accounts)
               .values({ authUserId: input.authUserId, phone, role: input.role, farmerId, buyerId, driverId })
-              .returning())[0]!;
+              .onConflictDoNothing()
+              .returning())[0];
+    if (made) return made;
+    // Two taps on "create account" at once: the other one got there between the checks above
+    // and this write. Said as the checks would have said it, not as a server error.
+    if (await getAccountByAuthUser(input.authUserId)) {
+      throw new DomainError('This login already has an F2M profile', 'ACCOUNT_EXISTS', 409);
+    }
+    throw new DomainError('This phone number already has an F2M account', 'PHONE_TAKEN', 409);
   });
 }
 

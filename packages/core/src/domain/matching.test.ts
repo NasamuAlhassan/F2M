@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { db } from '../db/client';
-import { demands } from '../db/schema';
+import { demands, lots } from '../db/schema';
 import { getContract, listContractsForFarmer } from './contracts';
 import { createDemand } from './demands';
 import { registerFarmer } from './farmers';
@@ -116,6 +116,25 @@ describe('offer lifecycle (yam fixtures)', () => {
     expect(types).toEqual(['LOT_REGISTERED', 'MATCHED', 'CONTRACT_ACCEPTED']);
 
     // Close the 50kg still wanted, or it would bid on the next test's yam listing.
+    (await db.update(demands).set({ status: 'cancelled' }).where(eq(demands.id, demand.id)));
+  });
+
+  it('never bids on a listing that has lapsed but is not yet swept', async () => {
+    const farmer = await registerFarmer({ phone: '0261000091', name: 'Lapsed Lister', regionCode: 'BONO_EAST' });
+    const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'YAM', unitCode: 'HUNDRED', unitQty: 1, declaredBand: 'A' });
+    // Its 30 days ran out a minute ago; the sweep that marks it expired has not come round yet.
+    await db.update(lots).set({ expiresAt: Date.now() - 60_000 }).where(eq(lots.id, lot.id));
+    const demand = await createDemand({
+          buyerId: await demoBuyerId(),
+          commodityCode: 'YAM',
+          quantityKg: 250,
+          minBand: 'B',
+          basePricePerKg: 350,
+          windowStart: Date.now(),
+          windowEnd: Date.now() + 14 * DAY,
+          regionCode: 'GREATER_ACCRA',
+        });
+    expect(await openOfferFor(farmer.id, lot.id)).toBeUndefined();
     (await db.update(demands).set({ status: 'cancelled' }).where(eq(demands.id, demand.id)));
   });
 

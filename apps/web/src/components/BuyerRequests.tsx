@@ -51,11 +51,15 @@ interface Candidate {
   maxUnits: number;
 }
 
+const BAND_RANK: Record<string, number> = { A: 0, B: 1, C: 2 };
+
 function candidates(request: FarmerRequest, lots: Lot[], registries: Registries | undefined): Candidate[] {
   const crop = registries?.commodities.find((c) => c.code === request.commodityCode);
   if (!crop) return [];
   return lots
     .filter((l) => l.commodityCode === request.commodityCode && (l.status === 'registered' || l.status === 'matched') && l.remainingKg > 0)
+    // A combined order takes nothing below its lowest grade (the server refuses it): do not offer such a lot.
+    .filter((l) => !request.combined || !(l.declaredBand in BAND_RANK) || !(request.minBand in BAND_RANK) || BAND_RANK[l.declaredBand]! <= BAND_RANK[request.minBand]!)
     .flatMap((lot) => {
       const unit = crop.units.find((u) => u.name === lot.unitName);
       if (!unit || unit.kgPerUnit <= 0) return [];

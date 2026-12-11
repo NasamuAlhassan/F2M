@@ -2,22 +2,25 @@ import {
   buyerPays,
   manualPayInstructions,
   addPhoto,
-  dealNextStep,
+  dealNextSteps,
   advanceFor,
   CLAIM_REASONS,
   confirmPickup,
   confirmReceipt,
   farmerPaid,
-  fitForContract,
+  fitForContractFrom,
   fileClaim,
   claimForParty,
-  refundOwedOn,
+  refundsOwedOn,
+  refundedFrom,
+  farmerPaidFor,
   listClaimsForContract,
   phonesVisible,
   orderTotal,
-  stillHeld,
+  stillHeldFrom,
   contractLedger,
   contractPriceTerms,
+  db,
   DomainError,
   getCommodityById,
   getContract,
@@ -25,7 +28,6 @@ import {
   getLot,
   getMatch,
   getRegion,
-  getTrace,
   listContractsForBuyer,
   listGradingsForContract,
   listPaymentsForContract,
@@ -35,7 +37,11 @@ import {
   t,
   type Contract,
   mediaUrl,
+  notFound,
+  orderTrace,
+  schema,
 } from '@ftm/core';
+import { eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
@@ -48,16 +54,16 @@ const claimSchema = z.object({
 
 /** Phase 3: where the order's money stands — for the order page and the farmer's screens alike. */
 export async function settlementView(contract: Contract) {
-  const { landed, pending } = await farmerPaid(contract.id);
+  const paid = await farmerPaid(contract.id);
   return {
     total: orderTotal(contract),
     /** F2M's fee, paid by the buyer on top of the total (0 when there is none), and what the buyer pays in all. */
     platformFee: contract.platformFee,
     buyerPays: buyerPays(contract),
     advance: advanceFor(contract),
-    paidToFarmer: landed,
-    onTheWay: pending,
-    stillHeld: await stillHeld(contract),
+    paidToFarmer: paid.landed,
+    onTheWay: paid.pending,
+    stillHeld: stillHeldFrom(contract, paid),
     deduction: contract.deductionAmount ?? 0,
     receiptDueAt: contract.receiptDueAt,
     deliveredAt: contract.deliveredAt,
@@ -74,27 +80,42 @@ async function ownedContract(req: FastifyRequest, id: string): Promise<Contract>
 }
 
 export async function contractRoutes(app: FastifyInstance): Promise<void> {
+  // A fixed number of queries however many orders the buyer has: each lookup is one query for the whole list.
   app.get('/contracts', { preHandler: [app.authBuyer] }, async (req) => {
+    const list = await listContractsForBuyer(req.user.sub);
+    if (list.length === 0) return { contracts: [] };
+    const [lotRows, farmerRows, nextSteps, refundOwed, paid] = await Promise.all([
+      db.select().from(schema.lots).where(inArray(schema.lots.id, [...new Set(list.map((c) => c.lotId))])),
+      db.select().from(schema.farmers).where(inArray(schema.farmers.id, [...new Set(list.map((c) => c.farmerId))])),
+      // Whose move it is, the same answer the deal page gives (null once nothing is left to do).
+      dealNextSteps(list),
+      refundsOwedOn(list), // pilot rail: not yet sent back to the buyer
+      farmerPaidFor(list.filter((c) => c.state === 'CANCELLED_REFUNDED').map((c) => c.id)),
+    ]);
+    const lotById = new Map(lotRows.map((l) => [l.id, l]));
+    const farmerById = new Map(farmerRows.map((f) => [f.id, f]));
     return {
-      contracts: await Promise.all((await listContractsForBuyer(req.user.sub)).map(async (c) => {
-                const lot = await getLot(c.lotId);
-                const commodity = getCommodityById(c.commodityId);
-                const farmer = await getFarmerById(c.farmerId);
-                // Whose move it is, the same answer the deal page gives (null once nothing is left to do).
-                const next = await dealNextStep(c);
-                return {
-                  ...c,
-                  priceTerms: contractPriceTerms(c),
-                  nextActor: next?.actor ?? null,
-                  nextAction: next?.action ?? null,
-                  nextDueAt: next?.dueAt ?? null,
-                  lotCode: lot.lotCode,
-                  commodityCode: commodity.code,
-                  commodityName: t('en', commodity.nameKey),
-                  farmerName: farmer?.name ?? null,
-                  refundOwed: await refundOwedOn(c), // pilot rail: not yet sent back to the buyer
-                };
-              })),
+      contracts: list.map((c) => {
+        const lot = lotById.get(c.lotId);
+        if (!lot) throw notFound('lot');
+        const commodity = getCommodityById(c.commodityId);
+        const farmer = farmerById.get(c.farmerId);
+        const next = nextSteps.get(c.id);
+        return {
+          ...c,
+          priceTerms: contractPriceTerms(c),
+          nextActor: next?.actor ?? null,
+          nextAction: next?.action ?? null,
+          nextDueAt: next?.dueAt ?? null,
+          lotCode: lot.lotCode,
+          commodityCode: commodity.code,
+          commodityName: t('en', commodity.nameKey),
+          farmerName: farmer?.name ?? null,
+          refundOwed: refundOwed.get(c.id)!,
+          // A refunded order: what went back to the buyer (an advance on its way stays out). Null otherwise.
+          refundAmount: refundedFrom(c, paid.get(c.id) ?? { landed: 0, pending: 0 }),
+        };
+      }),
     };
   });
 
@@ -105,7 +126,7 @@ export async function contractRoutes(app: FastifyInstance): Promise<void> {
     const farmer = await getFarmerById(contract.farmerId);
     const commodity = getCommodityById(contract.commodityId);
     const match = await getMatch(contract.matchId);
-    const fit = await fitForContract(contract);
+    const fit = fitForContractFrom(contract, lot, (await db.select().from(schema.demands).where(eq(schema.demands.id, contract.demandId)))[0]);
     return {
       contract: { ...contract, priceTerms: contractPriceTerms(contract) },
       match: {
@@ -141,7 +162,7 @@ export async function contractRoutes(app: FastifyInstance): Promise<void> {
         reasons: g.reasons ? JSON.parse(g.reasons) : [],
         rawResponse: undefined,
       })),
-      trace: await getTrace(contract.lotId),
+      trace: await orderTrace(contract.lotId, [contract.id]), // this order's steps only: a lot can be sold in parts
     };
   });
 

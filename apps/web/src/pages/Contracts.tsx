@@ -79,7 +79,9 @@ function moneyOf(c: ContractListRow, t: Translate): { state: MoneyStateKind; amo
     case 'SETTLED':
       return { state: 'paid', amount: Math.max(0, total - (c.deductionAmount ?? 0)) };
     case 'CANCELLED_REFUNDED':
-      return c.refundOwed ? { state: 'held', amount: c.refundOwed, label: t('web.contracts.moneyOwedYou', 'Owed back to you') } : { state: 'refunded', amount: left + (c.platformFee ?? 0) };
+      if (c.refundOwed) return { state: 'held', amount: c.refundOwed, label: t('web.contracts.moneyOwedYou', 'Owed back to you') };
+      // The server's own figure for what went back; the sum is only for an older server.
+      return { state: 'refunded', amount: c.refundAmount ?? left + (c.platformFee ?? 0) };
     case 'CANCELLED':
     case 'DECLINED':
     case 'EXPIRED':

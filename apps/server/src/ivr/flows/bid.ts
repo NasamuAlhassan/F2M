@@ -13,7 +13,7 @@ import {
   type I18nText,
 } from '@ftm/core';
 import type { IvrCtx, IvrFlow, IvrNode, IvrResult } from '../machine';
-import { cropSay, farmerOf, flash, forgetTries, HINT_KEY, HINT_NUMBER, keysOnly, takeFlash, tried, typedCount, typedPrice, typeOrSay, unitSay } from './common';
+import { again, cropSay, farmerOf, flash, forgetTries, HINT_KEY, HINT_NUMBER, keysOnly, takeFlash, tried, typedCount, typedPrice, typeOrSay, unitSay } from './common';
 
 /**
  * Hearing an offer (Phase 1, voice negotiation Phase 2 — vision §8): the call
@@ -125,7 +125,7 @@ const main: IvrNode = {
       return { next: 'bid_counter_price' };
     }
     if (digits === '0' && fromLine(ctx)) return { next: 'line_offers' };
-    return { next: 'bid_main' }; // 4, or any other key — say it again
+    return digits === '4' ? { next: 'bid_main' } : again('bid_main'); // 4 hears it again; any other key is a slip
   },
 };
 
@@ -139,10 +139,12 @@ const counterPrice: IvrNode = {
     HINT_NUMBER,
   ],
   onDigits: (digits, ctx) => {
+    // No counter at all: 0 goes back to the offer, where she can still accept or reject it.
+    if (/^0+$/.test(digits)) return { next: 'bid_main' };
     const price = typedPrice(digits);
     if (!price) {
       flash(ctx, 'voice.common.sorry');
-      return { next: 'bid_counter_price' };
+      return again('bid_counter_price');
     }
     counterOf(ctx).pricePerUnit = price;
     return { next: 'bid_counter_units' };
@@ -173,7 +175,7 @@ const counterUnits: IvrNode = {
     const n = typedCount(digits);
     if (n === null) {
       flash(ctx, 'voice.common.sorry');
-      return { next: 'bid_counter_units' };
+      return again('bid_counter_units');
     }
     counterOf(ctx).units = n;
     return { next: 'bid_counter_confirm' };
@@ -183,7 +185,8 @@ const counterUnits: IvrNode = {
 const counterConfirm: IvrNode = {
   key: 'bid_counter_confirm',
   guard: bidGuard,
-  back: 'bid_counter_price',
+  // 2 changes the counter; 0 leaves it, back to the offer itself (accept, reject, or counter afresh).
+  back: 'bid_main',
   say: async (ctx) => {
     const v = await view(ctx);
     const c = counterOf(ctx);
@@ -209,7 +212,7 @@ const counterConfirm: IvrNode = {
       ctx.state.counter = {};
       return { next: 'bid_counter_price' };
     }
-    if (digits !== '1') return { next: 'bid_counter_confirm' };
+    if (digits !== '1') return again('bid_counter_confirm');
     const farmer = (await farmerOf(ctx))!;
     const offerId = offerIdOf(ctx)!;
     const c = counterOf(ctx);

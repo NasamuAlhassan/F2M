@@ -20,7 +20,10 @@ import {
   type I18nText,
 } from '@ftm/core';
 import type { UssdScreen } from '../machine';
-import { invalid, listLines, paginate, parseSelection } from './common';
+import { invalid, listLines, pageKeys, paginate, parseSelection } from './common';
+
+/** Job offers on one screen (each line is about 40 characters); 9 shows the rest. */
+const OFFERS_PER_PAGE = 3;
 
 // ---- Registration ----
 
@@ -39,24 +42,19 @@ export const driverRegName: UssdScreen = {
 export const driverRegRegion: UssdScreen = {
   key: 'driver_reg_region',
   render: (ctx) => {
-    const page = (ctx.data.drvRegionPage as number) ?? 0;
-    const { pageItems, hasMore } = paginate(listRegions(), page);
+    const { pageItems, hasMore, page } = paginate(listRegions(), (ctx.data.drvRegionPage as number) ?? 0);
     return [
       { key: 'ussd.driver.reg.region' },
       ...listLines(
         pageItems.map((r) => t(ctx.locale, r.nameKey)),
-        { hasMore, back: false },
+        { hasMore, back: page > 0 }, // 0 goes back a page: a region skipped past stays in reach
       ),
     ];
   },
   handleInput: (input, ctx) => {
-    const page = (ctx.data.drvRegionPage as number) ?? 0;
     const regions = listRegions();
-    const { pageItems, hasMore, start } = paginate(regions, page);
-    if (input === '9' && hasMore) {
-      ctx.data.drvRegionPage = page + 1;
-      return { next: 'driver_reg_region' };
-    }
+    const { pageItems, hasMore, start } = paginate(regions, (ctx.data.drvRegionPage as number) ?? 0);
+    if (pageKeys(input, ctx, 'drvRegionPage', hasMore) === 'turned') return { next: 'driver_reg_region' };
     const idx = parseSelection(input, pageItems.length, start);
     if (idx === null) return invalid();
     ctx.data.drvRegion = regions[idx]!.code;
@@ -149,6 +147,7 @@ export const driverHome: UssdScreen = {
   handleInput: (input, ctx) => {
     switch (input) {
       case '1':
+        ctx.data.drvOffersPage = 0;
         return { next: 'driver_offers' };
       case '2':
         return { next: 'driver_active' };
@@ -174,10 +173,12 @@ export const driverOffers: UssdScreen = {
     const offers = await listOffersForDriver(ctx.driver.id);
     ctx.data.drvOfferJobIds = offers.map((o) => o.jobId);
     if (offers.length === 0) return [{ key: 'ussd.driver.offers.none' }, { key: 'ussd.common.back' }];
+    const { pageItems, hasMore, page } = paginate(offers, (ctx.data.drvOffersPage as number) ?? 0, OFFERS_PER_PAGE);
+    ctx.data.drvOffersPage = page;
     return [
       { key: 'ussd.driver.offers.title' },
       ...listLines(
-        await Promise.all(offers.map(async (o) => {
+        await Promise.all(pageItems.map(async (o) => {
                     const { quantityKg } = await jobSummary(o.job);
                     return t(ctx.locale, 'ussd.driver.offers.item', {
                       code: o.job.jobCode,
@@ -186,14 +187,17 @@ export const driverOffers: UssdScreen = {
                       fee: formatGhs(o.job.quoteAmount),
                     });
                   })),
-        { hasMore: false },
+        { hasMore },
       ),
     ];
   },
   handleInput: (input, ctx) => {
-    if (input === '0') return { next: 'driver_home' };
     const jobIds = (ctx.data.drvOfferJobIds as string[]) ?? [];
-    const idx = parseSelection(input, jobIds.length, 0);
+    const { pageItems, hasMore, start } = paginate(jobIds, (ctx.data.drvOffersPage as number) ?? 0, OFFERS_PER_PAGE);
+    const turn = pageKeys(input, ctx, 'drvOffersPage', hasMore);
+    if (turn === 'leave') return { next: 'driver_home' };
+    if (turn) return { next: 'driver_offers' };
+    const idx = parseSelection(input, pageItems.length, start);
     if (idx === null) return invalid();
     ctx.data.drvJobId = jobIds[idx];
     return { next: 'driver_offer_detail' };

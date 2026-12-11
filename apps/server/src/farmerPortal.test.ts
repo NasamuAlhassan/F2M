@@ -95,6 +95,41 @@ describe('farmer web portal (M22)', () => {
     expect((await listContractsForFarmer(farmer.id)).map((c) => c.id)).toEqual([contractId]);
   });
 
+  it('counts every payout in "earned so far", and a delivered sale as one in progress', async () => {
+    await yamJanitor();
+    const phone = '+233207460919';
+    const buyer = await testBuyer();
+    const farmer = await registerFarmer({ phone, name: 'Busy Farmer', regionCode: 'BONO_EAST' });
+    await registerLot({ farmerId: farmer.id, commodityCode: 'YAM', unitCode: 'HUNDRED', unitQty: 2, declaredBand: 'B' });
+    await createDemand({
+            buyerId: buyer.id,
+            commodityCode: 'YAM',
+            quantityKg: 600,
+            minBand: 'B',
+            basePricePerKg: 400,
+            windowStart: Date.now(),
+            windowEnd: Date.now() + 7 * DAY,
+            regionCode: 'GREATER_ACCRA',
+          });
+    const contract = await acceptFor(farmer.id);
+    // Delivered, not yet received: still a sale in progress.
+    await db.update(schema.contracts).set({ state: 'DELIVERED' }).where(eq(schema.contracts.id, contract.id));
+    // More payouts than the list shows (it keeps the newest 50), plus money that is not hers to count.
+    await db.insert(schema.payments).values([
+      ...Array.from({ length: 55 }, (_, i) => ({
+        contractId: contract.id, direction: 'disbursement' as const, provider: 'mock' as const, providerRef: `earned-${contract.id}-${i}`,
+        amount: 100, currency: 'GHS', counterpartyMsisdn: phone, status: 'successful' as const, createdAt: Date.now() - i * 1000,
+      })),
+      { contractId: contract.id, direction: 'disbursement' as const, provider: 'mock' as const, providerRef: `pending-${contract.id}`, amount: 7000, currency: 'GHS', counterpartyMsisdn: phone, status: 'pending' as const },
+      { contractId: contract.id, direction: 'collection' as const, provider: 'mock' as const, providerRef: `hold-${contract.id}`, amount: 9000, currency: 'GHS', counterpartyMsisdn: '+233200000000', status: 'successful' as const },
+    ]);
+
+    const dash = await app.inject({ method: 'GET', url: '/api/farmer/dashboard', headers: { authorization: `Bearer ${await farmerToken(phone)}` } });
+    expect(dash.statusCode).toBe(200);
+    expect(dash.json().stats.totalEarned).toBe(5500);
+    expect(dash.json().stats.matchedContracts).toBe(1);
+  });
+
   it('lists a lot from the web with an ask price the marketplace then shows', async () => {
     await yamJanitor();
     const phone = '+233207460202';

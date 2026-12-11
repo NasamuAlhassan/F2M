@@ -146,6 +146,19 @@ describe('who counts as one voice', () => {
     expect(r.headline!.kinds).toEqual(['report', 'ask']);
   });
 
+  it('keeps asks to 40% even when one firm source stands among many asking people', () => {
+    // One deal at 100 and six farmers asking 150: the per-person cap alone would leave the asks with most of the
+    // weight and the asks would set the "confirmed" figure on their own. With the asks held to 40%, the deal leads.
+    const rows = [
+      row({ pricePerKg: 100, source: 'deal', dataset: null, reporterKey: 'deal:one' }),
+      ...Array.from({ length: 6 }, (_, i) => row({ pricePerKg: 150, source: 'ask', dataset: null, reporterKey: `farmer:loud${i}` })),
+    ];
+    const r = evaluateCrop(rows, ctx());
+    expect(r.status).toBe('confirmed');
+    expect(r.headline!.pricePerKg).toBeLessThan(150);
+    expect(r.observed!.kind).toBe('deal');
+  });
+
   it('counts two deals between the same accounts within a week as one report', () => {
     const deals = [row({ pricePerKg: 100, source: 'deal', dataset: null, reporterKey: 'deal:c1', ago: 1 }), row({ pricePerKg: 101, source: 'deal', dataset: null, reporterKey: 'deal:c2', ago: 3 })];
     const parties = (key: string) => (key.startsWith('deal:') ? { pair: 'buyerA|farmerB', linked: false } : null);

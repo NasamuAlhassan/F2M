@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import { asc, eq } from 'drizzle-orm';
 import { db } from '../db/client';
 import { drivers, vehicleClasses, type Driver, type VehicleClass } from '../db/schema';
+import { getBuyerByPhone } from './buyers';
 import { DomainError, notFound } from './errors';
 import { assertLocale, getFarmerByPhone, normalizePhone, toMsisdn } from './farmers';
 import { getRegion } from './registries';
@@ -40,6 +41,10 @@ export async function registerDriver(input: RegisterDriverInput): Promise<Driver
   // One role per phone in v1 — a farmer phone cannot double as a driver phone.
   if (await getFarmerByPhone(phone)) {
     throw new DomainError('This phone number is already registered as a farmer', 'ROLE_TAKEN', 409);
+  }
+  // Nor a buyer's: one who signed up on the web could otherwise register as a driver by USSD.
+  if (await getBuyerByPhone(phone)) {
+    throw new DomainError('This phone number is already registered as a buyer', 'ROLE_TAKEN', 409);
   }
   return (await db
         .insert(drivers)

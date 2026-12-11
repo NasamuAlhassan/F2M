@@ -1,22 +1,23 @@
 import {
   createDemand,
+  db,
   demandPriceTerms,
   DomainError,
-  getContractByMatchId,
   getDemand,
-  getFarmerById,
-  getLot,
   gradeBandSchema,
   listDemandsByBuyer,
   listCandidatesForDemand,
   listMatchesWithFit,
   listOffersForDemand,
+  notFound,
   priceTermsSchema,
+  schema,
   withdrawDemand,
 } from '@ftm/core';
+import { inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { offerView } from './offers';
+import { offerViews } from './offers';
 
 const createDemandSchema = z.object({
   commodityCode: z.string(),
@@ -71,35 +72,50 @@ export async function demandRoutes(app: FastifyInstance): Promise<void> {
     if (demand.buyerId !== req.user.sub) {
       throw new DomainError('Not your demand', 'FORBIDDEN', 403);
     }
-    const matches = await Promise.all((await listMatchesWithFit(id)).map(async (m) => {
-          const contract = await getContractByMatchId(m.id);
-          const lot = await getLot(m.lotId);
-          const farmer = await getFarmerById(lot.farmerId);
-          return {
-            id: m.id,
-            lotId: m.lotId,
-            lotCode: lot.lotCode,
-            farmerName: farmer?.name ?? null,
-            farmerRegion: farmer?.regionCode ?? null,
-            farmerDistrict: farmer?.district ?? null,
-            lotCommunity: lot.community ?? null,
-            allocatedKg: m.allocatedKg,
-            score: m.score,
-            breakdown: m.breakdown,
-            fit: m.fit,
-            gaps: m.gaps,
-            missing: m.missing,
-            explain: m.explain,
-            status: m.status,
-            offeredAt: m.offeredAt,
-            expiresAt: m.expiresAt,
-            contractId: contract?.id ?? null,
-            contractState: contract?.state ?? null,
-          };
-        }));
+    // Each match's order, listing and farmer: one query each for the whole list.
+    const fitted = await listMatchesWithFit(id);
+    const [contractRows, lotRows] = fitted.length
+      ? await Promise.all([
+          db.select().from(schema.contracts).where(inArray(schema.contracts.matchId, fitted.map((m) => m.id))),
+          db.select().from(schema.lots).where(inArray(schema.lots.id, [...new Set(fitted.map((m) => m.lotId))])),
+        ])
+      : [[], []];
+    const farmerIds = [...new Set(lotRows.map((l) => l.farmerId))];
+    const farmerRows = farmerIds.length ? await db.select().from(schema.farmers).where(inArray(schema.farmers.id, farmerIds)) : [];
+    const contractByMatch = new Map<string, (typeof contractRows)[number]>();
+    for (const c of contractRows) if (!contractByMatch.has(c.matchId)) contractByMatch.set(c.matchId, c);
+    const lotById = new Map(lotRows.map((l) => [l.id, l]));
+    const farmerById = new Map(farmerRows.map((f) => [f.id, f]));
+    const matches = fitted.map((m) => {
+      const contract = contractByMatch.get(m.id);
+      const lot = lotById.get(m.lotId);
+      if (!lot) throw notFound('lot');
+      const farmer = farmerById.get(lot.farmerId);
+      return {
+        id: m.id,
+        lotId: m.lotId,
+        lotCode: lot.lotCode,
+        farmerName: farmer?.name ?? null,
+        farmerRegion: farmer?.regionCode ?? null,
+        farmerDistrict: farmer?.district ?? null,
+        lotCommunity: lot.community ?? null,
+        allocatedKg: m.allocatedKg,
+        score: m.score,
+        breakdown: m.breakdown,
+        fit: m.fit,
+        gaps: m.gaps,
+        missing: m.missing,
+        explain: m.explain,
+        status: m.status,
+        offeredAt: m.offeredAt,
+        expiresAt: m.expiresAt,
+        contractId: contract?.id ?? null,
+        contractState: contract?.state ?? null,
+      };
+    });
     // Phase 1: the negotiations this request started or received, beside the
     // older match list (which only shows how the engine scored each lot).
-    const offers = await Promise.all((await listOffersForDemand(id)).map(offerView));
+    const offers = await offerViews(await listOffersForDemand(id));
     return { demand: { ...demand, priceTerms: demandPriceTerms(demand) }, matches, offers };
   });
 }

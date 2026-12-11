@@ -119,11 +119,15 @@ describe('the sweep', () => {
     expect(requested).toHaveLength(0);
   });
 
-  it('starts the fetch in the background when it is on, once per source, and the sweep still ends cleanly', async () => {
+  it('starts the fetch in the background when it is on, one source per sweep, and the sweep still ends cleanly', async () => {
     await expect(sweepOnce(Date.now(), { alerts: false })).resolves.toBeDefined();
+    await vi.waitFor(async () => expect((await getFetch('mofa-srid'))?.lastError).toMatch(/403/));
+    expect(requested).toEqual(['https://srid.mofa.gov.gh/node/18']);
+    // One slow download per sweep (a server function has 60 seconds): the next sweep takes WFP.
+    await sweepOnce(Date.now(), { alerts: false });
     await vi.waitFor(async () => expect((await getFetch('wfp-hdx'))?.lastError).toMatch(/403/));
     expect(requested).toEqual(['https://srid.mofa.gov.gh/node/18', 'https://data.humdata.org/api/3/action/package_show?id=wfp-food-prices-for-ghana']);
-    // The next minute's sweep finds both inside their 20 hours and asks nobody.
+    // The sweep after that finds both inside their 20 hours and asks nobody.
     await sweepOnce(Date.now(), { alerts: false });
     await new Promise((r) => setTimeout(r, 50));
     expect(requested).toHaveLength(2);

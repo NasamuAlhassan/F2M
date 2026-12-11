@@ -1,4 +1,4 @@
-import { config, getCommodityByCode, recordPrice } from '@ftm/core';
+import { config, getCommodityByCode, recordPrice, registerFarmer, registerLot } from '@ftm/core';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildServer } from './buildServer';
@@ -30,6 +30,19 @@ describe('GET /api/prices/overview', () => {
     expect(plantain).toHaveProperty('supplyKg');
     expect(plantain).toHaveProperty('demandKg');
     expect(body.crops.length).toBeGreaterThanOrEqual(13);
+  });
+
+  it('counts supply and demand in the region asked for, like its prices', async () => {
+    const farmer = await registerFarmer({ phone: '+233207746001', name: 'Overview Farmer', regionCode: 'UPPER_WEST' });
+    await registerLot({ farmerId: farmer.id, commodityCode: 'RICE', unitCode: 'BAG_50KG', unitQty: 7, declaredBand: 'B' });
+    const rice = async (query: string) =>
+      (await get(`/api/prices/overview${query}`)).json().crops.find((c: { commodityCode: string }) => c.commodityCode === 'RICE');
+    const where = (await get('/api/prices/crop/RICE')).json().whereItIs as Array<{ regionCode: string; supplyKg: number; demandKg: number; sellers: number }>;
+    const upperWest = where.find((r) => r.regionCode === 'UPPER_WEST')!;
+    expect(await rice('?regionCode=UPPER_WEST')).toMatchObject({ supplyKg: upperWest.supplyKg, demandKg: upperWest.demandKg, sellers: upperWest.sellers });
+    // Another region does not count the 350 kg listed in Upper West.
+    const volta = await rice('?regionCode=VOLTA');
+    expect(volta.supplyKg + 350).toBeLessThanOrEqual((await rice('')).supplyKg);
   });
 });
 
