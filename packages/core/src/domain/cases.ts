@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, max, ne, or, sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import { buyers, contracts, drivers, farmers, supportCaseEvents, supportCases, CASE_CATEGORIES, CASE_STATUSES, type SupportCase } from '../db/schema';
 import { queueBuyerNotification } from './buyerNotifications';
@@ -193,13 +193,28 @@ export async function addReporterNote(id: string, who: Reporter, text: string): 
   }
 }
 
+/**
+ * Since when an open report has waited on the desk: when it was filed or reopened, or a reviewer
+ * last acted on it. Not `updatedAt`: the reporter's own notes move that, and someone chasing an
+ * untouched report must not push it off the overdue list.
+ */
+async function waitingSince(c: SupportCase): Promise<number> {
+  const row = (
+    await db
+      .select({ at: max(supportCaseEvents.createdAt) })
+      .from(supportCaseEvents)
+      .where(and(eq(supportCaseEvents.caseId, c.id), or(ne(supportCaseEvents.actor, 'reporter'), ne(supportCaseEvents.kind, 'note'))))
+  )[0];
+  return row?.at ?? c.createdAt;
+}
+
 async function describeForReview(c: SupportCase, now: number) {
   const reporter = await person({ kind: c.reporterKind, id: c.reporterId });
   const contract = c.contractId ? (await db.select().from(contracts).where(eq(contracts.id, c.contractId)))[0] : undefined;
   return {
     ...c,
     callbackRequested: (await callbackCaseIds([c.id])).size > 0,
-    overdue: c.status === 'open' && now - c.updatedAt > CASE_OVERDUE_MS,
+    overdue: c.status === 'open' && now - (await waitingSince(c)) > CASE_OVERDUE_MS,
     reporter: reporter ? { name: reporter.name, phone: reporter.phone } : null,
     order: contract ? { id: contract.id, state: contract.state, commodity: getCommodityById(contract.commodityId).code, quantityKg: contract.quantityKg } : null,
   };

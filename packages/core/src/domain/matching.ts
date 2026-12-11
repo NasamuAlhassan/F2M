@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, lt } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lt, or } from 'drizzle-orm';
 import { db } from '../db/client';
 import {
   contracts,
@@ -125,7 +125,13 @@ async function matchDemand(demand: Demand, onlyLotId?: string): Promise<OfferRes
   let candidates = (await db
       .select()
       .from(lots)
-      .where(and(eq(lots.commodityId, demand.commodityId), inArray(lots.status, ['registered', 'matched']), gt(lots.remainingKg, 0))));
+      .where(and(
+              eq(lots.commodityId, demand.commodityId),
+              inArray(lots.status, ['registered', 'matched']),
+              gt(lots.remainingKg, 0),
+              // A listing past its 30 days is off the market even before the sweep marks it expired.
+              or(isNull(lots.expiresAt), gt(lots.expiresAt, now)),
+            )));
   if (onlyLotId) candidates = candidates.filter((l) => l.id === onlyLotId);
   candidates = candidates.filter((l) => clockCompatible(l, demand, commodity.clock) && gradeAccepted(l, demand));
 

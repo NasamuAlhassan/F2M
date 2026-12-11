@@ -41,6 +41,7 @@ describe('choices a farmer must tell apart', () => {
     ['ussd.offer.accept', 'ussd.offer.decline'],
     ['ussd.claim.accept', 'ussd.claim.refuse'],
     ['ussd.grade.agree', 'ussd.grade.dispute'],
+    ['ussd.resume.yes', 'ussd.resume.again'],
   ];
   /** The words that follow each number, without punctuation or a trailing "or". */
   const options = (text: string) =>

@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm';
 import { db } from '../db/client';
-import { contracts, demands, farmers, lots, offers, payments, type ContractState, type Demand, type Offer } from '../db/schema';
+import { buyers, contracts, demands, farmers, lots, offers, payments, type ContractState, type Demand, type Offer } from '../db/schema';
 import { t } from '../i18n';
 import { transitionContract } from '../state/contractMachine';
 import { queueBuyerNotification } from './buyerNotifications';
@@ -221,13 +221,31 @@ const CAN_CALL_OFF: ContractState[] = ['ACCEPTED', 'FUNDING_FAILED', 'FUNDS_HELD
  * so that no part can be collected half-way through (contractMachine).
  */
 export async function giveUpFunding(contractId: string, demandId: string): Promise<void> {
-  await db.transaction(async (tx) => {
+  const cancelled = await db.transaction(async (tx) => {
     await tx.select({ id: demands.id }).from(demands).where(eq(demands.id, demandId)).for('update');
     const state = (await tx.select({ state: contracts.state }).from(contracts).where(eq(contracts.id, contractId)))[0]?.state;
     if (state === 'ACCEPTED') await transitionContract(contractId, 'FUNDING_FAILED', { type: 'system' });
-    else if (state !== 'FUNDING_FAILED') return; // paid, or already cancelled
+    else if (state !== 'FUNDING_FAILED') return false; // paid, or already cancelled
     await transitionContract(contractId, 'CANCELLED', { type: 'system' });
     await unwindCombinedIfShort(demandId, [contractId]);
+    return true;
+  });
+  if (!cancelled) return;
+  // The farmer was told the deal was agreed and the buyer was paying: they must hear it is off,
+  // or they may hand the produce over. A combined order that fell short with it told everyone already.
+  const demand = (await db.select().from(demands).where(eq(demands.id, demandId)))[0];
+  if (demand?.combinedConfirmedAt && demand.status === 'cancelled') return;
+  const order = (await db.select().from(contracts).where(eq(contracts.id, contractId)))[0];
+  const farmer = order ? (await db.select().from(farmers).where(eq(farmers.id, order.farmerId)))[0] : undefined;
+  if (!order || !farmer) return;
+  const buyer = (await db.select().from(buyers).where(eq(buyers.id, order.buyerId)))[0];
+  await queueSms({
+    phone: farmer.phone,
+    locale: farmer.locale,
+    templateKey: 'sms.orderUnpaid',
+    params: { buyer: buyer?.company ?? buyer?.name ?? 'The buyer', commodity: t(farmer.locale, getCommodityById(order.commodityId).nameKey) },
+    contractId,
+    lotId: order.lotId,
   });
 }
 

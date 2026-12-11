@@ -264,7 +264,7 @@ describe('one combined order', () => {
     // Farmer A says yes on USSD: the screen says what the yes is to.
     const yes = await dial(a.farmer.phone, ['2', '1', '1']);
     expect(yes[2]).toContain('Combined order');
-    expect(yes[2]).toContain('Asked through Tamale Co-op');
+    expect(yes[2]).toContain('Via Tamale Co-op');
     expect(yes[3]).toContain('Nothing is sold until the buyer confirms');
     expect(await contractsOn(demand.id)).toHaveLength(0);
     expect((await getLot(lotA.id)).remainingKg).toBe(300);

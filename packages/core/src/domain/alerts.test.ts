@@ -90,6 +90,19 @@ describe('a new listing reaches the buyers it matters to', () => {
     expect(got.some((n) => n.message.includes('Garu'))).toBe(true);
   });
 
+  it("sets the asking price against F2M's estimate, and never calls that estimate the market", async () => {
+    const b = await registerBuyer({ phone: '+233556001111', name: 'Maize Watcher', regionCode: 'GREATER_ACCRA' });
+    const now = Date.now();
+    for (let i = 0; i < 6; i += 1) await recordPrice({ commodityId: crop('MAIZE'), pricePerKg: 500, source: 'deal', refId: `alert-mz-${i}`, observedAt: now - (i + 1) * DAY });
+    await createWatch({ role: 'buyer', ownerId: b.id, commodityCode: 'MAIZE', kind: 'listing', thresholdPerKg: 5000 });
+    const farmer = await registerFarmer({ phone: '+233207560006', name: 'Maize Farmer', regionCode: 'NORTHERN' });
+    // GHS 400 for a 100 kg bag = 400 pesewas/kg, against deals at 500.
+    const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'MAIZE', unitCode: 'BAG_100KG', unitQty: 2, declaredBand: 'B', askingPricePerUnit: 40_000 });
+    const got = (await noteFor(b.id)).find((n) => n.lotId === lot.id)!;
+    expect(got.message).toMatch(/% under F2M's estimate\./);
+    expect(got.message).not.toMatch(/market/i);
+  });
+
   it('stops at the configured number of people', async () => {
     config.ALERT_MAX_RECIPIENTS = 2;
     const farmer = await registerFarmer({ phone: '+233207560005', name: 'Pepper Farmer', regionCode: 'ASHANTI' });

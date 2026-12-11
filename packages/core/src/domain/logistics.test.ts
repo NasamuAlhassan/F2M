@@ -1,7 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../db/client';
-import { buyerNotifications, deliveryJobOffers, demands, drivers as driversTable, lots } from '../db/schema';
+import { buyerNotifications, deliveryJobOffers, deliveryJobs, demands, drivers as driversTable, lots } from '../db/schema';
 import { MockPaymentProvider, setPaymentProvider } from '../providers/payment/index';
 import { acceptFor, testBuyer } from '../testing/fixtures';
 import { getContract } from './contracts';
@@ -360,5 +360,16 @@ describe('driver directory & direct hire (M28, D-037)', () => {
     expect(notif!.message).toContain(lot.lotCode);
 
     await expect((() => suggestTransport(contractId, 'not-the-farmer'))()).rejects.toThrow(/Not your contract/);
+  });
+});
+
+describe('a double tap on "find a driver"', () => {
+  it('two transport requests sent at once make one job, so the buyer is not charged twice', async () => {
+    await parkAllDrivers();
+    const { contractId, buyer } = await fundedContract();
+    const results = await Promise.allSettled([requestTransport(contractId, buyer.id), requestTransport(contractId, buyer.id)]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ code: 'JOB_EXISTS' });
+    expect(await db.select().from(deliveryJobs).where(eq(deliveryJobs.contractId, contractId))).toHaveLength(1);
   });
 });

@@ -97,8 +97,39 @@ function rememberRegistered(msisdn: string): void {
 /** A finished USSD session that typed a name and confirmed with 1 was a
  *  registration (or "already registered"): price look-ups never take letters,
  *  and selling is only open to a number that already registered. */
-function looksLikeRegistration(history: string[]): boolean {
-  return history.length >= 4 && history[history.length - 1] === '1' && history.some((h) => /[a-z]/i.test(h));
+function looksLikeRegistration(history: string[], nameTypedBefore = false): boolean {
+  if (history[history.length - 1] !== '1') return false;
+  if (history.some((h) => /[a-z]/i.test(h))) return history.length >= 4;
+  // A sign-up cut off after the name and taken back up on the next dial ("Continue? 1. Yes"):
+  // the name was typed in the session before, so this one holds only numbers.
+  return nameTypedBefore && history.length >= 2 && history[0] === '1';
+}
+
+/** A name typed in a session that was cut off (a reload, never End): the server offers the
+ *  sign-up back for ten minutes, so the note lasts as long. Kept per tab; a hint only. */
+const NAME_NOTE_MS = 10 * 60 * 1000;
+const nameNoteKey = (msisdn: string) => `f2m_sim_named_${msisdn}`;
+function noteNameTyped(msisdn: string): void {
+  try {
+    sessionStorage.setItem(nameNoteKey(msisdn), String(Date.now()));
+  } catch {
+    // Storage blocked: a resumed sign-up is then not recognised, and the guide keeps saying "register".
+  }
+}
+function forgetNameTyped(msisdn: string): void {
+  try {
+    sessionStorage.removeItem(nameNoteKey(msisdn));
+  } catch {
+    // Nothing to forget.
+  }
+}
+function nameTypedLately(msisdn: string): boolean {
+  try {
+    const at = Number(sessionStorage.getItem(nameNoteKey(msisdn)));
+    return at > 0 && Date.now() - at < NAME_NOTE_MS;
+  } catch {
+    return false;
+  }
 }
 
 const SHORTCODE = '*384*7247#';
@@ -476,10 +507,12 @@ export function PhonePage() {
     if (text.startsWith('CON ')) {
       setScreen(text.slice(4));
     } else if (text.startsWith('END ')) {
-      if (looksLikeRegistration(historyRef.current)) {
+      if (looksLikeRegistration(historyRef.current, nameTypedLately(msisdnRef.current))) {
         rememberRegistered(msisdnRef.current);
         setRegSeen(msisdnRef.current);
       }
+      // The session ended properly: the server keeps nothing to offer back.
+      forgetNameTyped(msisdnRef.current);
       setScreen(`${text.slice(4)}\n\n── ${t('web.phone.callEnded', 'Call ended')} ──`);
       sessionRef.current = null;
       historyRef.current = [];
@@ -493,6 +526,7 @@ export function PhonePage() {
     async (input: string) => {
       if (!sessionRef.current) return;
       historyRef.current = [...historyRef.current, input];
+      if (/[a-z]/i.test(input)) noteNameTyped(msisdn);
       setBusy(true);
       try {
         const text = await postForm('/ussd', {
@@ -518,6 +552,8 @@ export function PhonePage() {
     const id = sessionRef.current;
     sessionRef.current = null;
     historyRef.current = [];
+    // End drops the server's draft too, so there is no sign-up to take back up.
+    forgetNameTyped(msisdnRef.current);
     cancelListening();
     endCall(false);
     setScreen('');

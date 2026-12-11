@@ -57,8 +57,22 @@ function zodMessage(err: ZodError): string {
   return parts.join('; ') + (rest > 0 ? ` (+${rest} more)` : '');
 }
 
-export async function buildServer(opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
-  const app = Fastify({ logger: opts.logger ?? true });
+// The carrier's shared secret travels as ?token= (D-047), and some lookups take a phone number:
+// neither belongs in the request log.
+export const logSafeUrl = (url: string): string => url.replace(/([?&](?:token|phone|msisdn|q)=)[^&#]*/gi, '$1[redacted]');
+
+export async function buildServer(opts: { logger?: boolean; logStream?: { write(line: string): void } } = {}): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger:
+      opts.logger === false
+        ? false
+        : {
+            serializers: {
+              req: (req) => ({ method: req.method, url: logSafeUrl(req.url), host: req.host, remoteAddress: req.ip, remotePort: req.socket?.remotePort }),
+            },
+            ...(opts.logStream ? { stream: opts.logStream } : {}),
+          },
+  });
 
   await app.register(formbody); // Africa's Talking posts form-encoded USSD payloads
   await app.register(multipart, { limits: { fileSize: 15 * 1024 * 1024, files: 5 } });
@@ -201,6 +215,13 @@ export async function buildServer(opts: { logger?: boolean } = {}): Promise<Fast
       // the user was told a number was wrong but never which one. Name the
       // field and say what it wanted; keep `issues` for programmatic callers.
       return reply.code(400).send({ error: { code: 'VALIDATION', message: zodMessage(err), issues: err.issues } });
+    }
+    // Fastify's own refusals (an empty or broken JSON body, a file too large, an unknown content type) carry
+    // their 4xx: pass it on with its message instead of calling the client's mistake a server crash.
+    const status = (err as { statusCode?: unknown }).statusCode;
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      const code = (err as { code?: unknown }).code;
+      return reply.code(status).send({ error: { code: typeof code === 'string' ? code : 'BAD_REQUEST', message: err instanceof Error ? err.message : 'Bad request' } });
     }
     req.log.error(err);
     return reply.code(500).send({ error: { code: 'INTERNAL', message: 'Internal server error' } });

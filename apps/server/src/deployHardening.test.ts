@@ -18,8 +18,12 @@ import {
   unlessTaken,
   type NotifyProvider,
   listVoiceCallsForPhone,
+  expireStaleVoiceCalls,
+  finishVoiceCall,
+  markCallInProgress,
   MockPaymentProvider,
   placePendingVoiceCalls,
+  queueVoiceCall,
   pollPaymentsOnce,
   registerFarmer,
   registerLot,
@@ -410,6 +414,52 @@ describe("a real gateway's voice callbacks", () => {
     const done = (await listVoiceCallsForPhone(farmer.phone))[0]!;
     expect(done.status).toBe('no_answer');
     expect(done.attempts).toBe(2);
+  });
+});
+
+describe('a call is placed once', () => {
+  it('two taps on "call the farmer" landing together queue one call, not two', async () => {
+    const phone = '+233207790408';
+    const input = { phone, locale: 'en', flow: 'bridge' as const };
+    const [a, b] = await Promise.all([queueVoiceCall(input), queueVoiceCall(input)]);
+    expect(a.id).toBe(b.id);
+    expect(await listVoiceCallsForPhone(phone)).toHaveLength(1);
+  });
+
+  it('a call answered just as the sweep gives up on its ring is not rung a second time', async () => {
+    const gateway = new GatewayVoice();
+    setVoiceProvider(gateway);
+    const phone = '+233207790409';
+    const call = await queueVoiceCall({ phone, locale: 'en', flow: 'bridge' });
+    await placePendingVoiceCalls();
+    // It rang long enough for the sweep to count it unanswered...
+    const longAgo = Date.now() - config.VOICE_ANSWER_TIMEOUT_MS - 60_000;
+    (await db.update(schema.voiceCalls).set({ lastAttemptAt: longAgo, updatedAt: longAgo }).where(eq(schema.voiceCalls.id, call.id)));
+    // ...and the farmer picks up while that sweep is working.
+    await Promise.all([expireStaleVoiceCalls(), markCallInProgress(call.id, 'ATVid_late_answer')]);
+
+    expect((await listVoiceCallsForPhone(phone))[0]!.status).toBe('in_progress');
+    const before = gateway.placed.length;
+    await placePendingVoiceCalls();
+    expect(gateway.placed.length).toBe(before); // she is on the line: nobody dials her again
+  });
+
+  it('a last try answered as the sweep gives up stays a live call, and a finished call is not finished again', async () => {
+    setVoiceProvider(new GatewayVoice());
+    const phone = '+233207790410';
+    const call = await queueVoiceCall({ phone, locale: 'en', flow: 'bridge' });
+    await placePendingVoiceCalls();
+    const longAgo = Date.now() - config.VOICE_ANSWER_TIMEOUT_MS - 60_000;
+    (await db.update(schema.voiceCalls).set({ attempts: 2, lastAttemptAt: longAgo, updatedAt: longAgo }).where(eq(schema.voiceCalls.id, call.id)));
+    await Promise.all([expireStaleVoiceCalls(), markCallInProgress(call.id, 'ATVid_last_try')]);
+    expect((await listVoiceCallsForPhone(phone))[0]!.status).toBe('in_progress'); // not "no answer" while she is talking
+
+    // The call ends with what she chose; a late second notice does not overwrite it.
+    await finishVoiceCall(call.id, 'completed', { digits: '1' });
+    await finishVoiceCall(call.id, 'no_answer');
+    const done = (await listVoiceCallsForPhone(phone))[0]!;
+    expect(done.status).toBe('completed');
+    expect(JSON.parse(done.outcome!)).toEqual({ digits: '1' });
   });
 });
 

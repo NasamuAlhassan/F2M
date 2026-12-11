@@ -21,7 +21,24 @@ export async function openInspection(contractId: string): Promise<Inspection | u
  * request alone never delays the farmer's advance.
  */
 export async function inspectionAhead(contract: Contract, now = Date.now()): Promise<(Inspection & { until: number }) | undefined> {
-  const open = await openInspection(contract.id);
+  return inspectionAheadFrom(contract, await openInspection(contract.id), now);
+}
+
+/** openInspection for many orders in one query, by order id (an order with none is left out). */
+export async function openInspectionsFor(contractIds: string[]): Promise<Map<string, Inspection>> {
+  const out = new Map<string, Inspection>();
+  const unique = [...new Set(contractIds)];
+  if (unique.length === 0) return out;
+  const rows = await db
+    .select()
+    .from(inspections)
+    .where(and(inArray(inspections.contractId, unique), inArray(inspections.status, ['requested', 'assigned'])));
+  for (const r of rows) if (!out.has(r.contractId)) out.set(r.contractId, r);
+  return out;
+}
+
+/** inspectionAhead, from the order's open inspection (openInspection). */
+export function inspectionAheadFrom(contract: Pick<Contract, 'state'>, open: Inspection | undefined, now = Date.now()): (Inspection & { until: number }) | undefined {
   if (!open) return undefined;
   const sent = open.status === 'assigned' && now <= open.dueAt ? open.dueAt : null;
   const appeal = contract.state === 'DISPUTED' && open.appealDueAt !== null && now <= open.appealDueAt ? open.appealDueAt : null;

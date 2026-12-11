@@ -200,6 +200,27 @@ describe('dedupe, cooldown and re-raise', () => {
     expect(await allFlags()).toHaveLength(2);
   });
 
+  it('after an older episode is purged, the next episode still gets a fresh key and is raised', async () => {
+    const { farmer } = await unreachableFarmer(3);
+    await runRiskFlags();
+    const first = (await allFlags())[0]!;
+    await moveFlag(first.id, 'dismissed', { note, reviewer: REVIEWER });
+    await addFailedCalls(farmer.phone, 3); // doubled: episode #2
+    await runRiskFlags();
+    const second = (await allFlags()).find((r) => r.id !== first.id)!;
+    expect(second.dedupeKey).toBe(`${first.dedupeKey}#2`);
+    await moveFlag(second.id, 'dismissed', { note, reviewer: REVIEWER });
+    // The first episode outlives its keeping period and is deleted; the second is still kept.
+    await db.update(riskFlags).set({ closedAt: Date.now() - (DISMISSED_RETENTION_DAYS + 1) * DAY }).where(eq(riskFlags.id, first.id));
+    expect(await purgeOldFlags()).toBe(1);
+
+    const facts = await gatherRiskFacts();
+    const result = await runRiskFlags({ now: Date.now() + (DISMISSED_COOLDOWN_DAYS + 1) * DAY, facts });
+    expect(result.raised).toBe(1);
+    const keys = (await allFlags()).map((r) => r.dedupeKey).sort();
+    expect(keys).toEqual([`${first.dedupeKey}#2`, `${first.dedupeKey}#3`]);
+  });
+
   it('a confirmed flag is left alone: nothing new is said about it', async () => {
     await unreachableFarmer();
     await runRiskFlags();

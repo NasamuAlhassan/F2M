@@ -1,6 +1,7 @@
 import { getCommodityByCode, recordPrice, registerFarmer } from '@ftm/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { handleUssdRequest } from './index';
+import { endUssdSession } from './machine';
 
 const PHONE = '+233209990042';
 const DAY = 24 * 60 * 60 * 1000;
@@ -14,6 +15,8 @@ async function dial(phone: string, inputs: string[]): Promise<string[]> {
     responses.push(await handleUssdRequest({ sessionId, phoneNumber: phone, text: history.join('*') }));
     if (responses[responses.length - 1]!.startsWith('END')) break;
   }
+  // Left mid-flow: hung up, as the practice phone's End key does, so the next dial starts afresh.
+  if (!responses[responses.length - 1]!.startsWith('END')) await endUssdSession(sessionId);
   return responses;
 }
 
@@ -31,7 +34,7 @@ describe('USSD market prices with live data (D-053)', () => {
     const responses = await dial('+233559990077', ['3', '1']); // an unregistered phone browses maize
     const prices = responses[responses.length - 1]!;
     expect(prices).toContain('Latest Maize prices:');
-    expect(prices).toMatch(/F2M estimate, \d{4}-\d\d-\d\d: GHS 4\.\d\d\/kg, from \d+ reports\./);
+    expect(prices).toMatch(/F2M estimate \d{4}-\d\d-\d\d: GHS 4\.\d\d\/kg, \d+ reports\./);
   });
 });
 

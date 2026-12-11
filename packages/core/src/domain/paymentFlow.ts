@@ -10,7 +10,7 @@ import { acceptOffer } from './matching';
 import { acceptProposal, agreeCombinedPart, combinedOf, getOffer, type Channel, type Party } from './offers';
 import { giveUpFunding, recoverCombinedOrders } from './combined';
 import { queueBuyerNotification } from './buyerNotifications';
-import { contractsWithGoodsInTransit, resolveJobPayment } from './logistics';
+import { contractsWithGoodsInTransit, resolveJobPayment, retryDriverPayouts } from './logistics';
 import { buyerPays, farmerPaid, onFarmerPayout, retryFarmerPayouts } from './settlement';
 import { queueSms } from './notifications';
 import { getCommodityById } from './registries';
@@ -97,7 +97,7 @@ export async function refundHold(contractId: string, payload?: Record<string, un
   const contract = await getContractRow(contractId);
   const { landed, pending } = await farmerPaid(contractId);
   const refund = contract.holdAmount - landed - pending;
-  return transitionContract(contractId, 'CANCELLED_REFUNDED', { type: 'system' }, {
+  const ended = await transitionContract(contractId, 'CANCELLED_REFUNDED', { type: 'system' }, {
     declineReasonKey,
     // A timer or the grader ends these: who acted is 'system'; the reason ('pickup_window_missed', 'grade_reject',
     // 'combined_order_short') is the caller's own, so a risk check can tell a missed pickup from a rejected grade.
@@ -116,6 +116,30 @@ export async function refundHold(contractId: string, payload?: Record<string, un
               ]);
       }
     },
+  });
+  // Nobody collected in time: both sides hear the order is off. (A REJECT and a combined order
+  // that fell short tell them in their own words: gradingFlow, combined.)
+  if (payload?.reason === 'pickup_window_missed') await tellPickupMissed(ended, refund + contract.platformFee);
+  return ended;
+}
+
+async function tellPickupMissed(contract: Contract, returned: number): Promise<void> {
+  await queueBuyerNotification({
+    buyerId: contract.buyerId,
+    templateKey: 'notif.pickupMissed',
+    params: { amount: formatGhs(returned) },
+    contractId: contract.id,
+    lotId: contract.lotId,
+  });
+  const farmer = (await db.select().from(farmers).where(eq(farmers.id, contract.farmerId)))[0];
+  if (!farmer) return;
+  await queueSms({
+    phone: farmer.phone,
+    locale: farmer.locale,
+    templateKey: 'sms.pickupMissed',
+    params: { commodity: t(farmer.locale, getCommodityById(contract.commodityId).nameKey) },
+    contractId: contract.id,
+    lotId: contract.lotId,
   });
 }
 
@@ -382,9 +406,59 @@ export async function paidByHand(contractId: string): Promise<boolean> {
   return manual.length > 0;
 }
 
+/**
+ * What a refunded order gave back to its buyer: the hold less what the farmer was paid or
+ * has on the way (refundHold), plus F2M's fee. An advance that fails later comes back too,
+ * and drops out of `farmerPaid` with it. Null for an order that was not refunded.
+ */
+export async function refundedOn(contract: Pick<Contract, 'id' | 'state' | 'holdAmount' | 'platformFee'>): Promise<number | null> {
+  if (contract.state !== 'CANCELLED_REFUNDED') return null;
+  return refundedFrom(contract, await farmerPaid(contract.id));
+}
+
+/** refundedOn, from what the farmer has been paid (farmerPaid). */
+export function refundedFrom(contract: Pick<Contract, 'state' | 'holdAmount' | 'platformFee'>, paid: { landed: number; pending: number }): number | null {
+  if (contract.state !== 'CANCELLED_REFUNDED') return null;
+  return Math.max(0, contract.holdAmount - paid.landed - paid.pending) + contract.platformFee;
+}
+
 /** What F2M still has to send this order's buyer by hand; 0 off the manual rail. */
 export async function refundOwedOn(contract: Pick<Contract, 'id' | 'buyerId'>): Promise<number> {
   return (await paidByHand(contract.id)) ? Math.max(0, await refundBalance(contract.id, contract.buyerId)) : 0;
+}
+
+/** paidByHand for many orders in one query: the ids of those whose money came in by hand. */
+export async function paidByHandFor(contractIds: string[]): Promise<Set<string>> {
+  const unique = [...new Set(contractIds)];
+  if (unique.length === 0) return new Set();
+  const manual = await db
+    .select({ contractId: payments.contractId })
+    .from(payments)
+    .where(and(inArray(payments.contractId, unique), eq(payments.provider, 'manual'), eq(payments.direction, 'collection'), eq(payments.status, 'successful')));
+  return new Set(manual.map((m) => m.contractId));
+}
+
+/**
+ * refundOwedOn for many orders, by order id: two queries in all, and only one off the manual rail.
+ * `paidByHand`: paidByHandFor of (at least) these orders, when the caller has read it already.
+ */
+export async function refundsOwedOn(list: Array<Pick<Contract, 'id' | 'buyerId'>>, paidByHand?: Set<string>): Promise<Map<string, number>> {
+  const out = new Map<string, number>(list.map((c) => [c.id, 0]));
+  const byHand = paidByHand ?? (await paidByHandFor(list.map((c) => c.id)));
+  const owed = list.filter((c) => byHand.has(c.id));
+  if (owed.length === 0) return out;
+  // By account as well as order: the ledger is indexed by account, not by order.
+  const rows = await db
+    .select()
+    .from(ledgerEntries)
+    .where(and(inArray(ledgerEntries.account, [...new Set(owed.map((c) => ACCOUNTS.buyerRefunds(c.buyerId)))]), inArray(ledgerEntries.contractId, [...new Set(owed.map((c) => c.id))])));
+  for (const c of owed) {
+    const balance = rows
+      .filter((e) => e.contractId === c.id && e.account === ACCOUNTS.buyerRefunds(c.buyerId))
+      .reduce((sum, e) => sum + e.credit - e.debit, 0);
+    out.set(c.id, Math.max(0, balance));
+  }
+  return out;
 }
 
 /**
@@ -597,7 +671,9 @@ export async function refundMissedPickups(now = Date.now()): Promise<number> {
     // this farmer's, and the day of grace counts from when the last payment was settled.
     const combined = demand ? await combinedPayments(demand.id) : null;
     if (combined?.unpaid) continue;
-    if (demand && now > Math.max(demand.windowEnd, combined?.settledAt ?? 0) + PICKUP_GRACE_MS) {
+    // Nor can anyone collect before the money is held: money that came after the window closed
+    // gets its day of grace from when it came, not a refund (and a mark against the farmer) at once.
+    if (demand && now > Math.max(demand.windowEnd, contract.fundedAt ?? 0, combined?.settledAt ?? 0) + PICKUP_GRACE_MS) {
       await refundHold(contract.id, { reason: 'pickup_window_missed' });
       refunded += 1;
     }
@@ -607,8 +683,13 @@ export async function refundMissedPickups(now = Date.now()): Promise<number> {
 
 /**
  * Sweep: farmer payouts that failed are sent again (Phase 3 — advances at
- * pickup, balances on receipt). Kept under its old name for the sweep job.
+ * pickup, balances on receipt), and so are drivers' fees. Kept under its old
+ * name for the sweep job. One failing does not stop the other.
  */
 export async function releaseDuePayments(): Promise<number> {
-  return retryFarmerPayouts();
+  const items = eachOnItsOwn();
+  const farmers = (await items.run(() => retryFarmerPayouts())) ?? 0;
+  const drivers = (await items.run(() => retryDriverPayouts())) ?? 0;
+  items.done();
+  return farmers + drivers;
 }

@@ -185,20 +185,21 @@ export interface PriceEstimate {
   scope: 'region' | 'national';
 }
 
-async function loadObservations(commodityId: string, since: number): Promise<PriceObservation[]> {
+async function loadObservations(commodityId: string | string[], since: number): Promise<PriceObservation[]> {
   return (await db
       .select()
       .from(priceObservations)
       .where(
         and(
-          eq(priceObservations.commodityId, commodityId),
+          typeof commodityId === 'string' ? eq(priceObservations.commodityId, commodityId) : inArray(priceObservations.commodityId, commodityId),
           gte(priceObservations.observedAt, since),
           // A held or rejected report is never evidence, and the private MoFA file never speaks here.
           eq(priceObservations.status, 'accepted'),
           or(isNull(priceObservations.dataset), ne(priceObservations.dataset, 'mofa-srid')),
         ),
       )
-      .orderBy(asc(priceObservations.observedAt)));
+      // The id settles a tie in time, so one crop's rows come in the same order whether read alone or with other crops'.
+      .orderBy(asc(priceObservations.observedAt), asc(priceObservations.id)));
 }
 
 function weigh(o: PriceObservation, now: number, regionCode?: string | null): number {
@@ -219,12 +220,28 @@ export async function estimatePrice(
   opts: { regionCode?: string | null; now?: number } = {},
 ): Promise<PriceEstimate | null> {
   const now = opts.now ?? Date.now();
-  const all = (await loadObservations(commodityId, now - MAX_AGE_DAYS * DAY)).filter((o) => o.observedAt <= now);
+  return estimateFrom(await loadObservations(commodityId, now - MAX_AGE_DAYS * DAY), now, opts.regionCode);
+}
+
+/** estimatePrice for many crops in one query, by crop id. */
+export async function estimatePrices(
+  commodityIds: string[],
+  opts: { regionCode?: string | null; now?: number } = {},
+): Promise<Map<string, PriceEstimate | null>> {
+  const now = opts.now ?? Date.now();
+  const unique = [...new Set(commodityIds)];
+  const rows = unique.length ? await loadObservations(unique, now - MAX_AGE_DAYS * DAY) : [];
+  return new Map(unique.map((id) => [id, estimateFrom(rows.filter((o) => o.commodityId === id), now, opts.regionCode)]));
+}
+
+/** estimatePrice, from one crop's observations (loadObservations, oldest first; older rows are left out here). */
+function estimateFrom(observations: PriceObservation[], now: number, regionCode: string | null | undefined): PriceEstimate | null {
+  const all = observations.filter((o) => o.observedAt >= now - MAX_AGE_DAYS * DAY && o.observedAt <= now);
   const live = all.filter((o) => o.source !== 'reference');
   const pool = live.length > 0 ? live : all; // placeholders only as a last resort
   if (pool.length === 0) return null;
 
-  const items = trimOutliers(pool.map((o) => ({ v: o.pricePerKg, w: weigh(o, now, opts.regionCode) })));
+  const items = trimOutliers(pool.map((o) => ({ v: o.pricePerKg, w: weigh(o, now, regionCode) })));
   const median = weightedQuantile(items, 0.5);
   // A fair band is never narrower than ±8% — two similar quotes are not certainty.
   const lowPerKg = Math.round(Math.min(weightedQuantile(items, 0.25), median * 0.92));
@@ -243,7 +260,7 @@ export async function estimatePrice(
   else if (ess >= 2.5 && freshDays <= 45) confidence = 'medium';
   else confidence = 'low';
 
-  const inRegion = opts.regionCode ? pool.filter((o) => o.regionCode === opts.regionCode).length : 0;
+  const inRegion = regionCode ? pool.filter((o) => o.regionCode === regionCode).length : 0;
   return {
     pricePerKg: Math.round(median),
     lowPerKg,
@@ -252,7 +269,7 @@ export async function estimatePrice(
     basis,
     count: pool.length,
     newestAt,
-    scope: opts.regionCode && inRegion >= 3 ? 'region' : 'national',
+    scope: regionCode && inRegion >= 3 ? 'region' : 'national',
   };
 }
 
@@ -285,12 +302,21 @@ export async function priceTrend(
 ): Promise<PriceTrend | null> {
   const now = opts.now ?? Date.now();
   const windowDays = opts.windowDays ?? 30;
+  return trendFrom(await loadObservations(commodityId, now - 2 * windowDays * DAY), { ...opts, now, windowDays });
+}
+
+/** priceTrend, from one crop's observations (loadObservations, oldest first; rows before the earlier window are left out here). */
+function trendFrom(
+  observations: PriceObservation[],
+  opts: { regionCode?: string | null; windowDays: number; now: number; minObs?: number; minDays?: number },
+): PriceTrend | null {
+  const { now, windowDays } = opts;
   // The price check keeps its low floor; the outlook asks for more (domain/outlook.ts, TREND_MIN_OBS and TREND_MIN_DAYS).
   const minObs = opts.minObs ?? 2;
   const minDays = opts.minDays ?? 1;
   const span = windowDays * DAY;
-  const obs = (await loadObservations(commodityId, now - 2 * span)).filter(
-    (o) => o.source !== 'reference' && o.observedAt <= now && (!opts.regionCode || !o.regionCode || o.regionCode === opts.regionCode),
+  const obs = observations.filter(
+    (o) => o.observedAt >= now - 2 * span && o.source !== 'reference' && o.observedAt <= now && (!opts.regionCode || !o.regionCode || o.regionCode === opts.regionCode),
   );
   const side = (from: number, to: number): Weighted[] =>
     obs.filter((o) => o.observedAt > from && o.observedAt <= to).map((o) => ({ v: o.pricePerKg, w: SOURCE_WEIGHT[o.source] }));
@@ -332,10 +358,16 @@ export async function priceSeries(
 ): Promise<SeriesPoint[]> {
   const now = opts.now ?? Date.now();
   const days = opts.days ?? 90;
+  return seriesFrom(await loadObservations(commodityId, now - days * DAY), { ...opts, now, days });
+}
+
+/** priceSeries, from one crop's observations (loadObservations, oldest first; rows before the first period are left out here). */
+function seriesFrom(observations: PriceObservation[], opts: { regionCode?: string | null; days: number; bucketDays?: number; now: number }): SeriesPoint[] {
+  const { now, days } = opts;
   const bucket = (opts.bucketDays ?? 7) * DAY;
   const start = now - days * DAY;
-  const obs = (await loadObservations(commodityId, start)).filter(
-    (o) => o.source !== 'reference' && o.observedAt <= now && (!opts.regionCode || !o.regionCode || o.regionCode === opts.regionCode),
+  const obs = observations.filter(
+    (o) => o.observedAt >= start && o.source !== 'reference' && o.observedAt <= now && (!opts.regionCode || !o.regionCode || o.regionCode === opts.regionCode),
   );
   // Each period shows what was actually paid or reported when it has any; hopes (asks, offers,
   // requests) only fill a period with nothing firmer. Otherwise a quiet week made of asking prices
@@ -618,37 +650,69 @@ export interface CommodityOverview {
   balance: number | null;
 }
 
+/** The overview's trend window (priceTrend's default) and its sparkline: twelve weekly medians. */
+const OVERVIEW_TREND_DAYS = 30;
+const SPARK_DAYS = 84;
+const SPARK_BUCKET_DAYS = 7;
+
+/**
+ * Every crop at once, in three reads whatever the number of crops: the open listings, the open requests, and every
+ * crop's prices over the widest window any part needs. Each crop's estimate, trend and sparkline then keep their own
+ * window of those rows, so each is what estimatePrice, priceTrend and priceSeries give for that crop alone.
+ */
 export async function marketOverview(opts: { regionCode?: string | null; now?: number } = {}): Promise<CommodityOverview[]> {
   const now = opts.now ?? Date.now();
-  const openLots = (await db
-      .select()
+  // Supply and demand for the same area as the prices beside them.
+  const region = opts.regionCode ?? null;
+  const crops = listCommodities();
+  const since = now - Math.max(MAX_AGE_DAYS, 2 * OVERVIEW_TREND_DAYS, SPARK_DAYS) * DAY;
+  const [lotRows, requestRows, observations] = await Promise.all([
+    db
+      .select({ commodityId: lots.commodityId, farmerId: lots.farmerId, remainingKg: lots.remainingKg, expiresAt: lots.expiresAt })
       .from(lots)
-      .where(inArray(lots.status, ['registered', 'matched'])))
-    .filter((l) => l.remainingKg > 0 && (l.expiresAt === null || l.expiresAt > now));
-  const openRequests = (await db
-      .select()
+      .where(and(inArray(lots.status, ['registered', 'matched']), region ? eq(lots.regionCode, region) : undefined)),
+    db
+      .select({ commodityId: demands.commodityId, remainingKg: demands.remainingKg, windowEnd: demands.windowEnd })
       .from(demands)
-      .where(and(inArray(demands.status, ['open', 'partially_matched']), eq(demands.origin, 'request'))))
-    .filter((d) => d.remainingKg > 0 && d.windowEnd > now);
+      .where(and(inArray(demands.status, ['open', 'partially_matched']), eq(demands.origin, 'request'), region ? eq(demands.regionCode, region) : undefined)),
+    crops.length ? loadObservations(crops.map((c) => c.id), since) : Promise.resolve([]),
+  ]);
 
-  return await Promise.all(listCommodities().map(async (c) => {
-      const estimate = await estimatePrice(c.id, { regionCode: opts.regionCode, now });
-      const trend = await priceTrend(c.id, { regionCode: opts.regionCode, now });
-      const mine = openLots.filter((l) => l.commodityId === c.id);
-      const supplyKg = Math.round(mine.reduce((s, l) => s + l.remainingKg, 0));
-      const demandKg = Math.round(openRequests.filter((d) => d.commodityId === c.id).reduce((s, d) => s + d.remainingKg, 0));
-      const spark = (await priceSeries(c.id, { regionCode: opts.regionCode, days: 84, bucketDays: 7, now })).map((p) => p.median);
-      return {
-        commodityCode: c.code,
-        estimate,
-        trend,
-        spark,
-        supplyKg,
-        demandKg,
-        sellers: new Set(mine.map((l) => l.farmerId)).size,
-        balance: demandKg > 0 ? supplyKg / demandKg : null,
-      };
-    }));
+  // By crop, each in the order it was read: sums add up in the same order as before.
+  const supply = new Map<string, { kg: number; farmers: Set<string> }>();
+  for (const l of lotRows) {
+    if (!(l.remainingKg > 0 && (l.expiresAt === null || l.expiresAt > now))) continue;
+    const s = supply.get(l.commodityId) ?? { kg: 0, farmers: new Set<string>() };
+    s.kg += l.remainingKg;
+    s.farmers.add(l.farmerId);
+    supply.set(l.commodityId, s);
+  }
+  const demand = new Map<string, number>();
+  for (const d of requestRows) {
+    if (d.remainingKg > 0 && d.windowEnd > now) demand.set(d.commodityId, (demand.get(d.commodityId) ?? 0) + d.remainingKg);
+  }
+  const prices = new Map<string, PriceObservation[]>();
+  for (const o of observations) {
+    const list = prices.get(o.commodityId) ?? [];
+    list.push(o);
+    prices.set(o.commodityId, list);
+  }
+
+  return crops.map((c) => {
+    const rows = prices.get(c.id) ?? [];
+    const supplyKg = Math.round(supply.get(c.id)?.kg ?? 0);
+    const demandKg = Math.round(demand.get(c.id) ?? 0);
+    return {
+      commodityCode: c.code,
+      estimate: estimateFrom(rows, now, opts.regionCode),
+      trend: trendFrom(rows, { regionCode: opts.regionCode, windowDays: OVERVIEW_TREND_DAYS, now }),
+      spark: seriesFrom(rows, { regionCode: opts.regionCode, days: SPARK_DAYS, bucketDays: SPARK_BUCKET_DAYS, now }).map((p) => p.median),
+      supplyKg,
+      demandKg,
+      sellers: supply.get(c.id)?.farmers.size ?? 0,
+      balance: demandKg > 0 ? supplyKg / demandKg : null,
+    };
+  });
 }
 
 /** The latest observed price per market for one crop, newest first — the "where is it dearest" table. */

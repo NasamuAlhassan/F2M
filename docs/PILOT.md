@@ -13,6 +13,7 @@ the record, the ledger and every message exactly as on a live rail.
 | `MANUAL_PAY_TO_NAME` | the name that number is registered under (shown to buyers) |
 | `MANUAL_PAYMENT_DUE_HOURS` | hours before an unrecorded payment is shown as overdue (default 48). It never fails by itself |
 | `ADMIN_USER_IDS` | the reviewers' Supabase user ids: they record payments and decide claims (see supabase/README.md) |
+| `SIMULATOR_ENABLED` | `false`. While it is on, `/ussd` and `/voice` accept anyone as any phone, `/api/dev/sms` shows anyone's texts, and anyone can upload a practice recording. The server warns at start if it is on with manual payments |
 
 ## The loop
 

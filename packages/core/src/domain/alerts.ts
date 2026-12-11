@@ -187,7 +187,8 @@ export async function alertOnNewLot(lotId: string, now = Date.now()): Promise<nu
   const farmer = (await db.select().from(farmers).where(eq(farmers.id, lot.farmerId)))[0];
   const unit = await unitNameOf(lot.unitId);
 
-  // How the asking price sits against the market is the most useful single fact for a buyer.
+  // How the asking price sits against F2M's estimate (deals, reports, asks, offers) is the most useful single fact for a
+  // buyer. It is an estimate, never "the market" (docs/plans/intelligence.md, section 1).
   let priceNote = '';
   let ask = '';
   if (lot.askingPricePerUnit) {
@@ -197,8 +198,8 @@ export async function alertOnNewLot(lotId: string, now = Date.now()): Promise<nu
       const g = await priceGuidance({ commodityCode: commodity.code, side: 'buy', unitCode: unitRow?.code, regionCode: lot.regionCode, price: lot.askingPricePerUnit, now });
       if (g.deviation !== null && g.estimate && g.estimate.confidence !== 'reference' && g.estimate.confidence !== 'low') {
         const pct = Math.round(Math.abs(g.deviation) * 100);
-        if (g.deviation <= -0.05) priceNote = ` That is about ${pct}% under the market.`;
-        else if (g.deviation >= 0.1) priceNote = ` That is about ${pct}% over the market.`;
+        if (g.deviation <= -0.05) priceNote = ` ${t('en', 'notif.priceNoteUnder', { pct })}`;
+        else if (g.deviation >= 0.1) priceNote = ` ${t('en', 'notif.priceNoteOver', { pct })}`;
       }
     } catch {
       // advice is a bonus; the alert goes out without it

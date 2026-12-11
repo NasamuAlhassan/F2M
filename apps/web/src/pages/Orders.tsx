@@ -126,7 +126,11 @@ export function OrdersPage() {
 
   const simulate = useMutation({
     mutationFn: (contractId: string) => api('/api/engine/simulate-accept', { method: 'POST', body: JSON.stringify({ contractId }) }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['engine-feed'] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['engine-feed'] });
+      void queryClient.invalidateQueries({ queryKey: ['contracts'] });
+      void queryClient.invalidateQueries({ queryKey: ['buyer-offers'] });
+    },
     onError: (err) => setError(errorText(err, t, t('web.orders.simulateFailed', 'The demo answer did not go through. Try again.'))),
   });
 

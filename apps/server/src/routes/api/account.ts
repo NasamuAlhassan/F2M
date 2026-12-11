@@ -5,12 +5,13 @@ import { z } from 'zod';
 const registerSchema = z
   .object({
     role: z.enum(['farmer', 'buyer', 'driver']),
-    name: z.string().trim().min(1, 'Enter your name'),
-    regionCode: z.string().min(1, 'Choose your region'),
-    district: z.string().trim().optional(),
-    company: z.string().trim().optional(),
-    vehicleClassCode: z.string().optional(),
-    locale: z.string().optional(),
+    // Names go into every text message and call about a deal (SMS is paid per part): kept short.
+    name: z.string().trim().min(1, 'Enter your name').max(80),
+    regionCode: z.string().min(1, 'Choose your region').max(40),
+    district: z.string().trim().max(80).optional(),
+    company: z.string().trim().max(120).optional(),
+    vehicleClassCode: z.string().max(40).optional(),
+    locale: z.string().max(10).optional(),
   })
   .strict();
 

@@ -140,67 +140,108 @@ export interface OfferView {
 }
 
 export async function describeOffer(offer: Offer, opts: { photoUrl?: (lotId: string) => string | null | Promise<string | null> } = {}): Promise<OfferView & { lot: { photoUrl: string | null } }> {
-  const lot = (await db.select().from(lots).where(eq(lots.id, offer.lotId)))[0]!;
-  const commodity = getCommodityById(lot.commodityId);
-  const unit = await lotUnit(lot);
-  const buyer = (await db.select().from(buyers).where(eq(buyers.id, offer.buyerId)))[0];
-  const farmer = (await db.select().from(farmers).where(eq(farmers.id, offer.farmerId)))[0];
-  let lastPrice: number | null = null;
-  const history = (await listOfferEvents(offer.id)).map((e) => {
-    const previous = e.pricePerUnit !== null ? lastPrice : null;
-    if (e.pricePerUnit !== null) lastPrice = e.pricePerUnit;
+  const photoUrls = opts.photoUrl ? async ([lotId]: string[]) => new Map([[lotId!, (await opts.photoUrl!(lotId!)) ?? null]]) : undefined;
+  return (await describeOffers([offer], { photoUrls }))[0]!;
+}
+
+/**
+ * `describeOffer` for a whole list, in the list's order: a fixed number of queries however long
+ * the list is (one per table, not one per table per thread). `photoUrls` gets every lot id at once.
+ */
+export async function describeOffers(
+  list: Offer[],
+  opts: { photoUrls?: (lotIds: string[]) => Promise<Map<string, string | null>> } = {},
+): Promise<Array<OfferView & { lot: { photoUrl: string | null } }>> {
+  if (list.length === 0) return [];
+  const ids = (pick: (o: Offer) => string | null) => [...new Set(list.map(pick).filter((id): id is string => id !== null))];
+  const lotIds = ids((o) => o.lotId);
+  const demandIds = ids((o) => o.demandId);
+  const orgIds = ids((o) => o.organisationId);
+  const [lotRows, buyerRows, farmerRows, eventRows, demandRows, orgRows, photoUrls] = await Promise.all([
+    db.select().from(lots).where(inArray(lots.id, lotIds)),
+    db.select().from(buyers).where(inArray(buyers.id, ids((o) => o.buyerId))),
+    db.select().from(farmers).where(inArray(farmers.id, ids((o) => o.farmerId))),
+    db.select().from(offerEvents).where(inArray(offerEvents.offerId, ids((o) => o.id))).orderBy(offerEvents.createdAt),
+    demandIds.length ? db.select().from(demands).where(inArray(demands.id, demandIds)) : [],
+    orgIds.length ? db.select().from(organisations).where(inArray(organisations.id, orgIds)) : [],
+    opts.photoUrls?.(lotIds),
+  ]);
+  const byId = <T extends { id: string }>(rows: T[]) => new Map(rows.map((r) => [r.id, r]));
+  const lotById = byId(lotRows);
+  const buyerById = byId(buyerRows);
+  const farmerById = byId(farmerRows);
+  const demandById = byId(demandRows);
+  const orgById = byId(orgRows);
+  const eventsByOffer = new Map<string, OfferEvent[]>();
+  for (const e of eventRows) eventsByOffer.set(e.offerId, [...(eventsByOffer.get(e.offerId) ?? []), e]);
+
+  return list.map((offer) => {
+    const lot = lotById.get(offer.lotId)!;
+    const commodity = getCommodityById(lot.commodityId);
+    const unit = lotUnit(lot);
+    const buyer = buyerById.get(offer.buyerId);
+    const farmer = farmerById.get(offer.farmerId);
+    let lastPrice: number | null = null;
+    const history = (eventsByOffer.get(offer.id) ?? []).map((e) => {
+      const previous = e.pricePerUnit !== null ? lastPrice : null;
+      if (e.pricePerUnit !== null) lastPrice = e.pricePerUnit;
+      return {
+        by: e.by,
+        action: e.action,
+        units: e.units,
+        pricePerUnit: e.pricePerUnit,
+        total: e.units !== null && e.pricePerUnit !== null ? Math.round(e.units * e.pricePerUnit) : null,
+        previousPricePerUnit: e.action === 'counter' ? previous : null,
+        channel: e.channel,
+        at: e.createdAt,
+      };
+    });
+    // As combinedOf and groupOf, from the rows read above.
+    const demand = offer.demandId ? demandById.get(offer.demandId) : undefined;
+    const combined = demand && demand.combinedMinKg !== null ? demand : null;
+    const org = offer.organisationId ? orgById.get(offer.organisationId) : undefined;
     return {
-      by: e.by,
-      action: e.action,
-      units: e.units,
-      pricePerUnit: e.pricePerUnit,
-      total: e.units !== null && e.pricePerUnit !== null ? Math.round(e.units * e.pricePerUnit) : null,
-      previousPricePerUnit: e.action === 'counter' ? previous : null,
-      channel: e.channel,
-      at: e.createdAt,
+      id: offer.id,
+      status: offer.status,
+      turn: offer.turn,
+      lot: {
+        id: lot.id,
+        lotCode: lot.lotCode,
+        commodityCode: commodity.code,
+        commodityName: t('en', commodity.nameKey),
+        unitCode: unit.code,
+        unitName: t('en', unit.nameKey),
+        kgPerUnit: unit.kgPerUnit,
+        askingPricePerUnit: lot.askingPricePerUnit,
+        unitsAvailable: ['registered', 'matched'].includes(lot.status) ? unitsAvailable(lot) : 0,
+        declaredBand: lot.declaredBand,
+        qualityDeclared: lot.qualityDeclared,
+        community: lot.community,
+        regionName: t('en', getRegion(lot.regionCode).nameKey),
+        photoUrl: photoUrls?.get(lot.id) ?? null,
+      },
+      buyer: { id: offer.buyerId, name: buyer?.name ?? 'Buyer', company: buyer?.company ?? null },
+      farmer: {
+        id: offer.farmerId,
+        name: farmer?.name ?? 'Farmer',
+        regionName: farmer ? t('en', getRegion(farmer.regionCode).nameKey) : '',
+      },
+      requestId: offer.demandId,
+      combined: combined ? { minKg: combined.combinedMinKg!, confirmed: combined.combinedConfirmedAt !== null } : null,
+      group: org ? { id: org.id, name: org.name, kind: org.kind, verified: org.verifiedAt !== null } : null,
+      current: {
+        units: offer.units,
+        pricePerUnit: offer.pricePerUnit,
+        total: Math.round(offer.units * offer.pricePerUnit),
+        by: offer.proposedBy,
+        at: offer.proposedAt,
+      },
+      expiresAt: offer.status === 'open' ? offer.expiresAt : null,
+      contractId: offer.contractId,
+      history,
+      createdAt: offer.createdAt,
     };
   });
-  return {
-    id: offer.id,
-    status: offer.status,
-    turn: offer.turn,
-    lot: {
-      id: lot.id,
-      lotCode: lot.lotCode,
-      commodityCode: commodity.code,
-      commodityName: t('en', commodity.nameKey),
-      unitCode: unit.code,
-      unitName: t('en', unit.nameKey),
-      kgPerUnit: unit.kgPerUnit,
-      askingPricePerUnit: lot.askingPricePerUnit,
-      unitsAvailable: ['registered', 'matched'].includes(lot.status) ? await unitsAvailable(lot) : 0,
-      declaredBand: lot.declaredBand,
-      qualityDeclared: lot.qualityDeclared,
-      community: lot.community,
-      regionName: t('en', getRegion(lot.regionCode).nameKey),
-      photoUrl: (await opts.photoUrl?.(lot.id)) ?? null,
-    },
-    buyer: { id: offer.buyerId, name: buyer?.name ?? 'Buyer', company: buyer?.company ?? null },
-    farmer: {
-      id: offer.farmerId,
-      name: farmer?.name ?? 'Farmer',
-      regionName: farmer ? t('en', getRegion(farmer.regionCode).nameKey) : '',
-    },
-    requestId: offer.demandId,
-    combined: await combinedOf(offer).then((d) => (d ? { minKg: d.combinedMinKg!, confirmed: d.combinedConfirmedAt !== null } : null)),
-    group: await groupOf(offer.organisationId),
-    current: {
-      units: offer.units,
-      pricePerUnit: offer.pricePerUnit,
-      total: Math.round(offer.units * offer.pricePerUnit),
-      by: offer.proposedBy,
-      at: offer.proposedAt,
-    },
-    expiresAt: offer.status === 'open' ? offer.expiresAt : null,
-    contractId: offer.contractId,
-    history,
-    createdAt: offer.createdAt,
-  };
 }
 
 // ── combined orders (docs/specs/groups.md) ────────────────────────────────
@@ -428,14 +469,18 @@ export async function placeBid(input: BidInput): Promise<Offer> {
   const lot = (await db.select().from(lots).where(eq(lots.id, input.lotId)))[0];
   if (!lot) throw notFound('lot');
   await assertProposal(lot, input.units, input.pricePerUnit);
-  const open = (await db
-      .select()
-      .from(offers)
-      .where(and(eq(offers.lotId, lot.id), eq(offers.buyerId, input.buyerId), eq(offers.status, 'open'))))[0];
-  if (open) throw new DomainError('You already have an open offer on this listing — answer or change that one', 'OFFER_EXISTS', 409);
 
   const now = Date.now();
-  const offer = (await db
+  // Bids on one listing take turns (its row is held to the end): a double tap, or a retry
+  // landing with the first, finds the first bid instead of making a second offer.
+  const offer = await db.transaction(async (tx) => {
+    await tx.select({ id: lots.id }).from(lots).where(eq(lots.id, lot.id)).for('update');
+    const open = (await tx
+        .select()
+        .from(offers)
+        .where(and(eq(offers.lotId, lot.id), eq(offers.buyerId, input.buyerId), eq(offers.status, 'open'))))[0];
+    if (open) throw new DomainError('You already have an open offer on this listing — answer or change that one', 'OFFER_EXISTS', 409);
+    return (await tx
         .insert(offers)
         .values({
           lotId: lot.id,
@@ -449,6 +494,7 @@ export async function placeBid(input: BidInput): Promise<Offer> {
           expiresAt: now + proposalTtlMs(lot),
         })
         .returning())[0]!;
+  });
   await record(offer.id, 'buyer', 'bid', input.channel ?? 'web', input.units, input.pricePerUnit);
   await notifyFarmerTurn(offer, 'sms.bidReceived');
   return offer;
@@ -493,6 +539,13 @@ export async function offerOnRequest(input: RequestOfferInput): Promise<Offer> {
   const now = Date.now();
   const offer = await db.transaction(async (tx) => {
       await holdDemandKg(tx, demand.id, kg); // the request as it is now, not as read above
+      // Asked again with the request held: a double tap that passed the check above together
+      // with the first finds the first offer now, and the kilos it would have held go back.
+      const twice = (await tx
+          .select({ id: offers.id })
+          .from(offers)
+          .where(and(eq(offers.lotId, lot.id), eq(offers.demandId, demand.id), eq(offers.status, 'open'))))[0];
+      if (twice) throw new DomainError('You already have an open offer on this request — answer or change that one', 'OFFER_EXISTS', 409);
       const row = (await tx
                   .insert(offers)
                   .values({

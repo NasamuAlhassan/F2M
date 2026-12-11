@@ -274,12 +274,12 @@ function UssdCard() {
           <span>*384*7247#</span>
           <span aria-hidden>▮▮▮</span>
         </div>
-        <div className="font-bold">Farm to Market</div>
-        <div>{t('web.landing.ussd1', '1. Sell produce')}</div>
+        <div className="font-bold">{t('web.landing.ussdHello', 'Hello {name}', { name: 'Ama' })}</div>
+        <div>{t('web.landing.ussd1b', '1. Sell')}</div>
         <div>{t('web.landing.ussd2', '2. My offers')}</div>
         <div>{t('web.landing.ussd3', '3. My lots')}</div>
         <div>{t('web.landing.ussd4', '4. Payments')}</div>
-        <div>{t('web.landing.ussd5', '5. Market prices')}</div>
+        <div>{t('web.landing.ussd5b', '5. Prices')}</div>
         <div>{t('web.landing.ussd7', '7. Language')}</div>
       </div>
       <figcaption className="px-2 pb-0.5 pt-2 text-[12px] leading-snug text-[#c7c7cc]">
@@ -370,44 +370,35 @@ function Hero() {
   );
 }
 
-/** One sale, told as it happens. The farmer is an example, and says so. */
+/** One sale in five pictures, each with a few words (docs/plans/overnight-web.md: pictures and numbers before sentences). */
 function HowASaleWorks() {
   const { t } = useT();
   const steps = [
-    t(
-      'web.landing.step1',
-      'Ama grows maize near Garu. After harvest she dials *384*7247#, picks "Sell produce" and enters 10 bags, grade B.',
-    ),
-    t('web.landing.step2', 'Her listing is on the marketplace straight away, with her district and the quantity left.'),
-    t(
-      'web.landing.step3',
-      'A buyer in Kumasi places a bid. Ama gets an SMS and a voice call in Kusaal, and accepts from the same phone.',
-    ),
-    t(
-      'web.landing.step4',
-      "The buyer's money is held. A driver already working the Bawku road collects the bags, and they are graded at pickup.",
-    ),
-    t('web.landing.step5', 'Ama is paid to her mobile money number.'),
+    { glyph: 'phone', head: t('web.landing.how1', 'Dial *384*7247#'), line: t('web.landing.how1Line', 'List your bags from any phone.') },
+    { glyph: 'basket', head: t('web.landing.how2', 'It is on the market'), line: t('web.landing.how2Line', 'Buyers across Ghana see it.') },
+    { glyph: 'sms', head: t('web.landing.how3', 'A buyer makes an offer'), line: t('web.landing.how3Line', 'You get an SMS and a call in your language.') },
+    { glyph: 'lock', head: t('web.landing.how4', 'The money is held'), line: t('web.landing.how4Line', 'A driver on your road collects the bags.') },
+    { glyph: 'check', head: t('web.landing.how5', 'You are paid'), line: t('web.landing.how5Line', 'To your mobile money number.') },
   ];
   return (
     <Reveal id="how" className="scroll-mt-14 bg-[var(--landing-alt)]">
-      <div className={`${sectionPad} grid gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:gap-14`}>
-        <div>
-          <h2 className={`${sectionTitleCls} text-[var(--label)]`}>{t('web.landing.howTitle', 'How a sale works')}</h2>
-          <p className={`mt-4 max-w-sm text-[var(--label-secondary)] ${introCls}`}>
-            {t(
-              'web.landing.howIntro',
-              'Here is one sale from start to finish. Ama is an example, but every step is what the app does today.',
-            )}
-          </p>
-        </div>
-        <ol className="divide-y divide-[var(--separator)] border-y border-[var(--separator)]">
+      <div className={`${sectionPad} grid gap-8 lg:grid-cols-[0.85fr_1.15fr] lg:gap-14`}>
+        <h2 className={`${sectionTitleCls} text-[var(--label)]`}>{t('web.landing.howTitle', 'How a sale works')}</h2>
+        <ol className="flex flex-col">
           {steps.map((step, i) => (
-            <li key={i} className="flex gap-5 py-5">
-              <span aria-hidden="true" className="serial w-7 shrink-0 text-body text-[var(--accent-text)]">
-                {String(i + 1).padStart(2, '0')}
+            <li key={step.glyph} className="flex gap-4">
+              {/* The picture, with a line down to the next one. */}
+              <span aria-hidden="true" className="flex flex-col items-center">
+                <span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--tint-wash)] text-[var(--tint-strong)]">
+                  <Glyph name={step.glyph} className="h-6 w-6" />
+                  <span className="serial absolute -left-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--tint)] text-caption2 font-semibold text-[var(--on-tint)]">{i + 1}</span>
+                </span>
+                {i < steps.length - 1 && <span className="my-1 w-px flex-1 bg-[var(--separator)]" />}
               </span>
-              <p className={`text-[var(--label)] ${bodyCls}`}>{step}</p>
+              <div className={i < steps.length - 1 ? 'pb-6' : ''}>
+                <p className="text-headline text-[var(--label)]">{step.head}</p>
+                <p className="mt-0.5 text-subhead text-[var(--label-secondary)]">{step.line}</p>
+              </div>
             </li>
           ))}
         </ol>
@@ -421,27 +412,21 @@ function WhoItIsFor() {
   const rows = [
     {
       who: t('web.landing.whoFarmers', 'Farmers'),
-      text: t(
-        'web.landing.whoFarmersText',
-        'List from a basic phone by menu or by voice. Offers come to you by SMS and a phone call, so you do not need data or a smartphone.',
-      ),
+      text: t('web.landing.whoFarmersShort', 'Any phone works. No data needed.'),
       cta: t('web.landing.joinFarmer', 'Join as a farmer'),
       role: 'farmer' as const,
       icon: 'farmer',
     },
     {
       who: t('web.landing.whoBuyers', 'Buyers'),
-      text: t(
-        'web.landing.whoBuyersText',
-        'See what is for sale up north before you travel, bid on a lot, or post what you need and get matched as new lots come in.',
-      ),
+      text: t('web.landing.whoBuyersShort', 'See what is for sale before you travel.'),
       cta: t('web.landing.joinBuyer', 'Join as a buyer'),
       role: 'buyer' as const,
       icon: 'buyer',
     },
     {
       who: t('web.landing.whoDrivers', 'Drivers'),
-      text: t('web.landing.whoDriversText', 'Tell us your routes and your vehicle. Loads that fit come to you first.'),
+      text: t('web.landing.whoDriversShort', 'Loads that fit your route come to you first.'),
       cta: t('web.landing.joinDriver', 'Join as a driver'),
       role: 'driver' as const,
       icon: 'driver',
@@ -490,10 +475,7 @@ function Why() {
       <div className={`${sectionPad} max-w-[820px]`}>
         <h2 className={`${sectionTitleCls} text-[var(--landing-dark-text)]`}>{t('web.landing.whyTitle', 'Why we are building this')}</h2>
         <p className={`mt-6 text-[var(--landing-dark-secondary)] ${introCls}`}>
-          {t(
-            'web.landing.why1',
-            "Most harvests in the Upper East are sold at the farm gate, to the first trader who arrives, at the trader's price. Buyers in Kumasi and Accra would often pay more, but they cannot see what is for sale up north.",
-          )}
+          {t('web.landing.why1Short', "Most harvests up north sell at the farm gate, at the trader's price. Buyers in Kumasi and Accra would often pay more, but cannot see what is for sale.")}
         </p>
         <p className={`mt-5 text-[var(--landing-dark-secondary)] ${introCls}`}>
           {payments === 'mock'

@@ -1,4 +1,4 @@
-import { db, registerFarmer, registerLot, schema, upsertMarketPrice } from '@ftm/core';
+import { db, recordPrice, registerFarmer, registerLot, schema, upsertMarketPrice } from '@ftm/core';
 import { and, eq, inArray } from 'drizzle-orm';
 import { testBuyerToken } from '@ftm/core/testing';
 import type { FastifyInstance } from 'fastify';
@@ -88,6 +88,22 @@ describe('marketplace lots (M21)', () => {
     (await db.update(schema.lots).set({ status: 'withdrawn' }).where(eq(schema.lots.id, lot.id)));
     const after = await getLots();
     expect(after.find((r) => r.id === lot.id)).toBeUndefined();
+  });
+
+  it('never prices an unpriced lot from F2M\'s own estimate and calls it the market', async () => {
+    // Other farmers' asking prices make an F2M estimate, not a market price (docs/plans/intelligence.md, section 1).
+    const sorghum = (await db.select().from(schema.commodities)).find((c) => c.code === 'SORGHUM')!;
+    for (let i = 0; i < 3; i += 1) {
+      await recordPrice({ commodityId: sorghum.id, regionCode: 'NORTHERN', pricePerKg: 600 + i, source: 'ask', refId: `mkt-est-ask-${i}`, reporterKey: `farmer:mkt-est-${i}` });
+    }
+    const farmer = await registerFarmer({ phone: '+233207450102', name: 'Unpriced Farmer', regionCode: 'NORTHERN' });
+    const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'SORGHUM', unitCode: 'BAG_100KG', unitQty: 2, declaredBand: 'B' });
+    const row = (await getLots()).find((r) => r.id === lot.id)!;
+    expect(row.priceSource).not.toBe('market');
+    expect(row.pricePerKg).toBeNull();
+    expect(row.pricePerUnit).toBeNull();
+    expect(row.fairPrice).toBe(false);
+    await db.update(schema.lots).set({ status: 'withdrawn' }).where(eq(schema.lots.id, lot.id));
   });
 
   it('requires a buyer token', async () => {

@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import { farmers, lots, units, type Lot } from '../db/schema';
@@ -19,6 +19,8 @@ import { gradeBandSchema, type GradeBand } from './types';
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A listing about to lapse gets a warning SMS this long before (Phase 1). */
 const EXPIRY_WARNING_MS = 2 * DAY_MS;
+/** The statuses of a listing still on the market. */
+const ON_MARKET = ['registered', 'matched'] as const;
 
 function askingPrices(
   kgPerUnit: number,
@@ -323,21 +325,30 @@ export async function markLotSold(lotId: string, farmerId: string): Promise<Lot>
 
 /** Sweep: warn two days before a listing lapses, then take lapsed listings off the market. */
 export async function sweepListings(now = Date.now()): Promise<{ warned: number; expired: number }> {
-  const open = (await db
-      .select()
-      .from(lots))
-    .filter((l) => (l.status === 'registered' || l.status === 'matched') && l.expiresAt !== null);
+  // Only listings on the market that lapse within the warning window: not every lot ever listed, every minute.
+  const open = await db
+    .select()
+    .from(lots)
+    .where(and(inArray(lots.status, [...ON_MARKET]), isNotNull(lots.expiresAt), lte(lots.expiresAt, now + EXPIRY_WARNING_MS)));
   let warned = 0;
   let expired = 0;
   for (const lot of open) {
-    const farmer = (await db.select().from(farmers).where(eq(farmers.id, lot.farmerId)))[0];
     const commodity = getCommodityById(lot.commodityId);
     if (lot.expiresAt! <= now) {
+      // Each change is made only from the state just read: a second pass that overlaps this one, a renewal or a sale
+      // since the read finds nothing to change, and no farmer is texted twice.
+      const lapsed = await db.transaction(async (tx) => {
+        const row = (await tx
+          .update(lots)
+          .set({ status: 'expired' })
+          .where(and(eq(lots.id, lot.id), inArray(lots.status, [...ON_MARKET]), lte(lots.expiresAt, now)))
+          .returning({ id: lots.id }))[0];
+        if (row) await appendLotEvent(tx, { lotId: lot.id, type: 'LOT_EXPIRED', actorType: 'system', payload: { remainingKg: lot.remainingKg } });
+        return Boolean(row);
+      });
+      if (!lapsed) continue;
       await closeOffersForLot(lot.id, 'expired');
-      await db.transaction(async (tx) => {
-                (await tx.update(lots).set({ status: 'expired' }).where(eq(lots.id, lot.id)));
-                await appendLotEvent(tx, { lotId: lot.id, type: 'LOT_EXPIRED', actorType: 'system', payload: { remainingKg: lot.remainingKg } });
-              });
+      const farmer = (await db.select().from(farmers).where(eq(farmers.id, lot.farmerId)))[0];
       if (farmer) {
         await queueSms({
                     phone: farmer.phone,
@@ -349,7 +360,13 @@ export async function sweepListings(now = Date.now()): Promise<{ warned: number;
       }
       expired++;
     } else if (lot.expiryWarnedAt === null && lot.expiresAt! - EXPIRY_WARNING_MS <= now) {
-      (await db.update(lots).set({ expiryWarnedAt: now }).where(eq(lots.id, lot.id)));
+      const claimed = (await db
+        .update(lots)
+        .set({ expiryWarnedAt: now })
+        .where(and(eq(lots.id, lot.id), isNull(lots.expiryWarnedAt), eq(lots.expiresAt, lot.expiresAt!)))
+        .returning({ id: lots.id }))[0];
+      if (!claimed) continue;
+      const farmer = (await db.select().from(farmers).where(eq(farmers.id, lot.farmerId)))[0];
       if (farmer) {
         await queueSms({
                     phone: farmer.phone,

@@ -45,6 +45,16 @@ const eventSchema = z.object({
   clientRequestId: z.string().optional(),
 });
 
+/**
+ * While the simulator is on, anyone may post here as any phone (D-047), and the server fetches
+ * the recording it is handed. So only a recording the practice phone uploaded (/voice/upload-recording)
+ * is heard: never an address inside the host's network, or a file too big to hold.
+ */
+function practiceRecording(url: string): boolean {
+  const prefix = mediaUrlAbsolute('recordings/');
+  return url.startsWith(prefix) && /^[0-9a-f-]{36}\.(wav|webm)$/i.test(url.slice(prefix.length));
+}
+
 /** Nothing to say: the answer to a notice, where any spoken reply would go unheard. */
 const EMPTY_RESPONSE = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
 
@@ -87,6 +97,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/voice/answer', async (req, reply) => {
     const body = answerSchema.parse(req.body ?? {});
+    if (config.simulatorEnabled && body.recordingUrl && !practiceRecording(body.recordingUrl)) body.recordingUrl = undefined;
     const query = req.query as { callId?: string; hold?: string };
     const hold = query.hold;
     let placedId: string | undefined;

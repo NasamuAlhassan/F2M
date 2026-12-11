@@ -1,10 +1,24 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import { DomainError } from './errors';
 import type { DbLike } from './trace';
 import { contracts, payments, type Payment } from '../db/schema';
 
 // Payment orchestration (hold/release + ledger) arrives in M4; these queries serve every surface.
+
+/**
+ * Everything that has landed on this farmer's phone, pesewas: every successful payout on her orders, however
+ * many. (The payout list is capped; a total read from it would stop counting at the cap.) Driver fees on the
+ * same orders and the buyer's held money are not hers and are left out.
+ */
+export async function farmerEarnings(farmerId: string): Promise<number> {
+  const row = (await db
+      .select({ total: sql<string | number | null>`coalesce(sum(${payments.amount}), 0)` })
+      .from(payments)
+      .innerJoin(contracts, eq(contracts.id, payments.contractId))
+      .where(and(eq(contracts.farmerId, farmerId), eq(payments.direction, 'disbursement'), eq(payments.status, 'successful'), isNull(payments.jobId))))[0];
+  return Number(row?.total ?? 0);
+}
 
 export async function listPaymentsForFarmer(farmerId: string, limit = 3): Promise<Payment[]> {
   const farmerContracts = (await db

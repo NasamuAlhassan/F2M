@@ -1,6 +1,15 @@
-import { PRIVACY_VERSION, recordConsent, DomainError, listRegions, personName, registerFarmer, t } from '@ftm/core';
-import type { UssdScreen } from '../machine';
-import { invalid, listLines, paginate, parseSelection } from './common';
+import { PRIVACY_VERSION, recordConsent, DomainError, listRegions, personName, registerFarmer, t, type I18nText } from '@ftm/core';
+import type { UssdCtx, UssdScreen } from '../machine';
+import { invalid, listLines, pageKeys, paginate, parseSelection, shortName } from './common';
+
+/**
+ * Signing up cut off once the name is typed is offered back on the next dial: the name is the
+ * slowest answer to type, and timeouts are where people give up signing up (docs/research/ussd-sessions.md).
+ */
+function resumeSignup(ctx: UssdCtx): I18nText | null {
+  if (ctx.farmer || ctx.driver || typeof ctx.data.regName !== 'string') return null;
+  return { key: 'ussd.resume.register', params: { name: shortName(ctx.data.regName) } };
+}
 
 export const welcome: UssdScreen = {
   key: 'welcome',
@@ -37,25 +46,21 @@ export const regName: UssdScreen = {
 
 export const regRegion: UssdScreen = {
   key: 'reg_region',
+  resume: resumeSignup,
   render: (ctx) => {
-    const page = (ctx.data.regPage as number) ?? 0;
-    const { pageItems, hasMore } = paginate(listRegions(), page);
+    const { pageItems, hasMore, page } = paginate(listRegions(), (ctx.data.regPage as number) ?? 0);
     return [
       { key: 'ussd.reg.region' },
       ...listLines(
         pageItems.map((r) => t(ctx.locale, r.nameKey)),
-        { hasMore, back: false },
+        { hasMore, back: page > 0 }, // 0 goes back a page: a region skipped past stays in reach
       ),
     ];
   },
   handleInput: (input, ctx) => {
-    const page = (ctx.data.regPage as number) ?? 0;
     const regions = listRegions();
-    const { pageItems, hasMore, start } = paginate(regions, page);
-    if (input === '9' && hasMore) {
-      ctx.data.regPage = page + 1;
-      return { next: 'reg_region' };
-    }
+    const { pageItems, hasMore, start } = paginate(regions, (ctx.data.regPage as number) ?? 0);
+    if (pageKeys(input, ctx, 'regPage', hasMore) === 'turned') return { next: 'reg_region' };
     const idx = parseSelection(input, pageItems.length, start);
     if (idx === null) return invalid();
     ctx.data.regRegion = regions[idx]!.code;
@@ -65,6 +70,7 @@ export const regRegion: UssdScreen = {
 
 export const regDistrict: UssdScreen = {
   key: 'reg_district',
+  resume: resumeSignup,
   render: () => [{ key: 'ussd.reg.district' }],
   handleInput: (input, ctx) => {
     ctx.data.regDistrict = input === '0' ? null : input;
@@ -74,6 +80,7 @@ export const regDistrict: UssdScreen = {
 
 export const regConfirm: UssdScreen = {
   key: 'reg_confirm',
+  resume: resumeSignup,
   render: (ctx) => [
     {
       key: 'ussd.reg.confirm',
@@ -102,6 +109,10 @@ export const regConfirm: UssdScreen = {
     } catch (err) {
       if (err instanceof DomainError && err.code === 'FARMER_EXISTS') {
         return { end: [{ key: 'ussd.reg.exists' }] };
+      }
+      // One phone, one role (D-021): a buyer's or driver's number cannot become a farmer's too.
+      if (err instanceof DomainError && err.code === 'ROLE_TAKEN') {
+        return { end: [{ key: 'ussd.reg.roleTaken' }] };
       }
       throw err;
     }

@@ -103,7 +103,7 @@ export function PoolBuilder() {
   const totalKg = Math.round(chosen.reduce((s, l) => s + kgOf(l), 0) * 10) / 10;
   const capacity = truck?.capacityKg ?? 0;
   const pct = capacity ? Math.min(100, Math.round((totalKg / capacity) * 100)) : 0;
-  const overload = totalKg > capacity;
+  const overload = !!truck && totalKg > capacity;
   const full = pct >= 80 && !overload;
   // Only the farmer's own ask counts as a price. A market average the server
   // fills in is not what the farmer asked, so those lots are priced by the
@@ -471,7 +471,7 @@ export function PoolBuilder() {
               {lots.map((lot) => {
                 const why = blocked(lot);
                 const sel = selected.has(lot.id) && !why;
-                const wouldOverload = !sel && !why && totalKg + kgOf(lot) > capacity;
+                const wouldOverload = !sel && !why && !!truck && totalKg + kgOf(lot) > capacity;
                 const off = Boolean(why) || wouldOverload;
                 const place = placeName(lot.district);
                 const farmer = sellerName(lot.farmerName, t);

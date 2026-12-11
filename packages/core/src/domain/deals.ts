@@ -16,22 +16,29 @@ import {
   photos,
   units,
   voiceCalls,
+  type Buyer,
   type Contract,
   type DeliveryJob,
+  type Driver,
+  type Farmer,
+  type Grading,
+  type Inspection,
+  type Lot,
   type OrderClaim,
+  type Unit,
 } from '../db/schema';
 import { t } from '../i18n';
-import { finishedGradings } from './gradingFlow';
-import { inspectionAhead } from './inspectionHold';
+import { finishedGradings, finishedGradingsFor } from './gradingFlow';
+import { inspectionAhead, inspectionAheadFrom, openInspectionsFor } from './inspectionHold';
 import { inspectionsForContract, canAskForInspection } from './inspections';
-import { getJobForContract } from './logistics';
+import { getJobForContract, getJobsForContracts } from './logistics';
 import { notFound } from './errors';
 import { getCommodityById, getRegion } from './registries';
-import { advanceFor, buyerPays, claimForParty, farmerPaid, orderTotal, stillHeld } from './settlement';
-import { paidByHand, refundOwedOn, manualPayInstructions } from './paymentFlow';
-import { reputationOf, ratingsForDeal } from './ratings';
-import { verificationOf } from './verification';
-import { getTrace } from './trace';
+import { advanceFor, buyerPays, claimForParty, farmerPaid, farmerPaidFor, orderTotal, stillHeldFrom } from './settlement';
+import { paidByHand, paidByHandFor, refundOwedOn, refundsOwedOn, manualPayInstructions } from './paymentFlow';
+import { reputationMap, reputationOf, ratingsForDeal } from './ratings';
+import { verificationMap, verificationOf } from './verification';
+import { getTrace, type TraceEvent } from './trace';
 import { mediaUrl } from '../storage/index';
 import { driverTracking, ownSpot, TRACKED_STATES } from './tracking';
 
@@ -81,20 +88,62 @@ export interface TimelineItem {
 
 /** Which party of this deal a login is, or null (the deal is then not theirs to see). */
 export async function dealRoleOf(contract: Contract, login: { kind: string; sub: string }): Promise<DealRole | null> {
+  return roleFrom(contract, login, login.kind === 'driver' ? await getJobForContract(contract.id) : undefined);
+}
+
+/** dealRoleOf, from the order's newest job (getJobForContract): a driver is a party only through it. */
+function roleFrom(contract: Contract, login: { kind: string; sub: string }, job: DeliveryJob | undefined): DealRole | null {
   if (login.kind === 'buyer' && contract.buyerId === login.sub) return 'buyer';
   if (login.kind === 'farmer' && contract.farmerId === login.sub) return 'farmer';
-  if (login.kind === 'driver') {
-    const job = await getJobForContract(contract.id);
-    if (job?.driverId === login.sub) return 'driver';
-  }
+  if (login.kind === 'driver' && job?.driverId === login.sub) return 'driver';
   return null;
 }
 
 const LIVE_JOB: DeliveryJob['state'][] = ['REQUESTED', 'NO_DRIVER', 'ASSIGNED', 'FUNDING_FAILED', 'FUNDS_HELD', 'PICKED_UP', 'ARRIVED', 'DELIVERED', 'PAID'];
 
+/** What the next step depends on besides the order itself. Each is read only for the states that need it. */
+interface NextStepFacts {
+  /** The order's newest job (getJobForContract). */
+  job: DeliveryJob | undefined;
+  /** PICKUP_CONFIRMED and DISPUTED: inspectionAhead. */
+  ahead?: (Inspection & { until: number }) | undefined;
+  /** GRADED: the newest finished grading (finishedGradings). */
+  lastGrading?: Grading | undefined;
+  /** CLAIMED: the order's latest claim. */
+  claim?: OrderClaim | undefined;
+}
+
 /** Whose move it is, and what — the same answer for every screen and channel. */
 export async function dealNextStep(contract: Contract): Promise<NextStep | null> {
   const job = await getJobForContract(contract.id);
+  return nextStepFrom(contract, {
+    job,
+    ahead: contract.state === 'PICKUP_CONFIRMED' || contract.state === 'DISPUTED' ? await inspectionAhead(contract) : undefined,
+    lastGrading: contract.state === 'GRADED' ? (await finishedGradings(contract.id))[0] : undefined,
+    claim: contract.state === 'CLAIMED' ? await latestClaim(contract.id) : undefined,
+  });
+}
+
+/**
+ * dealNextStep for many orders, by order id: a fixed number of queries however many there are.
+ * `jobs`: each order's newest job (getJobsForContracts), when the caller has read them already.
+ */
+export async function dealNextSteps(list: Contract[], opts: { jobs?: Map<string, DeliveryJob>; now?: number } = {}): Promise<Map<string, NextStep | null>> {
+  const now = opts.now ?? Date.now();
+  const idsIn = (states: Contract['state'][]) => list.filter((c) => states.includes(c.state)).map((c) => c.id);
+  const [jobs, open, graded, claimed] = await Promise.all([
+    opts.jobs ?? getJobsForContracts(list.map((c) => c.id)),
+    openInspectionsFor(idsIn(['PICKUP_CONFIRMED', 'DISPUTED'])),
+    finishedGradingsFor(idsIn(['GRADED'])),
+    latestClaimsFor(idsIn(['CLAIMED'])),
+  ]);
+  return new Map(list.map((c) => [
+    c.id,
+    nextStepFrom(c, { job: jobs.get(c.id), ahead: inspectionAheadFrom(c, open.get(c.id), now), lastGrading: graded.get(c.id)?.[0], claim: claimed.get(c.id) }),
+  ]));
+}
+
+function nextStepFrom(contract: Contract, { job, ahead, lastGrading, claim }: NextStepFacts): NextStep | null {
   const liveJob = job && LIVE_JOB.includes(job.state) ? job : undefined;
   switch (contract.state) {
     case 'OFFERED':
@@ -111,13 +160,12 @@ export async function dealNextStep(contract: Contract): Promise<NextStep | null>
     }
     case 'PICKUP_CONFIRMED':
     case 'DISPUTED': {
-      const coming = await inspectionAhead(contract);
-      if (coming) return { actor: 'f2m', action: 'await_inspection', dueAt: coming.until, ref: coming.id };
+      if (ahead) return { actor: 'f2m', action: 'await_inspection', dueAt: ahead.until, ref: ahead.id };
       return { actor: 'buyer', action: contract.state === 'DISPUTED' ? 'regrade' : 'grade', dueAt: null }; // pickup photos, then the AI grade
     }
     case 'GRADED': {
       // An inspector's grade is final, so there is nothing for the farmer to review.
-      const final = (await finishedGradings(contract.id))[0]?.provider === 'inspector';
+      const final = lastGrading?.provider === 'inspector';
       const window = !final && contract.gradedAt ? contract.gradedAt + config.DISPUTE_WINDOW_MINUTES * 60_000 : null;
       if (window && Date.now() < window) return { actor: 'farmer', action: 'review_grade', dueAt: window };
       if (liveJob && (liveJob.state === 'PICKED_UP' || liveJob.state === 'FUNDS_HELD')) return { actor: 'driver', action: 'deliver', dueAt: null, ref: liveJob.id };
@@ -126,7 +174,6 @@ export async function dealNextStep(contract: Contract): Promise<NextStep | null>
     case 'DELIVERED':
       return { actor: 'buyer', action: 'confirm_receipt', dueAt: contract.receiptDueAt };
     case 'CLAIMED': {
-      const claim = await latestClaim(contract.id);
       if (claim?.status === 'awaiting_farmer') return { actor: 'farmer', action: 'answer_claim', dueAt: claim.answerDueAt, ref: claim.id };
       return { actor: 'f2m', action: 'review_claim', dueAt: null, ref: claim?.id };
     }
@@ -139,6 +186,14 @@ export async function dealNextStep(contract: Contract): Promise<NextStep | null>
 
 async function latestClaim(contractId: string): Promise<OrderClaim | undefined> {
   return (await db.select().from(orderClaims).where(eq(orderClaims.contractId, contractId))).at(-1);
+}
+
+/** latestClaim for many orders in one query, by order id. */
+async function latestClaimsFor(contractIds: string[]): Promise<Map<string, OrderClaim>> {
+  const out = new Map<string, OrderClaim>();
+  if (contractIds.length === 0) return out;
+  for (const claim of await db.select().from(orderClaims).where(inArray(orderClaims.contractId, [...new Set(contractIds)]))) out.set(claim.contractId, claim);
+  return out;
 }
 
 const CHANNEL: Record<string, DealChannel> = { web: 'web', ussd: 'ussd', ivr: 'voice', system: null };
@@ -175,8 +230,38 @@ const JOB_KINDS: Record<string, string> = {
   TRANSPORT_CANCELLED: 'transport_cancelled',
 };
 
+// The listing's own steps: every buyer with an order on the lot may see them.
+const LOT_LEVEL_EVENTS = new Set(['LOT_REGISTERED', 'LOT_UPDATED', 'LOT_WITHDRAWN', 'LOT_SOLD', 'LOT_EXPIRED']);
+// Payload keys that name the order an event is about.
+const ORDER_REFS = ['contractId', 'jobId', 'paymentId', 'claimId', 'photoId', 'offerId'] as const;
+
+/**
+ * A lot's history as the buyer of these orders may see it. A lot can be sold in parts, so its
+ * history also holds other buyers' orders, their money and their claims: keep only the listing's
+ * own steps and the events that name one of these orders, its transport, payments, claims, photos
+ * or negotiation (as the deal timeline's `ofThisDeal` does). An event that names no order is left out.
+ */
+export async function orderTrace(lotId: string, contractIds: string[]): Promise<TraceEvent[]> {
+  const ids = new Set<string>(contractIds);
+  if (contractIds.length > 0) {
+    const rows = [
+      ...(await db.select({ id: deliveryJobs.id }).from(deliveryJobs).where(inArray(deliveryJobs.contractId, contractIds))),
+      ...(await db.select({ id: payments.id }).from(payments).where(inArray(payments.contractId, contractIds))),
+      ...(await db.select({ id: orderClaims.id }).from(orderClaims).where(inArray(orderClaims.contractId, contractIds))),
+      ...(await db.select({ id: photos.id }).from(photos).where(inArray(photos.contractId, contractIds))),
+      ...(await db.select({ id: offers.id }).from(offers).where(inArray(offers.contractId, contractIds))),
+    ];
+    for (const row of rows) ids.add(row.id);
+  }
+  return (await getTrace(lotId)).filter((ev) => {
+    const p = ev.payload ?? {};
+    if (LOT_LEVEL_EVENTS.has(ev.type) || (ev.type === 'PHOTO_ADDED' && p.stage === 'listing')) return true;
+    return ORDER_REFS.some((k) => typeof p[k] === 'string' && ids.has(p[k] as string));
+  });
+}
+
 /** What each role may see in a timeline item's data: the driver never sees prices or the haggle. */
-const MONEY_KEYS = ['amount', 'pricePerUnit', 'total', 'finalAmount', 'deduction', 'proposedDeduction', 'finalDeduction', 'refunded', 'paidToFarmer'];
+const MONEY_KEYS =['amount', 'pricePerUnit', 'total', 'finalAmount', 'deduction', 'proposedDeduction', 'finalDeduction', 'refunded', 'paidToFarmer'];
 
 async function timeline(contract: Contract, job: DeliveryJob | undefined, viewer: DealRole): Promise<TimelineItem[]> {
   const items: TimelineItem[] = [];
@@ -286,72 +371,26 @@ export async function getDealView(contractId: string, viewer: DealRole) {
   const contract = (await db.select().from(contracts).where(eq(contracts.id, contractId)))[0];
   if (!contract) throw notFound('deal');
   const lot = (await db.select().from(lots).where(eq(lots.id, contract.lotId)))[0]!;
-  const commodity = getCommodityById(contract.commodityId);
   const unit = (await db.select().from(units).where(eq(units.id, lot.unitId)))[0];
   const farmer = (await db.select().from(farmers).where(eq(farmers.id, contract.farmerId)))[0];
   const buyer = (await db.select().from(buyers).where(eq(buyers.id, contract.buyerId)))[0];
   const job = await getJobForContract(contract.id);
   const driver = job?.driverId ? (await db.select().from(drivers).where(eq(drivers.id, job.driverId)))[0] : undefined;
-  const phonesLive = phonesVisible(contract.state);
-  const jobLive = Boolean(job && ['ASSIGNED', 'FUNDS_HELD', 'PICKED_UP', 'ARRIVED'].includes(job.state));
-  const total = orderTotal(contract) || contract.holdAmount;
-  const { landed, pending } = await farmerPaid(contract.id);
+  const standing = await standingsOf({ farmer: farmer ? [farmer.id] : [], buyer: buyer ? [buyer.id] : [], driver: driver ? [driver.id] : [] });
   const isDriver = viewer === 'driver';
   const viewerId = viewer === 'buyer' ? contract.buyerId : viewer === 'farmer' ? contract.farmerId : (job?.driverId ?? '');
 
   return {
     viewer,
-    deal: {
-      id: contract.id,
-      state: contract.state,
-      lotId: lot.id,
-      lotCode: lot.lotCode,
-      crop: { code: commodity.code, name: t('en', commodity.nameKey) },
-      quantityKg: contract.quantityKg,
-      unit: unit ? { code: unit.code, name: t('en', unit.nameKey), qty: Math.round((contract.quantityKg / unit.kgPerUnit) * 100) / 100 } : null,
-      pricePerKg: isDriver ? null : Math.round(total / contract.quantityKg),
-      total: isDriver ? null : total,
-      declaredGrade: lot.declaredBand,
-      finalGrade: contract.finalGrade,
-      createdAt: contract.createdAt,
-    },
-    people: {
-      farmer: farmer
-        ? {
-            name: farmer.name,
-            verification: await verificationOf('farmer', farmer.id),
-            rating: await reputationOf('farmer', farmer.id),
-            district: farmer.district,
-            region: t('en', getRegion(farmer.regionCode).nameKey),
-            locale: farmer.locale,
-            phone: viewer !== 'farmer' && (phonesLive || (isDriver && jobLive)) ? farmer.phone : null,
-          }
-        : null,
-      buyer: buyer
-        ? { name: buyer.name, company: buyer.company, verification: await verificationOf('buyer', buyer.id), rating: await reputationOf('buyer', buyer.id), phone: viewer !== 'buyer' && (phonesLive || (isDriver && jobLive)) ? buyer.phone : null }
-        : null,
-      driver: driver
-        ? { name: driver.name, verification: await verificationOf('driver', driver.id), rating: await reputationOf('driver', driver.id), vehicle: driver.vehicleClassCode, phone: viewer !== 'driver' && jobLive ? driver.phone : null }
-        : null,
-    },
+    deal: dealCard(contract, lot, unit, viewer),
+    people: dealPeople(contract, viewer, { farmer, buyer, driver, job }, standing),
     money: isDriver
       ? null
-      : {
-          total,
-          platformFee: viewer === 'buyer' ? contract.platformFee : 0,
-          buyerPays: viewer === 'buyer' ? buyerPays(contract) : null,
-          // Pilot rail: whether money here moves by hand, and what is owed back to the buyer but not yet sent.
+      : dealMoney(contract, viewer, {
+          paid: await farmerPaid(contract.id),
           manualRail: await paidByHand(contract.id),
           refundOwed: viewer === 'buyer' ? await refundOwedOn(contract) : 0,
-          advance: advanceFor(contract),
-          paidToFarmer: landed,
-          onTheWay: pending,
-          stillHeld: await stillHeld(contract),
-          deduction: contract.deductionAmount ?? 0,
-          receiptDueAt: contract.receiptDueAt,
-          deliveredAt: contract.deliveredAt,
-          receivedAt: contract.receivedAt,
-        },
+        }),
     // The buyer's to-do on the pilot rail (PAYMENT_PROVIDER=manual): where to send the MoMo payment.
     payInstructions: viewer === 'buyer' ? await manualPayInstructions(contract.id) : [],
     transport: job
@@ -372,6 +411,160 @@ export async function getDealView(contractId: string, viewer: DealRole) {
     next: await dealNextStep(contract),
     timeline: await timeline(contract, job, viewer),
   };
+}
+
+type Standing = Awaited<ReturnType<typeof verificationOf>>;
+type Reputation = Awaited<ReturnType<typeof reputationOf>>;
+type StandingOf = (kind: 'farmer' | 'buyer' | 'driver', id: string) => { verification: Standing; rating: Reputation };
+
+/** Each person's verification and rating: two queries per kind of person, however many there are (none for an empty kind). */
+async function standingsOf(ids: Record<'farmer' | 'buyer' | 'driver', string[]>): Promise<StandingOf> {
+  const kinds = ['farmer', 'buyer', 'driver'] as const;
+  const maps = await Promise.all(kinds.map(async (kind) => [kind, await verificationMap(kind, ids[kind]), await reputationMap(kind, ids[kind])] as const));
+  const byKind = new Map(maps.map(([kind, verification, rating]) => [kind, { verification, rating }]));
+  return (kind, id) => ({ verification: byKind.get(kind)!.verification.get(id)!, rating: byKind.get(kind)!.rating.get(id)! });
+}
+
+/** The deal's own line: what is sold, how much, and (not for the driver) for what. */
+function dealCard(contract: Contract, lot: Lot, unit: Unit | undefined, viewer: DealRole) {
+  const commodity = getCommodityById(contract.commodityId);
+  const total = orderTotal(contract) || contract.holdAmount;
+  const isDriver = viewer === 'driver';
+  return {
+    id: contract.id,
+    state: contract.state,
+    lotId: lot.id,
+    lotCode: lot.lotCode,
+    crop: { code: commodity.code, name: t('en', commodity.nameKey) },
+    quantityKg: contract.quantityKg,
+    unit: unit ? { code: unit.code, name: t('en', unit.nameKey), qty: Math.round((contract.quantityKg / unit.kgPerUnit) * 100) / 100 } : null,
+    pricePerKg: isDriver ? null : Math.round(total / contract.quantityKg),
+    total: isDriver ? null : total,
+    declaredGrade: lot.declaredBand,
+    finalGrade: contract.finalGrade,
+    createdAt: contract.createdAt,
+  };
+}
+
+/**
+ * The three people on a deal. Phone numbers show only while the deal is live (paid for and not
+ * yet closed), and the driver's only while the job is; nobody is shown their own.
+ */
+function dealPeople(
+  contract: Contract,
+  viewer: DealRole,
+  { farmer, buyer, driver, job }: { farmer?: Farmer; buyer?: Buyer; driver?: Driver; job?: DeliveryJob },
+  standing: StandingOf,
+) {
+  const phonesLive = phonesVisible(contract.state);
+  const jobLive = Boolean(job && ['ASSIGNED', 'FUNDS_HELD', 'PICKED_UP', 'ARRIVED'].includes(job.state));
+  const isDriver = viewer === 'driver';
+  return {
+    farmer: farmer
+      ? {
+          name: farmer.name,
+          verification: standing('farmer', farmer.id).verification,
+          rating: standing('farmer', farmer.id).rating,
+          district: farmer.district,
+          region: t('en', getRegion(farmer.regionCode).nameKey),
+          locale: farmer.locale,
+          phone: viewer !== 'farmer' && (phonesLive || (isDriver && jobLive)) ? farmer.phone : null,
+        }
+      : null,
+    buyer: buyer
+      ? { name: buyer.name, company: buyer.company, verification: standing('buyer', buyer.id).verification, rating: standing('buyer', buyer.id).rating, phone: viewer !== 'buyer' && (phonesLive || (isDriver && jobLive)) ? buyer.phone : null }
+      : null,
+    driver: driver
+      ? { name: driver.name, verification: standing('driver', driver.id).verification, rating: standing('driver', driver.id).rating, vehicle: driver.vehicleClassCode, phone: viewer !== 'driver' && jobLive ? driver.phone : null }
+      : null,
+  };
+}
+
+/** The money on a deal, for its buyer or farmer (the driver sees none of it). */
+function dealMoney(
+  contract: Contract,
+  viewer: DealRole,
+  { paid, manualRail, refundOwed }: { paid: { landed: number; pending: number }; manualRail: boolean; refundOwed: number },
+) {
+  return {
+    total: orderTotal(contract) || contract.holdAmount,
+    platformFee: viewer === 'buyer' ? contract.platformFee : 0,
+    buyerPays: viewer === 'buyer' ? buyerPays(contract) : null,
+    // Pilot rail: whether money here moves by hand, and what is owed back to the buyer but not yet sent.
+    manualRail,
+    refundOwed,
+    advance: advanceFor(contract),
+    paidToFarmer: paid.landed,
+    onTheWay: paid.pending,
+    stillHeld: stillHeldFrom(contract, paid),
+    deduction: contract.deductionAmount ?? 0,
+    receiptDueAt: contract.receiptDueAt,
+    deliveredAt: contract.deliveredAt,
+    receivedAt: contract.receivedAt,
+  };
+}
+
+/**
+ * The "my sales" list: for each deal a login is a party to (listDealsFor), the same deal line,
+ * viewer, next step, people and money as its deal page (getDealView), in a fixed number of
+ * queries however many deals there are. The deal page's timeline, photos and claims are left out.
+ */
+export async function listDealSummaries(login: { kind: string; sub: string }) {
+  const ids = await listDealsFor(login);
+  if (ids.length === 0) return [];
+  const unique = [...new Set(ids)];
+  const contractRows = await db.select().from(contracts).where(inArray(contracts.id, unique));
+  const contractById = new Map(contractRows.map((c) => [c.id, c]));
+  const lotIds = [...new Set(contractRows.map((c) => c.lotId))];
+  const jobs = await getJobsForContracts(unique);
+  const [lotRows, farmerRows, buyerRows, nextSteps, paid, byHand] = await Promise.all([
+    db.select().from(lots).where(inArray(lots.id, lotIds)),
+    db.select().from(farmers).where(inArray(farmers.id, [...new Set(contractRows.map((c) => c.farmerId))])),
+    db.select().from(buyers).where(inArray(buyers.id, [...new Set(contractRows.map((c) => c.buyerId))])),
+    dealNextSteps(contractRows, { jobs }),
+    farmerPaidFor(unique),
+    paidByHandFor(unique),
+  ]);
+  const lotById = new Map(lotRows.map((l) => [l.id, l]));
+  const unitIds = [...new Set(lotRows.map((l) => l.unitId))];
+  const driverIds = [...new Set([...jobs.values()].flatMap((j) => (j.driverId ? [j.driverId] : [])))];
+  const [unitRows, driverRows] = await Promise.all([
+    unitIds.length ? db.select().from(units).where(inArray(units.id, unitIds)) : [],
+    driverIds.length ? db.select().from(drivers).where(inArray(drivers.id, driverIds)) : [],
+  ]);
+  const unitById = new Map(unitRows.map((u) => [u.id, u]));
+  const farmerById = new Map(farmerRows.map((f) => [f.id, f]));
+  const buyerById = new Map(buyerRows.map((b) => [b.id, b]));
+  const driverById = new Map(driverRows.map((d) => [d.id, d]));
+  const standing = await standingsOf({ farmer: farmerRows.map((f) => f.id), buyer: buyerRows.map((b) => b.id), driver: driverRows.map((d) => d.id) });
+
+  // Each deal's role, as dealRoleOf gives it. Only a buyer is shown what is owed back to them.
+  const roles = ids.map((id) => {
+    const contract = contractById.get(id);
+    if (!contract) throw notFound('deal');
+    return { contract, viewer: roleFrom(contract, login, jobs.get(id))! };
+  });
+  const refundOwed = await refundsOwedOn(roles.filter((r) => r.viewer === 'buyer').map((r) => r.contract), byHand);
+
+  return roles.map(({ contract, viewer }) => {
+    const lot = lotById.get(contract.lotId)!;
+    const job = jobs.get(contract.id);
+    return {
+      ...dealCard(contract, lot, unitById.get(lot.unitId), viewer),
+      viewer,
+      next: nextSteps.get(contract.id) ?? null,
+      people: dealPeople(
+        contract,
+        viewer,
+        { farmer: farmerById.get(contract.farmerId), buyer: buyerById.get(contract.buyerId), driver: job?.driverId ? driverById.get(job.driverId) : undefined, job },
+        standing,
+      ),
+      money:
+        viewer === 'driver'
+          ? null
+          : dealMoney(contract, viewer, { paid: paid.get(contract.id)!, manualRail: byHand.has(contract.id), refundOwed: viewer === 'buyer' ? refundOwed.get(contract.id)! : 0 }),
+    };
+  });
 }
 
 /** Every deal a login is a party to, newest first — for the "my sales" lists. */

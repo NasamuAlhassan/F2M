@@ -152,7 +152,7 @@ describe('the finding', () => {
 
     const screens = await dial(o.farmer.phone, ['3', '1', '3']);
     expect(screens.at(-2)!.length - 4).toBeLessThanOrEqual(182); // fits one USSD screen
-    expect(screens.at(-2)).toContain('3. Ask for an inspector');
+    expect(screens.at(-2)).toContain('3. Ask an inspector');
     expect(screens.at(-1)).toMatch(/^END Request received/);
     await expect(runGrading(o.order.id)).rejects.toMatchObject({ code: 'INSPECTION_PENDING' });
 

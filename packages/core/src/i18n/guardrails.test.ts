@@ -33,6 +33,14 @@ describe('wording that must not come back', () => {
     expect(en['outlook.disclaimer']).toMatch(/estimate, not an official price/i);
   });
 
+  it("says an alert's price is F2M's estimate, and never pushes a trade", () => {
+    // domain/alerts.ts fills these with estimatePrice: F2M's own figure from deals, reports, asks and offers.
+    const keys = ['notif.priceWatchAbove', 'notif.priceWatchBelow', 'notif.priceUp', 'notif.priceDown', 'sms.priceWatchAbove', 'sms.priceWatchBelow', 'sms.priceUp', 'sms.priceDown', 'notif.priceNoteUnder', 'notif.priceNoteOver'];
+    const said = (key: string) => (en[key] ?? '').replace(/Farm to Market/g, ''); // the name, not a claim about a price
+    const found = keys.filter((key) => !en[key] || !/estimate/i.test(said(key)) || /market/i.test(said(key)) || FORBIDDEN.test(said(key))).map((key) => `${key}: ${en[key]}`);
+    expect(found).toEqual([]);
+  });
+
   it('has board sentences to hold to the rule', () => {
     expect(Object.keys(en).filter((key) => key.startsWith('price.board.')).length).toBeGreaterThan(10);
   });

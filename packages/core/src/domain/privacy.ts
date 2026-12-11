@@ -19,9 +19,12 @@ import {
   offers,
   orderClaims,
   payments,
+  priceReporterEvents,
+  priceReporters,
   priceWatches,
   ratings,
   riskFlags,
+  supplyIntentions,
   supportCaseEvents,
   supportCases,
   ussdSessions,
@@ -116,6 +119,7 @@ export async function exportData(s: Subject) {
     listings: s.kind === 'farmer' ? await db.select().from(lots).where(eq(lots.farmerId, s.id)) : [],
     groups: s.kind === 'farmer' ? await groupRecordsFor(s.id) : [],
     requests: s.kind === 'buyer' ? await db.select().from(demands).where(eq(demands.buyerId, s.id)) : [],
+    intentions: s.kind === 'farmer' ? await db.select().from(supplyIntentions).where(eq(supplyIntentions.farmerId, s.id)) : [], // what she said she will plant
     orders: myContracts.map((c) => ({ id: c.id, state: c.state, quantityKg: c.quantityKg, agreedTotal: c.agreedTotal, platformFee: s.kind === 'buyer' ? c.platformFee : undefined, createdAt: c.createdAt })),
     deliveries: myJobs.map((j) => ({ id: j.id, jobCode: j.jobCode, state: j.state, fee: j.quoteAmount, sharedLocation: j.driverSeenAt ? { lat: j.driverLat, lng: j.driverLng, at: j.driverSeenAt } : null })),
     messages:
@@ -272,6 +276,17 @@ export async function completeDeletion(requestId: string, reviewer: string): Pro
       await tx.delete(buyerNotifications).where(eq(buyerNotifications.buyerId, s.id));
     } else {
       await tx.update(drivers).set({ name: DELETED_NAME, phone: gone, momoMsisdn: '', pinHash: null, gpsLat: null, gpsLng: null, active: false }).where(eq(drivers.id, s.id));
+    }
+
+    // Reporting prices is a role F2M gives a person by their phone or login: the same person, so it goes too.
+    // The reporter row stays (its reports and their audit trail point at it), without name, number or login.
+    const logins = (await tx.select({ authUserId: accounts.authUserId }).from(accounts).where(or(eq(accounts.farmerId, s.id), eq(accounts.buyerId, s.id), eq(accounts.driverId, s.id)))).map((a) => a.authUserId);
+    const asReporter = [...(phone ? [eq(priceReporters.phone, phone)] : []), ...(logins.length ? [inArray(priceReporters.authUserId, logins)] : [])];
+    if (asReporter.length) {
+      for (const r of await tx.select({ id: priceReporters.id }).from(priceReporters).where(or(...asReporter))) {
+        await tx.update(priceReporters).set({ name: DELETED_NAME, phone: `deleted:${r.id}`, authUserId: null, status: 'paused' }).where(eq(priceReporters.id, r.id));
+        await tx.insert(priceReporterEvents).values({ reporterId: r.id, action: 'paused', actor: reviewer, note: 'Account deleted at their request' });
+      }
     }
 
     // The login no longer leads anywhere.

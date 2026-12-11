@@ -13,7 +13,9 @@ import {
   type Offer,
 } from '@ftm/core';
 import type { UssdCtx, UssdScreen } from '../machine';
-import { invalid, listLines, parseSelection } from './common';
+import { invalid, linesThatFit, listLines, pageKeys, paginate, parseCount, parseGhs, parseSelection, shortName } from './common';
+
+export { parseGhs };
 
 /**
  * My offers (Phase 1): every negotiation the farmer is in, the ones waiting on
@@ -22,18 +24,11 @@ import { invalid, listLines, parseSelection } from './common';
  * can withdraw their own proposal. The same core moves the web and voice use.
  */
 
-const MAX_LISTED = 5;
+/** Offers on one screen: each line carries a quantity, a crop and a price. */
+const PER_PAGE = 3;
 
 async function sortedOpen(farmerId: string): Promise<Offer[]> {
   return (await listOffersForFarmer(farmerId, 'open')).sort((a, b) => Number(b.turn === 'farmer') - Number(a.turn === 'farmer'));
-}
-
-/** Pesewas from what a farmer types: "2000", "2000.50", "2,000". */
-export function parseGhs(input: string): number | null {
-  const cleaned = input.replace(/,/g, '').trim();
-  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
-  const pesewas = Math.round(Number(cleaned) * 100);
-  return pesewas > 0 ? pesewas : null;
 }
 
 function expiresLabel(ctx: UssdCtx, expiresAt: number | null): I18nText[] {
@@ -53,7 +48,7 @@ async function view(ctx: UssdCtx, offer: Offer) {
     v,
     unit: t(ctx.locale, `unit.${v.lot.unitCode}`),
     commodity: t(ctx.locale, `commodity.${v.lot.commodityCode}`),
-    buyer: v.buyer.company ?? v.buyer.name,
+    buyer: shortName(v.buyer.company ?? v.buyer.name),
   };
 }
 
@@ -72,13 +67,15 @@ export const offersList: UssdScreen = {
   key: 'offers_list',
   render: async (ctx) => {
     if (!ctx.farmer) return [{ key: 'ussd.offers.none' }, { key: 'ussd.common.back' }];
-    const open = (await sortedOpen(ctx.farmer.id)).slice(0, MAX_LISTED);
-    ctx.data.offerIds = open.map((o) => o.id);
-    if (open.length === 0) return [{ key: 'ussd.offers.none' }, { key: 'ussd.common.back' }];
+    const all = await sortedOpen(ctx.farmer.id);
+    ctx.data.offerIds = all.map((o) => o.id);
+    if (all.length === 0) return [{ key: 'ussd.offers.none' }, { key: 'ussd.common.back' }];
+    const { pageItems, hasMore, page } = paginate(all, (ctx.data.offersPage as number) ?? 0, PER_PAGE);
+    ctx.data.offersPage = page;
     return [
       { key: 'ussd.offers.title' },
       ...listLines(
-        await Promise.all(open.map(async (o) => {
+        await Promise.all(pageItems.map(async (o) => {
                     const { v, unit, commodity } = await view(ctx, o);
                     return t(ctx.locale, o.turn === 'farmer' ? 'ussd.offers.itemYourTurn' : 'ussd.offers.itemWaiting', {
                       units: v.current.units,
@@ -87,14 +84,17 @@ export const offersList: UssdScreen = {
                       price: formatGhs(v.current.pricePerUnit),
                     });
                   })),
-        { hasMore: false },
+        { hasMore },
       ),
     ];
   },
   handleInput: (input, ctx) => {
-    if (input === '0') return { next: 'home' };
     const offerIds = (ctx.data.offerIds as string[]) ?? [];
-    const idx = parseSelection(input, offerIds.length, 0);
+    const { pageItems, hasMore, start } = paginate(offerIds, (ctx.data.offersPage as number) ?? 0, PER_PAGE);
+    const turn = pageKeys(input, ctx, 'offersPage', hasMore);
+    if (turn === 'leave') return { next: 'home' };
+    if (turn) return { next: 'offers_list' };
+    const idx = parseSelection(input, pageItems.length, start);
     if (idx === null) return invalid();
     ctx.data.offerId = offerIds[idx];
     return { next: 'offer_detail' };
@@ -117,25 +117,21 @@ export const offerDetail: UssdScreen = {
     };
     if (offer.turn === 'farmer' && v.combined) {
       // The yes asked for here is to be part of a combined order, and the screen says so.
-      return [
-        { key: 'ussd.offer.combinedProposal', params },
-        ...(v.group ? [{ key: 'ussd.offer.groupLine', params: { group: v.group.name } }] : []),
-        { key: 'ussd.offer.yes' },
-        { key: 'ussd.offer.counter' },
-        { key: 'ussd.offer.no' },
-        { key: 'ussd.common.back' },
-      ];
+      // The group's name goes in when it fits: the choices must not fall off the screen.
+      const proposal = { key: 'ussd.offer.combinedProposal', params };
+      const choices = [{ key: 'ussd.offer.yes' }, { key: 'ussd.offer.counter' }, { key: 'ussd.offer.no' }, { key: 'ussd.common.back' }];
+      const group = v.group ? [{ key: 'ussd.offer.groupLine', params: { group: shortName(v.group.name) } }] : [];
+      return [proposal, ...linesThatFit(ctx.locale, [proposal, ...choices], group), ...choices];
     }
     if (offer.turn === 'farmer') {
-      return [
-        { key: 'ussd.offer.theirProposal', params },
+      // What she asked and when the offer ends go in as far as they fit: the choices must not fall off the screen.
+      const proposal = { key: 'ussd.offer.theirProposal', params };
+      const choices = [{ key: 'ussd.offer.accept' }, { key: 'ussd.offer.counter' }, { key: 'ussd.offer.reject' }, { key: 'ussd.common.back' }];
+      const notes = [
         ...(v.lot.askingPricePerUnit ? [{ key: 'ussd.offer.youAsked', params: { price: formatGhs(v.lot.askingPricePerUnit) } }] : []),
         ...expiresLabel(ctx, v.expiresAt),
-        { key: 'ussd.offer.accept' },
-        { key: 'ussd.offer.counter' },
-        { key: 'ussd.offer.reject' },
-        { key: 'ussd.common.back' },
       ];
+      return [proposal, ...linesThatFit(ctx.locale, [proposal, ...choices], notes), ...choices];
     }
     return [
       { key: v.combined ? 'ussd.offer.combinedWaiting' : 'ussd.offer.yourProposal', params },
@@ -197,8 +193,8 @@ export const offerCounterUnits: UssdScreen = {
   },
   handleInput: async (input, ctx) => {
     const offer = await getOffer(String(ctx.data.offerId));
-    const n = Number(input.trim());
-    if (!Number.isInteger(n) || n < 0) return { error: { key: 'ussd.sell.qtyInvalid' } };
+    const n = parseCount(input, { whole: true });
+    if (n === null) return { error: { key: 'ussd.sell.qtyInvalid' } };
     ctx.data.counterUnits = n === 0 ? offer.units : n;
     return { next: 'offer_counter_confirm' };
   },

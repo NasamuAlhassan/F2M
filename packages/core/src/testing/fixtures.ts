@@ -5,7 +5,7 @@
  */
 import { eq } from 'drizzle-orm';
 import type { TokenVerifier } from '../auth/tokens';
-import { db } from '../db/client';
+import { db, pglite } from '../db/client';
 import { accounts, type Account, type Buyer, type Contract, type Offer } from '../db/schema';
 import { listOffersForFarmer } from '../domain/offers';
 import { acceptOfferThread } from '../domain/paymentFlow';
@@ -77,4 +77,36 @@ export async function acceptFor(farmerId: string, lotId?: string): Promise<Contr
   if (!offer) throw new Error(`no open offer waiting on farmer ${farmerId}`);
   const { contract } = await acceptOfferThread(offer.id, 'farmer', farmerId);
   return contract!;
+}
+
+/**
+ * Run `fn` and count the database round trips it makes: every statement sent to the in-process
+ * Postgres (PGlite), inside a transaction or not. Each one is a network round trip in production,
+ * so a list that reads once per row grows with the data; the route budget tests hold a ceiling.
+ * `statements` gets the SQL text of each, to see which one repeats.
+ */
+export async function countQueries<T>(fn: () => Promise<T>, statements?: string[]): Promise<{ result: T; queries: number }> {
+  const engine = pglite;
+  if (!engine) throw new Error('countQueries needs the in-process database (tests run on PGlite)');
+  let queries = 0;
+  const counted = <Q extends (sql: string, ...rest: never[]) => Promise<unknown>>(target: object, query: Q): Q =>
+    ((sql: string, ...rest: never[]) => {
+      queries++;
+      statements?.push(sql);
+      return query.call(target, sql, ...rest);
+    }) as Q;
+  const query = engine.query;
+  const transaction = engine.transaction;
+  engine.query = counted(engine, query);
+  engine.transaction = ((cb: (tx: Parameters<Parameters<typeof transaction>[0]>[0]) => Promise<unknown>) =>
+    transaction.call(engine, (tx) => {
+      tx.query = counted(tx, tx.query);
+      return cb(tx);
+    })) as typeof transaction;
+  try {
+    return { result: await fn(), queries };
+  } finally {
+    engine.query = query;
+    engine.transaction = transaction;
+  }
 }

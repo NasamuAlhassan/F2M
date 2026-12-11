@@ -1,6 +1,6 @@
 import { estimatePrice, formatGhs, getCommodityByCode, listCommodities, listMarketPrices, priceTrend, t, trendText } from '@ftm/core';
 import type { UssdScreen } from '../machine';
-import { invalid, listLines, paginate, parseSelection } from './common';
+import { invalid, linesThatFit, listLines, pageKeys, paginate, parseSelection } from './common';
 
 // Market prices work WITHOUT registration — a farmer should know what her
 // onions fetch in Techiman before she gives anyone her name.
@@ -19,14 +19,11 @@ export const pricesCommodity: UssdScreen = {
     ];
   },
   handleInput: (input, ctx) => {
-    if (input === '0') return { next: ctx.farmer ? 'home' : ctx.driver ? 'driver_home' : 'welcome' };
-    const page = (ctx.data.pricesPage as number) ?? 0;
     const all = listCommodities();
-    const { pageItems, hasMore, start } = paginate(all, page);
-    if (input === '9' && hasMore) {
-      ctx.data.pricesPage = page + 1;
-      return { next: 'prices_commodity' };
-    }
+    const { pageItems, hasMore, start } = paginate(all, (ctx.data.pricesPage as number) ?? 0);
+    const turn = pageKeys(input, ctx, 'pricesPage', hasMore);
+    if (turn === 'leave') return { next: ctx.farmer ? 'home' : ctx.driver ? 'driver_home' : 'welcome' };
+    if (turn) return { next: 'prices_commodity' };
     const idx = parseSelection(input, pageItems.length, start);
     if (idx === null) return invalid();
     ctx.data.pricesCommodity = all[idx]!.code;
@@ -65,21 +62,14 @@ export const pricesShow: UssdScreen = {
         { key: 'ussd.common.back' },
       ];
     }
-    return [
-      { key: sampleOnly ? 'ussd.prices.sample' : 'ussd.prices.title', params: { commodity: t(ctx.locale, commodity.nameKey) } },
-      ...liveLine,
-      ...prices.map((p) => ({
-        key: 'ussd.prices.item',
-        params: { market: p.market, price: formatGhs(p.pricePerKg) },
-      })),
-      { key: 'ussd.common.back' },
-    ];
+    const head = [{ key: sampleOnly ? 'ussd.prices.sample' : 'ussd.prices.title', params: { commodity: t(ctx.locale, commodity.nameKey) } }, ...liveLine];
+    const back = { key: 'ussd.common.back' };
+    // As many markets as the screen holds: a crop sold in many markets must not push "0. Back" off it.
+    const markets = prices.map((p) => ({ key: 'ussd.prices.item', params: { market: p.market, price: formatGhs(p.pricePerKg) } }));
+    return [...head, ...linesThatFit(ctx.locale, [...head, back], markets), back];
   },
   handleInput: (input, ctx) => {
-    if (input === '0') {
-      ctx.data.pricesPage = 0;
-      return { next: 'prices_commodity' };
-    }
-    return invalid();
+    // Back to the page the crop was picked from.
+    return input === '0' ? { next: 'prices_commodity' } : invalid();
   },
 };
