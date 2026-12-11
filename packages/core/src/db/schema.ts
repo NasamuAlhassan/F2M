@@ -188,6 +188,8 @@ export const lots = f2m.table(
       .where(sql`client_key is not null`),
     index('lots_farmer_idx').on(t.farmerId),
     index('lots_commodity_status_idx').on(t.commodityId, t.status),
+    // Every open listing (the price overview's supply, the engine feed), optionally in one region.
+    index('lots_status_region_idx').on(t.status, t.regionCode),
   ],
 );
 
@@ -227,7 +229,12 @@ export const demands = f2m.table(
     combinedConfirmedAt: bigint('combined_confirmed_at', { mode: 'number' }),
     createdAt: createdAt(),
   },
-  (t) => [index('demands_buyer_idx').on(t.buyerId), index('demands_commodity_status_idx').on(t.commodityId, t.status)],
+  (t) => [
+    index('demands_buyer_idx').on(t.buyerId),
+    index('demands_commodity_status_idx').on(t.commodityId, t.status),
+    // Every open request (the price overview's demand, the engine feed), optionally in one region.
+    index('demands_status_region_idx').on(t.status, t.regionCode),
+  ],
 );
 
 export const matches = f2m.table(
@@ -432,7 +439,11 @@ export const ledgerEntries = f2m.table(
     memoKey: text('memo_key'),
     createdAt: createdAt(),
   },
-  (t) => [index('ledger_journal_idx').on(t.journalId), index('ledger_account_idx').on(t.account)],
+  (t) => [
+    index('ledger_journal_idx').on(t.journalId),
+    index('ledger_account_idx').on(t.account),
+    index('ledger_contract_idx').on(t.contractId), // an order's ledger, on its page
+  ],
 );
 
 export const LOT_EVENT_TYPES = [
@@ -566,6 +577,9 @@ export const priceObservations = f2m.table(
   },
   (t) => [
     index('price_obs_commodity_time_idx').on(t.commodityId, t.observedAt),
+    // The daily board's newest-per-dataset read, and its "recent prices" window.
+    index('price_obs_dataset_commodity_time_idx').on(t.dataset, t.commodityId, t.observedAt),
+    index('price_obs_time_idx').on(t.observedAt),
     uniqueIndex('price_obs_source_ref_idx').on(t.source, t.refId),
   ],
 );
@@ -879,6 +893,9 @@ export const offers = f2m.table(
     index('offers_buyer_idx').on(t.buyerId),
     index('offers_farmer_idx').on(t.farmerId),
     index('offers_status_idx').on(t.status),
+    // A request's offers (its page, and the matcher once per request) and an order's own offer (its trace).
+    index('offers_demand_idx').on(t.demandId),
+    index('offers_contract_idx').on(t.contractId),
   ],
 );
 
@@ -963,7 +980,10 @@ export const ussdSessions = f2m.table('ussd_sessions', {
   updatedAt: bigint('updated_at', { mode: 'number' })
     .notNull()
     .$defaultFn(() => Date.now()),
-});
+}, (t) => [
+  // A fresh dial looks for this phone's half-done session to offer back (and clears its older ones).
+  index('ussd_sessions_phone_idx').on(t.phone),
+]);
 
 export type Farmer = typeof farmers.$inferSelect;
 export type Buyer = typeof buyers.$inferSelect;

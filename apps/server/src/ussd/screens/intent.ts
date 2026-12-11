@@ -1,6 +1,6 @@
 import { DomainError, getCommodityByCode, intentionMonth, listCommodities, listUnits, recordIntention, t } from '@ftm/core';
 import type { UssdCtx, UssdScreen } from '../machine';
-import { invalid, listLines, paginate, parseSelection } from './common';
+import { invalid, listLines, pageKeys, paginate, parseCount, parseSelection } from './common';
 
 /**
  * "What I will have": a farmer says whether she will have a crop to sell next month or in two months, and about
@@ -25,14 +25,11 @@ export const intentCommodity: UssdScreen = {
     return [{ key: 'ussd.intent.commodity' }, ...listLines(pageItems.map((c) => t(ctx.locale, c.nameKey)), { hasMore })];
   },
   handleInput: (input, ctx) => {
-    if (input === '0') return { next: 'home' };
-    const page = (ctx.data.intentPage as number) ?? 0;
     const all = listCommodities();
-    const { pageItems, hasMore, start } = paginate(all, page);
-    if (input === '9' && hasMore) {
-      ctx.data.intentPage = page + 1;
-      return { next: 'intent_commodity' };
-    }
+    const { pageItems, hasMore, start } = paginate(all, (ctx.data.intentPage as number) ?? 0);
+    const turn = pageKeys(input, ctx, 'intentPage', hasMore);
+    if (turn === 'leave') return { next: 'home' };
+    if (turn) return { next: 'intent_commodity' };
     const idx = parseSelection(input, pageItems.length, start);
     if (idx === null) return invalid();
     ctx.data.intentCommodity = all[idx]!.code;
@@ -70,10 +67,9 @@ export const intentQty: UssdScreen = {
   handleInput: async (input, ctx) => {
     if (input === '0') return { next: 'intent_when' };
     if (!ctx.farmer) return invalid();
-    // A whole or half number of units: "20", "2.5". Anything else is a typo, not an answer.
-    if (!/^\d{1,6}([.,]\d)?$/.test(input)) return invalid();
-    const quantity = Number(input.replace(',', '.'));
-    if (!(quantity > 0)) return invalid();
+    // A number of units, "20", "1,000" or "2.5". Anything else is a typo, not an answer.
+    const quantity = parseCount(input, { whole: false });
+    if (quantity === null || !(quantity > 0) || quantity >= 1_000_000) return invalid();
     const crop = cropOf(ctx);
     const unit = usualUnit(crop.id);
     const ahead = ctx.data.intentAhead === 2 ? 2 : 1;

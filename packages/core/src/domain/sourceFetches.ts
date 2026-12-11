@@ -35,6 +35,14 @@ export async function recordFetch(source: string, result: FetchResult): Promise<
   return row;
 }
 
+/** An attempt has begun: moves only the run time, so the last result (good or bad) stays as it was. */
+export async function markAttempt(source: string, at = Date.now()): Promise<void> {
+  await db
+    .insert(sourceFetches)
+    .values({ source, lastRunAt: at })
+    .onConflictDoUpdate({ target: sourceFetches.source, set: { lastRunAt: at } });
+}
+
 export async function getFetches(): Promise<SourceFetch[]> {
   return db.select().from(sourceFetches).orderBy(asc(sourceFetches.source));
 }

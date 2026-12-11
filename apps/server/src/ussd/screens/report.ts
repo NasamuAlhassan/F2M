@@ -1,8 +1,7 @@
 import { db, DomainError, formatGhs, getCommodityByCode, listCommodities, listMarketPrices, listUnits, schema, submitReport, t, normaliseMarket } from '@ftm/core';
 import { and, desc, eq, gte, isNotNull } from 'drizzle-orm';
 import type { UssdCtx, UssdScreen } from '../machine';
-import { DAY_MS, invalid, listLines, paginate, parseSelection } from './common';
-import { parseGhs } from './offers';
+import { DAY_MS, invalid, listLines, pageKeys, paginate, parseGhs, parseSelection } from './common';
 
 /**
  * Price reports from a phone a reviewer appointed (docs/plans/intelligence.md, section 4). Only for a
@@ -29,14 +28,11 @@ export const reportCommodity: UssdScreen = {
   },
   handleInput: (input, ctx) => {
     if (!ctx.reporter) return { end: [{ key: 'ussd.common.invalid' }] };
-    if (input === '0') return leave(ctx);
-    const page = (ctx.data.reportPage as number) ?? 0;
     const all = listCommodities();
-    const { pageItems, hasMore, start } = paginate(all, page);
-    if (input === '9' && hasMore) {
-      ctx.data.reportPage = page + 1;
-      return { next: 'report_commodity' };
-    }
+    const { pageItems, hasMore, start } = paginate(all, (ctx.data.reportPage as number) ?? 0);
+    const turn = pageKeys(input, ctx, 'reportPage', hasMore);
+    if (turn === 'leave') return leave(ctx);
+    if (turn) return { next: 'report_commodity' };
     const idx = parseSelection(input, pageItems.length, start);
     if (idx === null) return invalid();
     ctx.data.reportCommodity = all[idx]!.code;

@@ -2,6 +2,7 @@ import {
   AVAILABLE_LOCALES,
   config,
   db,
+  DELETED_NAME,
   getCommodityById,
   getFarmerById,
   getLot,
@@ -37,6 +38,7 @@ const PUBLIC_PAYLOAD_FIELDS: Record<string, string[]> = {
  * letters (a voice listing that misheard it) is withheld.
  */
 export function publicFarmerName(name: string | null | undefined): string | null {
+  if (name === DELETED_NAME) return null; // a removed account, which would otherwise read "Deleted a."
   const words = (name ?? '').trim().split(/\s+/).filter((w) => /\p{L}/u.test(w));
   if (words.length === 0) return null;
   const [first, ...rest] = words;

@@ -23,6 +23,14 @@ describe('unit conversion', () => {
     const maize = getCommodityByCode('MAIZE');
     expect(() => convertToKg(getUnit(maize.id, 'OLONKA'), 0)).toThrow();
   });
+
+  it('refuses a quantity too small to weigh anything, rather than make a 0 kg listing', () => {
+    const maize = getCommodityByCode('MAIZE');
+    // 0.01 olonka is 0.025 kg, which rounds to 0.0 kg.
+    expect(() => convertToKg(getUnit(maize.id, 'OLONKA'), 0.01)).toThrow(/too small/);
+    expect(() => convertToKg(getUnit(maize.id, 'OLONKA'), Number.NaN)).toThrow();
+    expect(convertToKg(getUnit(maize.id, 'OLONKA'), 0.04)).toBe(0.1); // small, but it still weighs something
+  });
 });
 
 describe('phone normalization', () => {

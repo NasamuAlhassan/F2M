@@ -1,5 +1,4 @@
 import {
-  estimatePrice,
   AVAILABLE_LOCALES,
   reputationMap,
   verificationMap,
@@ -88,13 +87,8 @@ async function openLots(buyerId: string, onlyId?: string): Promise<Candidate[]> 
   const farmerById = new Map(farmerRows.map((f) => [f.id, f]));
   const pricesByCrop = new Map<string, number[]>();
   // Never the seed's sample figures: they would price a lot and call it fair on nobody's word.
+  // Nor F2M's own estimate (asks and offers): the card labels this figure 'market', so only a reported quote may fill it.
   for (const p of priceRows) if (!p.sample) pricesByCrop.set(p.commodityId, [...(pricesByCrop.get(p.commodityId) ?? []), p.pricePerKg]);
-  // A crop no market has reported takes the figure from recent deals and reports, where there are any.
-  for (const commodityId of new Set(open.map((l) => l.commodityId))) {
-    if (pricesByCrop.has(commodityId)) continue;
-    const live = await estimatePrice(commodityId);
-    if (live && live.confidence !== 'reference') pricesByCrop.set(commodityId, [live.pricePerKg]);
-  }
 
   return open.map((lot) => {
     const prices = pricesByCrop.get(lot.commodityId) ?? [];

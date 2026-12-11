@@ -132,7 +132,7 @@ export function OutlookCard({ commodityCode, regionCode }: { commodityCode: stri
             </div>
           ))}
           {!p.nextMonth && !p.twoMonths && p.descriptor && (
-            <p className="mt-2 text-footnote text-[var(--label-secondary)]">{t('web.outlook.noForward', 'No price range for the coming months: it has not yet beaten "same as now" on past months.')}</p>
+            <p className="mt-2 text-footnote text-[var(--label-secondary)]">{p.sentence && p.sentence !== p.descriptor.sentence ? p.sentence : t('web.outlook.noForwardShort', 'No price range for the coming months yet.')}</p>
           )}
           {p.calendar.length > 0 && (
             <details className="mt-3">
@@ -190,7 +190,7 @@ export function OutlookCard({ commodityCode, regionCode }: { commodityCode: stri
           {d.requests.status === 'ok' ? (
             <>
               <p className="mt-1 text-subhead leading-relaxed text-[var(--label)]">{d.requests.sentence}</p>
-              <Weeks weeks={d.requests.weeks} otherKg={d.requests.otherKg} perishable={d.requests.perishable} />
+              <Weeks weeks={d.requests.weeks} otherKg={d.requests.otherKg} perishable={false} />
             </>
           ) : (
             <p className="mt-1 text-subhead leading-relaxed text-[var(--label-secondary)]">{d.requests.sentence}</p>

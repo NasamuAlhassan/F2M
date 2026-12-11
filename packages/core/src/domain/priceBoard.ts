@@ -3,7 +3,7 @@ import { db } from '../db/client';
 import { buyers, contracts, farmers, priceObservations, priceReporters, type PriceObservationStatus, type PriceSource } from '../db/schema';
 import { t } from '../i18n';
 import { haversineKm } from './geo';
-import { estimatePrice, SOURCE_WEIGHT, weightedQuantile } from './priceIntel';
+import { estimatePrices, SOURCE_WEIGHT, weightedQuantile } from './priceIntel';
 import { getFetches } from './sourceFetches';
 import { getRegion, listCommodities, listRegions, listUnits } from './registries';
 import { formatGhs } from './types';
@@ -259,17 +259,19 @@ interface Vote {
 
 /** Scale weights so that no identity exceeds its cap and asks together stay under theirs. Iterates to a fixed point. */
 function capWeights(votes: Vote[]): void {
-  for (let iter = 0; iter < 40; iter += 1) {
-    let changed = 0;
-    let total = votes.reduce((s, v) => s + v.w, 0);
+  /** Scale the asks down to their share; returns how much they shrank (0 when already within it). */
+  const capSoft = (): number => {
     const soft = votes.filter((v) => v.kind === 'ask').reduce((s, v) => s + v.w, 0);
-    const firm = total - soft;
-    if (firm > 0 && soft > (SOFT_CAP_SHARE / (1 - SOFT_CAP_SHARE)) * firm + 1e-12) {
-      const k = ((SOFT_CAP_SHARE / (1 - SOFT_CAP_SHARE)) * firm) / soft;
-      for (const v of votes) if (v.kind === 'ask') v.w *= k;
-      changed += 1 - k;
-      total = votes.reduce((s, v) => s + v.w, 0);
-    }
+    const firm = votes.reduce((s, v) => s + v.w, 0) - soft;
+    // Relative tolerance: when the two caps cannot both hold, the loop shrinks every weight towards zero.
+    if (!(firm > 0 && soft > (SOFT_CAP_SHARE / (1 - SOFT_CAP_SHARE)) * firm * (1 + 1e-9))) return 0;
+    const k = ((SOFT_CAP_SHARE / (1 - SOFT_CAP_SHARE)) * firm) / soft;
+    for (const v of votes) if (v.kind === 'ask') v.w *= k;
+    return 1 - k;
+  };
+  for (let iter = 0; iter < 40; iter += 1) {
+    let changed = capSoft();
+    const total = votes.reduce((s, v) => s + v.w, 0);
     const sums = new Map<string, number>();
     for (const v of votes) sums.set(v.identity, (sums.get(v.identity) ?? 0) + v.w);
     // With fewer than four people nobody can sit under a quarter: the share is then an equal split.
@@ -284,6 +286,9 @@ function capWeights(votes: Vote[]): void {
     }
     if (changed < 1e-9) break;
   }
+  // When both caps cannot hold at once (one firm source among many asking people), the asks' cap wins:
+  // asks never carry more than their share, so they never set the figure on their own.
+  capSoft();
 }
 
 function evaluateDay(rows: BoardRow[], ctx: CropCtx, asOf: number): DayEval {
@@ -759,6 +764,26 @@ async function loadPeople(rows: BoardRow[]) {
   };
 }
 
+/**
+ * Each published source's newest stretch for each crop: its 90 days up to its newest accepted row,
+ * however old that is. One query for every crop and source together.
+ */
+export async function publishedStretches(): Promise<Array<typeof priceObservations.$inferSelect>> {
+  const newestPerSet = db
+    .select({ commodityId: priceObservations.commodityId, dataset: priceObservations.dataset, newest: sql<number>`max(${priceObservations.observedAt})`.as('newest') })
+    .from(priceObservations)
+    .where(and(inArray(priceObservations.dataset, Object.keys(OFFICIAL_DATASETS)), eq(priceObservations.status, 'accepted')))
+    .groupBy(priceObservations.commodityId, priceObservations.dataset)
+    .as('newest_per_set');
+  return (
+    await db
+      .select({ row: priceObservations })
+      .from(priceObservations)
+      .innerJoin(newestPerSet, and(eq(priceObservations.commodityId, newestPerSet.commodityId), eq(priceObservations.dataset, newestPerSet.dataset)))
+      .where(and(eq(priceObservations.status, 'accepted'), gte(priceObservations.observedAt, sql`${newestPerSet.newest} - ${sql.raw(String(90 * DAY))}`)))
+  ).map((r) => r.row);
+}
+
 export async function buildBoard(opts: { regionCode?: string | null; locale?: string; now?: number; simulated?: boolean } = {}): Promise<Board> {
   const now = opts.now ?? Date.now();
   const locale = opts.locale ?? 'en';
@@ -772,28 +797,7 @@ export async function buildBoard(opts: { regionCode?: string | null; locale?: st
     .from(priceObservations)
     .where(and(gte(priceObservations.observedAt, since), eq(priceObservations.status, 'accepted')));
   // Published sources: the newest stretch of each, however old (the board says how old).
-  const datasetNames = Object.keys(OFFICIAL_DATASETS);
-  const newestPerSet = await db
-    .select({ commodityId: priceObservations.commodityId, dataset: priceObservations.dataset, newest: sql<number>`max(${priceObservations.observedAt})::double precision` })
-    .from(priceObservations)
-    .where(and(inArray(priceObservations.dataset, datasetNames), eq(priceObservations.status, 'accepted')))
-    .groupBy(priceObservations.commodityId, priceObservations.dataset);
-  const published: Array<typeof priceObservations.$inferSelect> = [];
-  for (const s of newestPerSet) {
-    published.push(
-      ...(await db
-        .select()
-        .from(priceObservations)
-        .where(
-          and(
-            eq(priceObservations.commodityId, s.commodityId),
-            eq(priceObservations.dataset, s.dataset!),
-            eq(priceObservations.status, 'accepted'),
-            gte(priceObservations.observedAt, s.newest - 90 * DAY),
-          ),
-        )),
-    );
-  }
+  const published = await publishedStretches();
   const seen = new Set<string>();
   const toRow = (r: typeof priceObservations.$inferSelect): BoardRow => ({
     id: r.id,
@@ -817,6 +821,9 @@ export async function buildBoard(opts: { regionCode?: string | null; locale?: st
   const regionPoints = listRegions().map((r) => ({ code: r.code, name: t('en', r.nameKey), lat: r.lat, lng: r.lng }));
   const place = regionCode ? t(locale, getRegion(regionCode).nameKey) : t(locale, 'price.board.place.national');
   const simulated = opts.simulated ?? false;
+
+  // Every crop's estimate in one query.
+  const estimates = await estimatePrices(listCommodities().map((c) => c.id), { regionCode, now });
 
   const crops: BoardCrop[] = [];
   for (const commodity of listCommodities()) {
@@ -866,7 +873,7 @@ export async function buildBoard(opts: { regionCode?: string | null; locale?: st
       });
     }
     let estimateLine: Line | null = null;
-    const estimate = await estimatePrice(commodity.id, { regionCode, now });
+    const estimate = estimates.get(commodity.id) ?? null;
     if (estimate && estimate.confidence !== 'reference') {
       const newest = estimate.newestAt;
       estimateLine = toLine(

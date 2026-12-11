@@ -46,7 +46,8 @@ export interface Heard {
 }
 
 export type IvrResult =
-  | { next: string } // prompt again with another node (or the same one)
+  // Prompt again with another node (or the same one). `retry`: the answer was one this step cannot take.
+  | { next: string; retry?: boolean }
   | { end: I18nText[]; outcome?: Record<string, unknown> };
 
 export interface IvrNode {
@@ -105,6 +106,8 @@ export interface VoiceAnswerRequest {
 
 /** Silence this many times in a row and the call ends politely. */
 const MAX_MISSES = 2;
+/** Wrong answers in a row (a key the step does not offer, a number that is not one) before the call ends politely, rather than asking for ever. */
+const MAX_WRONG = 3;
 /** "One moment" at most this many times for one step before the gateway voice reads it. */
 const MAX_HOLDS = 2;
 
@@ -219,6 +222,9 @@ export async function handleVoiceAnswer(req: VoiceAnswerRequest): Promise<string
 
   const go = async (result: IvrResult): Promise<string> => {
     if ('end' in result) return end(result.end, { ...(req.dtmfDigits ? { digits: req.dtmfDigits.trim() } : {}), ...(result.outcome ?? {}) });
+    const wrong = result.retry ? ((ctx.state._wrong as number | undefined) ?? 0) + 1 : 0;
+    ctx.state._wrong = wrong;
+    if (wrong >= MAX_WRONG) return end([{ key: 'voice.common.tooManyTries' }], { result: 'wrong_answers' });
     const next = nodes.get(result.next);
     if (!next) throw new Error(`IVR node ${result.next} is not registered`);
     await setCallNode(call.id, next.key);

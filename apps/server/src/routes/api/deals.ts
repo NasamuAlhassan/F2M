@@ -1,4 +1,4 @@
-import { DomainError, getContract, getDealView, dealRoleOf, listDealsFor, pinDealSpot, rateOnDeal } from '@ftm/core';
+import { DomainError, getContract, getDealView, dealRoleOf, listDealSummaries, pinDealSpot, rateOnDeal } from '@ftm/core';
 import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 
@@ -8,15 +8,10 @@ import type { FastifyInstance } from 'fastify';
  * deal exists.
  */
 export async function dealRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/deals', { preHandler: [app.authAnyRole] }, async (req) => {
-    const login = { kind: req.user.kind, sub: req.user.sub };
-    return {
-      deals: await Promise.all((await listDealsFor(login)).map(async (id) => {
-                const view = await getDealView(id, (await dealRoleOf(await getContract(id), login))!);
-                return { ...view.deal, viewer: view.viewer, next: view.next, people: view.people, money: view.money };
-              })),
-    };
-  });
+  // Each deal's line, viewer, next step, people and money, as on its deal page: only the login's own deals.
+  app.get('/deals', { preHandler: [app.authAnyRole] }, async (req) => ({
+    deals: await listDealSummaries({ kind: req.user.kind, sub: req.user.sub }),
+  }));
 
   app.get('/deals/:id', { preHandler: [app.authAnyRole] }, async (req) => {
     const { id } = req.params as { id: string };

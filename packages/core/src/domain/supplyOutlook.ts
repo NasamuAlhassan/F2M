@@ -112,7 +112,8 @@ export async function supplyOutlook(input: MarketOutlookInput): Promise<SupplyOu
   const crop = t(locale, commodity.nameKey);
   const perishable = commodity.clockType === 'perishable';
   const from = dayStart(now);
-  const to = perishable ? now + PERISHABLE_SUPPLY_DAYS * DAY_MS : startOfWeek(now) + SUPPLY_HORIZON_WEEKS * WEEK_MS;
+  // Day-aligned (today and tomorrow): a horizon that moved with the clock gave every read its own forecast-log row.
+  const to = perishable ? from + PERISHABLE_SUPPLY_DAYS * DAY_MS : startOfWeek(now) + SUPPLY_HORIZON_WEEKS * WEEK_MS;
   const base = { kind: 'supply' as const, commodityCode: commodity.code, regionCode, asOf: now, nature: 'reported' as const, method: 'reported_ready_dates' as const };
   const empty = { perishable, totalKg: 0, weeks: [] as Bucket[], otherKg: 0, horizon: { from, to } };
   const log = async (status: string, point: number | null, o: { sentence: string; reasonKeys: string[] }) =>

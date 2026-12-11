@@ -12,7 +12,7 @@ import {
   type I18nText,
 } from '@ftm/core';
 import type { IvrCtx, IvrFlow, IvrResult } from '../machine';
-import { farmerOf } from './common';
+import { again, farmerOf } from './common';
 
 /**
  * A buyer's claim, read to the farmer (Phase 3, vision §20): what the buyer
@@ -52,7 +52,7 @@ async function onDigits(digits: string, ctx: IvrCtx): Promise<IvrResult> {
   const claim = await claimOf(ctx);
   const farmer = await farmerOf(ctx);
   if (!claim || !farmer) return { end: [{ key: 'voice.claim.gone' }], outcome: { result: 'gone' } };
-  if (digits !== '1' && digits !== '2') return { next: 'claim_main' }; // 4, or any other key: again
+  if (digits !== '1' && digits !== '2') return digits === '4' ? { next: 'claim_main' } : again('claim_main'); // 4 hears it again; any other key is a slip
   const contract = await getContract(claim.contractId);
   const paidNow = formatGhs(Math.max(0, await stillHeld(contract) - claim.proposedDeduction));
   try {

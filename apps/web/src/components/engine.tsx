@@ -40,6 +40,9 @@ export interface FeedMatch {
   contractId: string;
   state: string;
   scorePct: number | null;
+  /** The server's word for the match and what the lot does not meet. Older servers leave these out. */
+  fit?: 'exact' | 'partial' | null;
+  gaps?: Array<{ kind: string; sentence: string }>;
   commodityName: string;
   quantityKg: number;
   bestPricePerKg: number;
@@ -183,6 +186,14 @@ export function MatchBanner({
                 {t('web.engine.qtyCrop', '{kg} kg {crop}', { kg: match.quantityKg, crop: cropWord(match.commodityName, code) })}
               </h2>
               <p className="text-subhead text-[var(--label-secondary)]">{t('web.engine.from', 'from {farmer}', { farmer })}</p>
+              {match.fit && (
+                <p className="text-subhead text-[var(--label-secondary)]">
+                  <span className="font-semibold text-[var(--label)]">
+                    {match.fit === 'exact' ? t('web.demand.fitExact', 'Exact match') : t('web.demand.fitPartial', 'Partial match')}
+                  </span>
+                  {match.gaps?.[0] ? ` · ${match.gaps[0].sentence}` : ''}
+                </p>
+              )}
               <VerificationBadge verification={match.farmerVerification} showUnverified className="mt-1" />
             </div>
             <StateBadge state={match.state} />
@@ -263,9 +274,13 @@ export function MatchRow({
         <div className="min-w-0 flex-1 basis-48">
           <p className="text-headline text-[var(--label)]">
             {t('web.engine.qtyCrop', '{kg} kg {crop}', { kg: match.quantityKg, crop: cropWord(match.commodityName, code) })}
-            {match.scorePct !== null && (
+            {(match.fit || match.scorePct !== null) && (
               <span className="ml-2 text-subhead font-normal text-[var(--label-secondary)]">
-                {t('web.engine.fitPct', '{pct}% fit', { pct: match.scorePct })}
+                {match.fit === 'exact'
+                  ? t('web.demand.fitExact', 'Exact match')
+                  : match.fit === 'partial'
+                    ? t('web.demand.fitPartial', 'Partial match')
+                    : t('web.engine.fitPct', '{pct}% fit', { pct: match.scorePct ?? 0 })}
               </span>
             )}
           </p>

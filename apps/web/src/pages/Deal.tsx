@@ -103,7 +103,17 @@ export function DealPage() {
         if (!found) throw new Error(`No sample called "${sample}". Try: ${Object.keys(DEAL_SAMPLES).join(', ')}.`);
         return found;
       }
-      return api<DealView>(`/api/deals/${id}`);
+      const view = await api<DealView>(`/api/deals/${id}`);
+      // The server can answer without a farmer or a buyer (an account that was removed): the page reads their names everywhere.
+      const people = view.people as { farmer: DealView['people']['farmer'] | null; buyer: DealView['people']['buyer'] | null; driver: DealView['people']['driver'] };
+      return {
+        ...view,
+        people: {
+          farmer: people.farmer ?? { name: '', district: null, region: null },
+          buyer: people.buyer ?? { name: '', company: null },
+          driver: people.driver,
+        },
+      };
     },
     refetchInterval: sample ? false : 15_000,
   });
@@ -1149,7 +1159,8 @@ function MoneyCard({ view }: { view: DealView }) {
     },
     {
       key: 'held',
-      amount: money.stillHeld,
+      // An agreed deduction is still held until the order settles, but it is not the farmer's: it shows as "Taken off" below.
+      amount: Math.max(0, money.stillHeld - money.deduction),
       bar: 'bg-[var(--orange)]',
       state: 'held' as const,
       chip: viewer === 'farmer' ? undefined : t('web.deal.chipHeld', 'Held'),

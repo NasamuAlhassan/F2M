@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, inArray } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import { gradings, type Contract, type Grading } from '../db/schema';
@@ -12,7 +12,7 @@ import { assertNoInspectionAhead, openInspection, startAppeal } from './inspecti
 import { queueSms } from './notifications';
 import { getJobForContract } from './logistics';
 import { refundHold } from './paymentFlow';
-import { advanceFor, confirmReceipt, markDelivered, orderTotal, payAdvance } from './settlement';
+import { advanceFor, confirmReceipt, farmerPaid, markDelivered, orderTotal, payAdvance } from './settlement';
 import { listPhotosForContract, photoAsGradingImage } from './photos';
 import { getActiveRubric, getCommodityById, getRubricById } from './registries';
 import { appendLotEvent } from './trace';
@@ -37,7 +37,19 @@ export async function listGradingsForContract(contractId: string): Promise<Gradi
  * order with no way forward.
  */
 export async function finishedGradings(contractId: string): Promise<Grading[]> {
-  return (await listGradingsForContract(contractId)).filter((g) => g.status !== 'failed' && g.status !== 'pending');
+  return (await listGradingsForContract(contractId)).filter(finished);
+}
+
+const finished = (g: Grading) => g.status !== 'failed' && g.status !== 'pending';
+
+/** finishedGradings for many orders in one query, by order id, newest attempt first. */
+export async function finishedGradingsFor(contractIds: string[]): Promise<Map<string, Grading[]>> {
+  const unique = [...new Set(contractIds)];
+  const out = new Map<string, Grading[]>(unique.map((id) => [id, []]));
+  if (unique.length === 0) return out;
+  const rows = await db.select().from(gradings).where(inArray(gradings.contractId, unique)).orderBy(desc(gradings.attempt));
+  for (const g of rows) if (finished(g)) out.get(g.contractId)?.push(g);
+  return out;
 }
 
 /**
@@ -194,13 +206,17 @@ export async function afterGrade(contract: Contract, grading: Grading): Promise<
     }
   }
 
+  // A REJECT after a disputed re-grade leaves the farmer the advance already sent (refundHold):
+  // the buyer is told what they get back, not "in full".
+  const kept = result.gradeBand === 'REJECT' ? await farmerPaid(contractId).then((p) => p.landed + p.pending) : 0;
   await queueBuyerNotification({
         buyerId: contract.buyerId,
-        templateKey: result.gradeBand === 'REJECT' ? 'notif.rejected' : 'notif.graded',
+        templateKey: result.gradeBand === 'REJECT' ? (kept > 0 ? 'notif.rejectedAdvanceKept' : 'notif.rejected') : 'notif.graded',
         params: {
           band: result.gradeBand,
           amount: formatGhs(finalAmount),
           reason: result.reasons[0]?.observation ?? '',
+          kept: formatGhs(kept),
         },
         contractId,
         lotId: contract.lotId,

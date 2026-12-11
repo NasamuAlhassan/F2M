@@ -27,7 +27,14 @@ const isOffered = (m: MatchRow): boolean =>
   m.expiresAt !== null && (m.contractState ? m.contractState === 'OFFERED' : m.status === 'offered');
 
 /** A match as the server now sends it: where the farmer and the lot are (either may be null). */
-type Match = MatchRow & { farmerDistrict?: string | null; lotCommunity?: string | null };
+type Match = MatchRow & {
+  farmerDistrict?: string | null;
+  lotCommunity?: string | null;
+  /** Whether the lot meets everything asked for, or only part. Older servers leave these out. */
+  fit?: 'exact' | 'partial' | null;
+  gaps?: Array<{ kind: string; sentence: string }>;
+  missing?: Array<{ kind: string; sentence: string }>;
+};
 
 interface DemandDetail {
   demand: Demand;
@@ -62,6 +69,7 @@ export function DemandDetailPage() {
       void queryClient.invalidateQueries({ queryKey: ['demand', id] });
       void queryClient.invalidateQueries({ queryKey: ['demands'] });
       void queryClient.invalidateQueries({ queryKey: ['buyer-offers'] });
+      void queryClient.invalidateQueries({ queryKey: ['engine-feed'] });
       setConfirming(false);
       toast(t('web.demand.withdrawn', 'Order withdrawn. Any farmer with an open offer on it gets a text.'));
     },
@@ -173,7 +181,6 @@ export function DemandDetailPage() {
         path={`/api/demands/${encodeURIComponent(demand.id)}/advice`}
         queryKey={['demand', demand.id]}
         title={t('web.advice.demandTitle', 'Good to know for this order')}
-        intro={t('web.advice.buyerIntro', 'From published research and your own orders. It is information, not an instruction.')}
       />
 
       {offers.length > 0 && (
@@ -239,7 +246,7 @@ export function DemandDetailPage() {
                     <p className="mt-1.5 text-subhead text-[var(--label)]">
                       <span className="serial">{t('web.demand.kgForYou', '{kg} kg for you', { kg: kg(m.allocatedKg) })}</span>
                       {' · '}
-                      {fitWord(m.score)}
+                      {m.fit === 'exact' ? t('web.demand.fitExact', 'Exact match') : m.fit === 'partial' ? t('web.demand.fitPartial', 'Partial match') : fitWord(m.score)}
                     </p>
                     {due && (
                       <p className={`mt-1 text-footnote ${due.soon ? 'font-semibold text-[var(--red)]' : 'text-[var(--label-secondary)]'}`}>
@@ -252,6 +259,12 @@ export function DemandDetailPage() {
                         <Glyph name="chevronRight" strokeWidth={2} className="h-3 w-3 transition-transform group-open:rotate-90" />
                       </summary>
                       <div className="mb-1 space-y-1.5">
+                        {/* What the lot does not meet, or what is not known about it, in the server's own sentences. */}
+                        {[...(m.gaps ?? []), ...(m.missing ?? [])].map((g, i) => (
+                          <p key={`${g.kind}-${i}`} className="text-subhead text-[var(--label-secondary)]">
+                            {g.sentence}
+                          </p>
+                        ))}
                         <Bar label={t('web.demand.barDistance', 'Nearby')} value={m.breakdown.distance} />
                         <Bar label={t('web.demand.barQuantity', 'Amount fit')} value={m.breakdown.quantityFit} />
                         <Bar label={t('web.demand.barHistory', 'Track record')} value={m.breakdown.farmerHistory} />
@@ -272,6 +285,7 @@ export function DemandDetailPage() {
         )}
       </section>
       )}
+
 
       {canWithdraw && (
         <ListSection footer={t('web.demand.withdrawNote', 'Farmers stop seeing this order. Any offer still open on it ends, and those farmers get a text.')}>

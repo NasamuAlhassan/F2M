@@ -194,7 +194,7 @@ describe('USSD: "what I will have"', () => {
 
   it('is a line on the farmer’s home screen until she has answered, then goes away for a month', async () => {
     const [home] = await dial(PHONE, []);
-    expect(home).toContain('11. What I will have');
+    expect(home).toContain('11. Next harvest');
     const done = await dial(PHONE, ['11', '1', '1', '10']); // maize, next month, 10 bags
     expect(done[1]).toContain('Which crop will you have?');
     expect(done[2]).toContain('Will you have Maize to sell?');
@@ -208,7 +208,7 @@ describe('USSD: "what I will have"', () => {
     const mine = rows.filter((r) => r.status === 'planned' && r.expectedKg === 1000);
     expect(mine).toHaveLength(1);
     const [again] = await dial(PHONE, []);
-    expect(again).not.toContain('What I will have');
+    expect(again).not.toContain('Next harvest');
   });
 
   it('records "not planting" and refuses a number that is not one', async () => {

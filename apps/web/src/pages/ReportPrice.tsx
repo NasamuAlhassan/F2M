@@ -88,7 +88,7 @@ function ReportForm() {
     mutationFn: () =>
       api<{ status: 'accepted' | 'held' | 'rejected'; reasonKey: string; message: string }>('/api/prices/report', {
         method: 'POST',
-        body: JSON.stringify({ commodityCode: cropCode, regionCode, market: market.trim(), unitCode, price: pesewas }),
+        body: JSON.stringify({ commodityCode: cropCode, regionCode, market: market.trim(), unitCode, price: pesewas, locale: code }),
       }),
     onSuccess: (res) => {
       try {
@@ -121,11 +121,14 @@ function ReportForm() {
     send.mutate();
   }
 
+  // Without the crop and region lists the form is two empty boxes: say it did not load, and offer to try again.
+  if (!registries.data) {
+    return <LoadGate isError={registries.isError} error={registries.error} retrying={registries.isFetching} onRetry={() => void registries.refetch()} label={t('web.report.listsLabel', 'the crop list')} />;
+  }
+
   return (
     <form noValidate onSubmit={submit} aria-busy={send.isPending || undefined} className="flex flex-col gap-5">
-      <p className="text-subhead leading-relaxed text-[var(--label-secondary)]">
-        {t('web.report.intro', 'Send the price you saw today at one market. Send what people paid or were asking in the market, not a guess. A price far from the usual waits for a person to check it.')}
-      </p>
+      <p className="text-subhead leading-relaxed text-[var(--label-secondary)]">{t('web.report.introShort', 'Send what people paid or asked at one market today. Not a guess.')}</p>
 
       <FormField id={ids.crop} label={t('web.report.crop', 'Crop')}>
         <select

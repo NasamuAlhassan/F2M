@@ -2,6 +2,7 @@ import {
   acceptOfferAndHold,
   acceptOfferThread,
   describeOffer,
+  describeOffers,
   getOffer,
   listOffersForBuyer,
   AVAILABLE_LOCALES,
@@ -10,15 +11,18 @@ import {
   contractPriceTerms,
   db,
   DomainError,
-  fitForContract,
+  fitForContractFrom,
   formatGhs,
   getCommodityById,
   getContract,
   getFarmerById,
+  getLot,
   getRegion,
+  phonesVisible,
   listNotificationsForPhone,
   listVoiceCallsForPhone,
-  quoteTransportOptions,
+  listVehicleClasses,
+  transportQuoteFor,
   schema,
   scoreBreakdownSchema,
   isLocaleReviewed,
@@ -26,13 +30,20 @@ import {
   tDraft,
   verificationMap,
 } from '@ftm/core';
-import { desc, eq, gt, inArray } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 // Phase 1: offers are threads; contractId stays accepted for the older drawer until the web moves.
 const simulateSchema = z.object({ offerId: z.string().optional(), contractId: z.string().optional() });
 const previewSchema = z.object({ offerId: z.string().optional(), contractId: z.string().optional(), locale: z.string().default('en') });
+
+/** Farmers by id, in one query. */
+async function farmersById(ids: string[]) {
+  const unique = [...new Set(ids)];
+  const rows = unique.length ? await db.select().from(schema.farmers).where(inArray(schema.farmers.id, unique)) : [];
+  return new Map(rows.map((f) => [f.id, f]));
+}
 
 /**
  * The AI Intent & Auto-Matching Engine's window: the live intent feed (buy
@@ -43,37 +54,42 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
   app.get('/engine/feed', { preHandler: [app.authBuyer] }, async (req) => {
     const buyerId = req.user.sub;
 
-    const lots = await Promise.all((await db
-              .select()
-              .from(schema.lots)
-              .where(inArray(schema.lots.status, ['registered', 'matched']))
-              .orderBy(desc(schema.lots.createdAt)))
-          .filter((l) => l.remainingKg > 0)
-          .slice(0, 20)
-          .map(async (l) => {
-            const commodity = getCommodityById(l.commodityId);
-            const farmer = await getFarmerById(l.farmerId);
-            return {
-              lotCode: l.lotCode,
-              commodityName: t('en', commodity.nameKey),
-              remainingKg: l.remainingKg,
-              declaredBand: l.declaredBand,
-              qualityDeclared: l.qualityDeclared,
-              regionCode: l.regionCode,
-              regionName: t('en', getRegion(l.regionCode).nameKey),
-              readyDate: l.readyDate,
-              farmerName: farmer?.name ?? null,
-              createdAt: l.createdAt,
-            };
-          }));
+    // The newest 20 on the market, filtered and cut in the database (not every lot ever listed, then cut here).
+    const now = Date.now();
+    const lotRows = await db
+      .select()
+      .from(schema.lots)
+      .where(and(
+            inArray(schema.lots.status, ['registered', 'matched']),
+            gt(schema.lots.remainingKg, 0),
+            or(isNull(schema.lots.expiresAt), gt(schema.lots.expiresAt, now)),
+          ))
+      .orderBy(desc(schema.lots.createdAt))
+      .limit(20);
+    const sellers = await farmersById(lotRows.map((l) => l.farmerId));
+    const lots = lotRows.map((l) => {
+      const commodity = getCommodityById(l.commodityId);
+      const farmer = sellers.get(l.farmerId);
+      return {
+        lotCode: l.lotCode,
+        commodityName: t('en', commodity.nameKey),
+        remainingKg: l.remainingKg,
+        declaredBand: l.declaredBand,
+        qualityDeclared: l.qualityDeclared,
+        regionCode: l.regionCode,
+        regionName: t('en', getRegion(l.regionCode).nameKey),
+        readyDate: l.readyDate,
+        farmerName: farmer?.name ?? null,
+        createdAt: l.createdAt,
+      };
+    });
 
     const demands = (await db
           .select()
           .from(schema.demands)
-          .where(gt(schema.demands.remainingKg, 0))
-          .orderBy(desc(schema.demands.createdAt)))
-      .filter((d) => d.status === 'open' || d.status === 'partially_matched')
-      .slice(0, 20)
+          .where(and(gt(schema.demands.remainingKg, 0), inArray(schema.demands.status, ['open', 'partially_matched'])))
+          .orderBy(desc(schema.demands.createdAt))
+          .limit(20))
       .map((d) => {
         const commodity = getCommodityById(d.commodityId);
         const terms = JSON.parse(d.priceTerms) as Record<string, number>;
@@ -91,49 +107,65 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
         };
       });
 
-    const matches = await Promise.all((await db
-              .select()
-              .from(schema.contracts)
-              .where(eq(schema.contracts.buyerId, buyerId))
-              .orderBy(desc(schema.contracts.createdAt)))
-          .slice(0, 8)
-          .map(async (c) => {
-            const match = (await db.select().from(schema.matches).where(eq(schema.matches.id, c.matchId)))[0];
-            const breakdown = match ? scoreBreakdownSchema.parse(JSON.parse(match.scoreBreakdown)) : null;
-            const commodity = getCommodityById(c.commodityId);
-            const farmer = await getFarmerById(c.farmerId);
-            const lot = (await db.select().from(schema.lots).where(eq(schema.lots.id, c.lotId)))[0];
-            let logisticsEstimate: number | null = null;
-            try {
-              logisticsEstimate = (await quoteTransportOptions(c.id))[0]?.quoteAmount ?? null;
-            } catch {
-              logisticsEstimate = null;
-            }
-            const terms = contractPriceTerms(c);
-            // Exact or partial, the gaps, what is missing, and the one-line reason (added; the fields below are as before).
-            const fit = await fitForContract(c);
-            return {
-              contractId: c.id,
-              state: c.state,
-              scorePct: match ? Math.round(match.score * 100) : null,
-              commodityName: t('en', commodity.nameKey),
-              quantityKg: c.quantityKg,
-              bestPricePerKg: terms[bestBand(terms)] ?? 0,
-              holdAmount: c.holdAmount,
-              farmerId: c.farmerId,
-              farmerName: farmer?.name ?? null,
-              lotCode: lot?.lotCode ?? null,
-              distanceKm: breakdown?.distanceKm ?? null,
-              logisticsEstimate,
-              createdAt: c.createdAt,
-              fit: fit?.fit ?? null,
-              gaps: fit?.gaps ?? [],
-              missing: fit?.missing ?? [],
-              explain: fit?.explain ?? null,
-            };
-          }));
+    // The buyer's newest 8 orders, with what each needs read once for all of them.
+    const recent = await db
+      .select()
+      .from(schema.contracts)
+      .where(eq(schema.contracts.buyerId, buyerId))
+      .orderBy(desc(schema.contracts.createdAt))
+      .limit(8);
+    const [matchRows, orderFarmers, orderLots, orderDemands, vehicles] = recent.length
+      ? await Promise.all([
+          db.select().from(schema.matches).where(inArray(schema.matches.id, recent.map((c) => c.matchId))),
+          farmersById(recent.map((c) => c.farmerId)),
+          db.select().from(schema.lots).where(inArray(schema.lots.id, [...new Set(recent.map((c) => c.lotId))])),
+          db.select().from(schema.demands).where(inArray(schema.demands.id, [...new Set(recent.map((c) => c.demandId))])),
+          listVehicleClasses(),
+        ])
+      : [[], new Map(), [], [], []];
+    const matchById = new Map(matchRows.map((m) => [m.id, m]));
+    const lotById = new Map(orderLots.map((l) => [l.id, l]));
+    const demandById = new Map(orderDemands.map((d) => [d.id, d]));
+    const matches = recent.map((c) => {
+      const match = matchById.get(c.matchId);
+      const breakdown = match ? scoreBreakdownSchema.parse(JSON.parse(match.scoreBreakdown)) : null;
+      const commodity = getCommodityById(c.commodityId);
+      const farmer = orderFarmers.get(c.farmerId);
+      const lot = lotById.get(c.lotId);
+      const demand = demandById.get(c.demandId);
+      // The trip in the cheapest vehicle that carries it (vehicles come cheapest first), as quoteTransportOptions prices it.
+      let logisticsEstimate: number | null = null;
+      try {
+        const vehicle = vehicles.find((v) => v.capacityKg >= c.quantityKg);
+        logisticsEstimate = vehicle ? transportQuoteFor(c, lot!, demand!, vehicle).quoteAmount : null;
+      } catch {
+        logisticsEstimate = null;
+      }
+      const terms = contractPriceTerms(c);
+      // Exact or partial, the gaps, what is missing, and the one-line reason (added; the fields below are as before).
+      const fit = fitForContractFrom(c, lot, demand);
+      return {
+        contractId: c.id,
+        state: c.state,
+        scorePct: match ? Math.round(match.score * 100) : null,
+        commodityName: t('en', commodity.nameKey),
+        quantityKg: c.quantityKg,
+        bestPricePerKg: terms[bestBand(terms)] ?? 0,
+        holdAmount: c.holdAmount,
+        farmerId: c.farmerId,
+        farmerName: farmer?.name ?? null,
+        lotCode: lot?.lotCode ?? null,
+        distanceKm: breakdown?.distanceKm ?? null,
+        logisticsEstimate,
+        createdAt: c.createdAt,
+        fit: fit?.fit ?? null,
+        gaps: fit?.gaps ?? [],
+        missing: fit?.missing ?? [],
+        explain: fit?.explain ?? null,
+      };
+    });
 
-    const offers = await Promise.all((await listOffersForBuyer(buyerId, 'open')).map((o) => describeOffer(o)));
+    const offers = await describeOffers(await listOffersForBuyer(buyerId, 'open'));
     // So the buyer's list can say who has not been verified yet, as the market does.
     const standing = await verificationMap('farmer', matches.map((m) => m.farmerId));
     const marked = matches.map(({ farmerId, ...m }) => ({ ...m, farmerVerification: standing.get(farmerId) ?? null }));
@@ -149,6 +181,7 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
       if (offer.buyerId !== req.user.sub) throw new DomainError('Not your offer', 'FORBIDDEN', 403);
       const v = await describeOffer(offer);
       const farmer = await getFarmerById(offer.farmerId);
+      const lot = await getLot(offer.lotId);
       const params = {
         buyer: v.buyer.company ?? v.buyer.name,
         units: v.current.units,
@@ -165,7 +198,8 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
         locale,
         reviewNote: !isLocaleReviewed(locale),
         farmerName: farmer?.name ?? null,
-        farmerPhone: farmer?.phone ?? null,
+        // As on the market card: a basic-phone seller is called directly; a web seller's number waits for payment.
+        farmerPhone: lot.channel !== 'web' ? (farmer?.phone ?? null) : null,
         sms: tDraft(locale, 'sms.bidReceived', params),
         voice: [tDraft(locale, 'voice.bid.intro', params), tDraft(locale, 'voice.bid.menu2', params)],
         smsStatus: smsRecord?.status ?? null,
@@ -177,6 +211,7 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
     const contract = await getContract(contractId);
     if (contract.buyerId !== req.user.sub) throw new DomainError('Not your contract', 'FORBIDDEN', 403);
     const farmer = await getFarmerById(contract.farmerId);
+    const lot = await getLot(contract.lotId);
     const commodity = getCommodityById(contract.commodityId);
     const buyer = (await db.select().from(schema.buyers).where(eq(schema.buyers.id, contract.buyerId)))[0];
     const terms = contractPriceTerms(contract);
@@ -212,7 +247,7 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
       locale,
       reviewNote: !isLocaleReviewed(locale),
       farmerName: farmer?.name ?? null,
-      farmerPhone: farmer?.phone ?? null,
+      farmerPhone: lot.channel !== 'web' || phonesVisible(contract.state) ? (farmer?.phone ?? null) : null, // as the order page
       sms,
       voice,
       smsStatus: smsRecord?.status ?? null,

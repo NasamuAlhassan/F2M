@@ -1,9 +1,9 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { config } from '../config';
 import { db } from '../db/client';
-import { contracts, demands, orderClaims, payments } from '../db/schema';
+import { buyerNotifications, contracts, demands, drivers, orderClaims, payments } from '../db/schema';
 import { setGradingProvider, type GradingResult } from '../providers/grading/index';
 import { MockPaymentProvider, setPaymentProvider } from '../providers/payment/index';
 import { acceptFor, testBuyer } from '../testing/fixtures';
@@ -17,7 +17,7 @@ import { acceptJob, confirmJobPickup, driverArrived, getJob, requestTransport } 
 import { registerLot } from './lots';
 import { listNotificationsForPhone } from './notifications';
 import { placeBid } from './offers';
-import { pollPaymentsOnce } from './paymentFlow';
+import { pollPaymentsOnce, releaseDuePayments } from './paymentFlow';
 import { addPhoto } from './photos';
 import { getCommodityByCode } from './registries';
 import {
@@ -33,6 +33,7 @@ import {
   stillHeld,
   sweepSettlement,
 } from './settlement';
+import { formatGhs } from './types';
 import { listVoiceCallsForPhone } from './voiceCalls';
 
 /**
@@ -478,5 +479,142 @@ describe('what is still held', () => {
     await landAll();
     expect((await getContract(contractId)).state).toBe('SETTLED');
     expect(await stillHeld(await getContract(contractId))).toBe(0);
+  });
+});
+
+describe('two things at once', () => {
+  it('two claims sent at once make one claim, not a second one the order never hears of', async () => {
+    const { contractId } = await deliveredOrder();
+    const buyerId = (await buyer()).id;
+    const results = await Promise.allSettled([
+      fileClaim({ contractId, buyerId, reason: 'quality', deduction: 10_000 }),
+      fileClaim({ contractId, buyerId, reason: 'quality', deduction: 10_000 }),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect((await getContract(contractId)).state).toBe('CLAIMED');
+    expect(await db.select().from(orderClaims).where(eq(orderClaims.contractId, contractId))).toHaveLength(1);
+  });
+
+  it('a claim sent as the 24 h clock confirms receipt leaves no claim on an order that was received', async () => {
+    const { contractId } = await deliveredOrder();
+    const buyerId = (await buyer()).id;
+    await Promise.allSettled([
+      confirmReceipt(contractId, { type: 'system' }),
+      fileClaim({ contractId, buyerId, reason: 'quality', deduction: 10_000 }),
+    ]);
+    const state = (await getContract(contractId)).state;
+    const claims = await db.select().from(orderClaims).where(eq(orderClaims.contractId, contractId));
+    expect(claims).toHaveLength(state === 'CLAIMED' ? 1 : 0);
+  });
+});
+
+describe('the driver’s pay', () => {
+  it('a driver payout that fails is sent again by the sweep, and the job is paid', async () => {
+    const { contractId, driver, job } = await transportOrder();
+    await driverArrived(job.id, driver.id);
+    const momo = driver.momoMsisdn;
+    (await db.update(drivers).set({ momoMsisdn: '233207490000' }).where(eq(drivers.id, driver.id))); // mock: ...0000 fails
+    await confirmReceipt(contractId, { type: 'buyer', id: (await buyer()).id });
+    await landAll();
+    expect((await getJob(job.id)).state).toBe('DELIVERED'); // the payout failed: nothing reached the driver
+    expect(await accountBalance(ACCOUNTS.driverPayable(driver.id))).toBe(0);
+
+    (await db.update(drivers).set({ momoMsisdn: momo }).where(eq(drivers.id, driver.id)));
+    await releaseDuePayments();
+    await landAll();
+    expect((await getJob(job.id)).state).toBe('PAID');
+    expect(await accountBalance(ACCOUNTS.driverPayable(driver.id))).toBe(job.quoteAmount);
+    expect(await jobEscrowBalance(job.id)).toBe(0);
+    expect(await allJournalsBalanced()).toBe(true);
+
+    // Paid once: another sweep sends nothing more.
+    await releaseDuePayments();
+    await landAll();
+    expect(await accountBalance(ACCOUNTS.driverPayable(driver.id))).toBe(job.quoteAmount);
+  });
+});
+
+describe('what the buyer is told', () => {
+  it('a REJECT re-grade after the advance went out does not say the hold came back in full', async () => {
+    const { farmer, contractId } = await gradedOrder('C');
+    await disputeGrading(contractId, farmer.id);
+    scriptVerdict('REJECT');
+    await runGrading(contractId);
+    const told = await db
+      .select()
+      .from(buyerNotifications)
+      .where(and(eq(buyerNotifications.contractId, contractId), inArray(buyerNotifications.templateKey, ['notif.rejected', 'notif.rejectedAdvanceKept'])));
+    expect(told).toHaveLength(1);
+    expect(told[0]!.message).not.toContain('in full');
+    expect(told[0]!.message).toContain(formatGhs(ADVANCE));
+  });
+});
+
+/** Runs `run` with a trigger in place: how a server failing half-way through is staged. */
+async function withTrigger(when: string, body: string, run: () => Promise<void>) {
+  await db.execute(sql.raw(`create function f2m.test_hook() returns trigger language plpgsql as $$ begin ${body}; return new; end $$`));
+  await db.execute(sql.raw(`create trigger test_hook ${when} for each row execute function f2m.test_hook()`));
+  try {
+    await run();
+  } finally {
+    await db.execute(sql.raw('drop function f2m.test_hook() cascade'));
+  }
+}
+const failReceiptOf = (contractId: string) =>
+  `if new.id = '${contractId}' and new.state = 'RECEIVED' then raise exception 'database unavailable'; end if`;
+
+describe('a claim answer that fails half-way', () => {
+  it('an accept that cannot move the order leaves the claim waiting, so it can be answered again', async () => {
+    const { farmer, contractId } = await deliveredOrder();
+    const claim = await fileClaim({ contractId, buyerId: (await buyer()).id, reason: 'quality', deduction: 10_000 });
+    await withTrigger('before update on f2m.contracts', failReceiptOf(contractId), async () => {
+      await expect(answerClaim(claim.id, farmer.id, true)).rejects.toThrow();
+    });
+    expect((await getClaim(claim.id)).status).toBe('awaiting_farmer');
+    expect((await getContract(contractId)).state).toBe('CLAIMED');
+
+    await answerClaim(claim.id, farmer.id, true);
+    expect(await getContract(contractId)).toMatchObject({ state: 'RECEIVED', deductionAmount: 10_000 });
+  });
+
+  it('a decision that cannot move the order leaves the claim with F2M, so it can be decided again', async () => {
+    const { farmer, contractId } = await deliveredOrder();
+    const claim = await fileClaim({ contractId, buyerId: (await buyer()).id, reason: 'short_weight', deduction: 30_000 });
+    await answerClaim(claim.id, farmer.id, false);
+    await withTrigger('before update on f2m.contracts', failReceiptOf(contractId), async () => {
+      await expect(resolveClaim(claim.id, { deduction: 10_000, reviewer: 'test' })).rejects.toThrow();
+    });
+    expect((await getClaim(claim.id)).status).toBe('awaiting_review');
+    expect((await getContract(contractId)).state).toBe('CLAIMED');
+
+    await resolveClaim(claim.id, { deduction: 10_000, reviewer: 'test' });
+    expect(await getContract(contractId)).toMatchObject({ state: 'RECEIVED', deductionAmount: 10_000 });
+  });
+});
+
+describe('a claim the farmer never answered', () => {
+  it('says the farmer did not answer, not that they refused', async () => {
+    const { farmer, contractId } = await deliveredOrder();
+    const claim = await fileClaim({ contractId, buyerId: (await buyer()).id, reason: 'quality', deduction: 20_000 });
+    (await db.update(orderClaims).set({ answerDueAt: Date.now() - 1000 }).where(eq(orderClaims.id, claim.id)));
+    await sweepSettlement();
+    expect((await getClaim(claim.id)).farmerAnswer).toBe('no_answer');
+
+    const texts = (await listNotificationsForPhone(farmer.phone, 50)).filter((n) => n.contractId === contractId);
+    expect(texts.map((n) => n.templateKey)).toContain('sms.claimNoAnswer');
+    expect(texts.map((n) => n.templateKey)).not.toContain('sms.claimReview');
+    const told = await db.select().from(buyerNotifications).where(eq(buyerNotifications.contractId, contractId));
+    expect(told.map((n) => n.templateKey)).toContain('notif.claimNoAnswer');
+    expect(told.map((n) => n.templateKey)).not.toContain('notif.claimRefused');
+  });
+
+  it('still says "refused" when the farmer did refuse', async () => {
+    const { farmer, contractId } = await deliveredOrder();
+    const claim = await fileClaim({ contractId, buyerId: (await buyer()).id, reason: 'quality', deduction: 20_000 });
+    await answerClaim(claim.id, farmer.id, false);
+    const texts = (await listNotificationsForPhone(farmer.phone, 50)).filter((n) => n.contractId === contractId);
+    expect(texts.map((n) => n.templateKey)).toContain('sms.claimReview');
+    const told = await db.select().from(buyerNotifications).where(eq(buyerNotifications.contractId, contractId));
+    expect(told.map((n) => n.templateKey)).toContain('notif.claimRefused');
   });
 });

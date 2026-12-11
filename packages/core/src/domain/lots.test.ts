@@ -1,11 +1,11 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { db } from '../db/client';
-import { buyerNotifications, demands } from '../db/schema';
+import { buyerNotifications, demands, notifications } from '../db/schema';
 import { openOfferFor, testBuyer } from '../testing/fixtures';
 import { createDemand, getDemand } from './demands';
 import { registerFarmer } from './farmers';
-import { getLot, registerLot, withdrawLot } from './lots';
+import { getLot, registerLot, sweepListings, withdrawLot } from './lots';
 import { acceptProposal, getOffer } from './offers';
 import { getCommodityByCode } from './registries';
 import { getTrace } from './trace';
@@ -77,5 +77,23 @@ describe('removing a listing', () => {
     // Nothing left on it, so the listing has left the market with its order.
     expect((await getLot(lot.id)).status).toBe('contracted');
     await expect((() => withdrawLot(lot.id, farmer.id))()).rejects.toThrow(/already has an order/);
+  });
+});
+
+describe('the listing sweep', () => {
+  const texts = async (lotId: string, templateKey: string) =>
+    db.select().from(notifications).where(and(eq(notifications.lotId, lotId), eq(notifications.templateKey, templateKey)));
+
+  it('warns and then expires a listing once each, even when two sweep passes overlap', async () => {
+    const { lot } = await plantainLot('+233207490005');
+    const warnAt = lot.expiresAt! - DAY;
+    await Promise.all([sweepListings(warnAt), sweepListings(warnAt)]);
+    expect(await texts(lot.id, 'sms.listingExpiring')).toHaveLength(1);
+
+    const lapseAt = lot.expiresAt! + 1000;
+    await Promise.all([sweepListings(lapseAt), sweepListings(lapseAt)]);
+    expect((await getLot(lot.id)).status).toBe('expired');
+    expect(await texts(lot.id, 'sms.listingExpired')).toHaveLength(1);
+    expect((await getTrace(lot.id)).filter((e) => e.type === 'LOT_EXPIRED')).toHaveLength(1);
   });
 });

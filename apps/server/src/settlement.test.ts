@@ -1,10 +1,12 @@
 import {
+  ACCOUNTS,
   acceptJob,
   addPhoto,
   agreeGrading,
   confirmPickup,
   config,
   contractEscrowBalance,
+  contractLedger,
   db,
   fileClaim,
   getClaim,
@@ -16,6 +18,7 @@ import {
   MockPaymentProvider,
   placeBid,
   pollPaymentsOnce,
+  refundHold,
   registerBuyer,
   registerDriver,
   registerFarmer,
@@ -295,9 +298,9 @@ describe('the farmer answers a claim by phone', () => {
     const key = await lotKey(farmer.id, lot.id);
 
     const [, , detail] = await dial(farmer.phone, ['3', key]);
-    expect(detail).toContain('The buyer says the quality is not as agreed. They ask to deduct GHS 300.00.');
-    expect(detail).toContain('1. Accept the deduction');
-    expect(detail).toContain('2. Refuse (F2M will review)');
+    expect(detail).toContain('Buyer says the quality is not as agreed. Asks to deduct GHS 300.00.');
+    expect(detail).toContain('1. Accept deduction');
+    expect(detail).toContain('2. Refuse (F2M reviews)');
 
     const screens = await dial(farmer.phone, ['3', key, '2']);
     expect(screens.at(-1)).toMatch(/^END You refused\. GHS 1800\.00 is on its way to your MoMo now/);
@@ -390,5 +393,34 @@ describe('driver milestones', () => {
     expect((await getContract(contractId)).state).toBe('DELIVERED');
     const [, after] = await dial(driver.phone, ['2']);
     expect(after).toContain('Arrived - waiting for the buyer');
+  });
+});
+
+describe('the order list', () => {
+  it('shows what actually went back when a refund left out an advance still on its way', async () => {
+    const order = await fundedOrder();
+    await confirmPickup(order.contractId, { type: 'farmer', id: order.farmer.id });
+    await addPhoto({ contractId: order.contractId, buffer: await photo(), actor: { type: 'buyer', id: order.buyer.id } });
+    await runGrading(order.contractId); // the advance is sent; it has not landed yet
+    const graded = await getContract(order.contractId);
+    expect(graded.advanceAmount).toBeNull();
+    // As a disputed re-grade that came back REJECT: the advance on its way stays the farmer's.
+    await refundHold(order.contractId, { reason: 'grade_reject' });
+    const returned = TOTAL - ADVANCE + graded.platformFee;
+    const sentBack = (await contractLedger(order.contractId))
+      .filter((e) => e.account === ACCOUNTS.buyerRefunds(order.buyer.id))
+      .reduce((sum, e) => sum + e.credit - e.debit, 0);
+    expect(sentBack).toBe(returned);
+
+    type Row = { id: string; state: string; refundAmount: number | null };
+    const rowOf = async () => ((await get('/api/contracts', await testBuyerToken())).json().contracts as Row[]);
+    const rows = await rowOf();
+    expect(rows.find((c) => c.id === order.contractId)).toMatchObject({ state: 'CANCELLED_REFUNDED', refundAmount: returned });
+    expect(rows.filter((c) => c.state !== 'CANCELLED_REFUNDED').every((c) => c.refundAmount === null)).toBe(true);
+
+    // The advance lands later: what went back is the same.
+    await landAll();
+    expect((await getContract(order.contractId)).advanceAmount).toBe(ADVANCE);
+    expect((await rowOf()).find((c) => c.id === order.contractId)!.refundAmount).toBe(returned);
   });
 });

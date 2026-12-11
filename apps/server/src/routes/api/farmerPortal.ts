@@ -9,11 +9,11 @@ import {
   getCommodityById,
   getContract,
   getFarmerById,
-  getMatch,
   gradeBandSchema,
   listContractsForFarmer,
-  listListingPhotos,
+  listListingPhotosFor,
   listLotsByFarmer,
+  farmerEarnings,
   listPaymentsForFarmer,
   registerLot,
   schema,
@@ -25,18 +25,18 @@ import {
   updateLot,
   withdrawLot,
   listOffersForFarmer,
-  listOpenOffersForLot,
   answerClaim,
   getClaim,
   claimForParty,
   listClaimsForFarmer,
   mediaUrl,
   getUnitById,
+  notFound,
 } from '@ftm/core';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { offerView } from './offers';
+import { offerViews } from './offers';
 
 const listLotSchema = z.object({
   commodityCode: z.string(),
@@ -73,35 +73,46 @@ export async function farmerPortalRoutes(app: FastifyInstance): Promise<void> {
     const farmer = await getFarmerById(req.user.sub);
     if (!farmer) throw new DomainError('Farmer not found', 'NOT_FOUND', 404);
 
-    const lots = await Promise.all((await listLotsByFarmer(farmer.id)).map(async (l) => {
-          const commodity = getCommodityById(l.commodityId);
-          const unit = (await db.select().from(schema.units).where(eq(schema.units.id, l.unitId)))[0];
-          // Open negotiations on it (Phase 1). Matches only exist once a deal is agreed.
-          const bids = (await listOpenOffersForLot(l.id)).length;
-          const photo = (await listListingPhotos(l.id))[0];
-          return {
-            id: l.id,
-            lotCode: l.lotCode,
-            commodityCode: commodity.code,
-            commodityName: t('en', commodity.nameKey),
-            quantityKg: l.quantityKg,
-            remainingKg: l.remainingKg,
-            unitName: unit ? t('en', unit.nameKey) : 'unit',
-            declaredBand: l.declaredBand,
-            qualityDeclared: l.qualityDeclared,
-            askingPricePerKg: l.askingPricePerKg,
-            askingPricePerUnit: l.askingPricePerUnit,
-            harvestedAt: l.harvestedAt,
-            community: l.community,
-            landmark: l.landmark,
-            expiresAt: l.expiresAt,
-            status: l.status,
-            channel: l.channel,
-            photoUrl: photo ? mediaUrl(photo.path) : null,
-            bids,
-            createdAt: l.createdAt,
-          };
-        }));
+    // A fixed number of queries however many listings, orders and payouts she has: each lookup
+    // below is one query for the whole list, not one per row.
+    const farmerLots = await listLotsByFarmer(farmer.id);
+    const lotIds = farmerLots.map((l) => l.id);
+    const unitIds = [...new Set(farmerLots.map((l) => l.unitId))];
+    const [unitRows, openOffers, listingPhotos] = await Promise.all([
+      unitIds.length ? db.select().from(schema.units).where(inArray(schema.units.id, unitIds)) : [],
+      // Open negotiations on each listing (Phase 1). Matches only exist once a deal is agreed.
+      lotIds.length ? db.select({ lotId: schema.offers.lotId }).from(schema.offers).where(and(inArray(schema.offers.lotId, lotIds), eq(schema.offers.status, 'open'))) : [],
+      listListingPhotosFor(lotIds),
+    ]);
+    const unitById = new Map(unitRows.map((u) => [u.id, u]));
+    const lots = farmerLots.map((l) => {
+      const commodity = getCommodityById(l.commodityId);
+      const unit = unitById.get(l.unitId);
+      const bids = openOffers.filter((o) => o.lotId === l.id).length;
+      const photo = listingPhotos.get(l.id)?.[0];
+      return {
+        id: l.id,
+        lotCode: l.lotCode,
+        commodityCode: commodity.code,
+        commodityName: t('en', commodity.nameKey),
+        quantityKg: l.quantityKg,
+        remainingKg: l.remainingKg,
+        unitName: unit ? t('en', unit.nameKey) : 'unit',
+        declaredBand: l.declaredBand,
+        qualityDeclared: l.qualityDeclared,
+        askingPricePerKg: l.askingPricePerKg,
+        askingPricePerUnit: l.askingPricePerUnit,
+        harvestedAt: l.harvestedAt,
+        community: l.community,
+        landmark: l.landmark,
+        expiresAt: l.expiresAt,
+        status: l.status,
+        channel: l.channel,
+        photoUrl: photo ? mediaUrl(photo.path) : null,
+        bids,
+        createdAt: l.createdAt,
+      };
+    });
 
     const farmerContracts = await listContractsForFarmer(farmer.id);
     const transportSuggested = await contractsWithTransportSuggested(farmerContracts);
@@ -112,8 +123,17 @@ export async function farmerPortalRoutes(app: FastifyInstance): Promise<void> {
       ? (await db.select().from(schema.payments).where(and(inArray(schema.payments.contractId, orderIds), eq(schema.payments.direction, 'disbursement')))).filter((pay) => pay.jobId === null)
       : [];
     const orderLots = orderIds.length
-      ? await db.select({ id: schema.lots.id, unitId: schema.lots.unitId }).from(schema.lots).where(inArray(schema.lots.id, [...new Set(farmerContracts.map((c) => c.lotId))]))
+      ? await db.select({ id: schema.lots.id, unitId: schema.lots.unitId, lotCode: schema.lots.lotCode }).from(schema.lots).where(inArray(schema.lots.id, [...new Set(farmerContracts.map((c) => c.lotId))]))
       : [];
+    // Each order's buyer and match, one query each.
+    const [buyerRows, matchRows] = orderIds.length
+      ? await Promise.all([
+          db.select().from(schema.buyers).where(inArray(schema.buyers.id, [...new Set(farmerContracts.map((c) => c.buyerId))])),
+          db.select().from(schema.matches).where(inArray(schema.matches.id, [...new Set(farmerContracts.map((c) => c.matchId))])),
+        ])
+      : [[], []];
+    const buyerById = new Map(buyerRows.map((b) => [b.id, b]));
+    const matchById = new Map(matchRows.map((m) => [m.id, m]));
     const paidOn = (orderId: string, status: 'successful' | 'pending') =>
       orderPayouts.filter((pay) => pay.contractId === orderId && pay.status === status).reduce((sum, pay) => sum + pay.amount, 0);
     const unitOfOrder = (lotId: string) => {
@@ -124,53 +144,60 @@ export async function farmerPortalRoutes(app: FastifyInstance): Promise<void> {
         return undefined;
       }
     };
-    const contracts = await Promise.all(farmerContracts.map(async (c) => {
-          const commodity = getCommodityById(c.commodityId);
-          const buyer = (await db.select().from(schema.buyers).where(eq(schema.buyers.id, c.buyerId)))[0];
-          const terms = contractPriceTerms(c);
-          const match = await getMatch(c.matchId);
-          return {
-            id: c.id,
-            state: c.state,
-            commodityCode: commodity.code,
-            commodityName: t('en', commodity.nameKey),
-            quantityKg: c.quantityKg,
-            bestPricePerKg: terms[bestBand(terms)] ?? 0,
-            holdAmount: c.holdAmount,
-            finalAmount: c.finalAmount,
-            finalGrade: c.finalGrade,
-            buyerName: buyer?.company ?? buyer?.name ?? 'Buyer',
-            lotId: c.lotId,
-            expiresAt: match.expiresAt,
-            createdAt: c.createdAt,
-            // The farmer already asked for a driver on this order: no need to offer the button again.
-            transportSuggested: transportSuggested.has(c.id),
-            // One price per grade (what the buyer pays for A, B, C), pesewas per kg.
-            priceTerms: terms,
-            // Pesewas: landed on her phone, and sent but not yet confirmed.
-            paidSoFar: paidOn(c.id, 'successful'),
-            payingNow: paidOn(c.id, 'pending'),
-            unitCode: unitOfOrder(c.lotId)?.code ?? null,
-            kgPerUnit: unitOfOrder(c.lotId)?.kgPerUnit ?? null,
-          };
-        }));
+    const contracts = farmerContracts.map((c) => {
+      const commodity = getCommodityById(c.commodityId);
+      const buyer = buyerById.get(c.buyerId);
+      const terms = contractPriceTerms(c);
+      const match = matchById.get(c.matchId);
+      if (!match) throw notFound('match');
+      return {
+        id: c.id,
+        state: c.state,
+        commodityCode: commodity.code,
+        commodityName: t('en', commodity.nameKey),
+        quantityKg: c.quantityKg,
+        bestPricePerKg: terms[bestBand(terms)] ?? 0,
+        holdAmount: c.holdAmount,
+        finalAmount: c.finalAmount,
+        finalGrade: c.finalGrade,
+        buyerName: buyer?.company ?? buyer?.name ?? 'Buyer',
+        lotId: c.lotId,
+        expiresAt: match.expiresAt,
+        createdAt: c.createdAt,
+        // The farmer already asked for a driver on this order: no need to offer the button again.
+        transportSuggested: transportSuggested.has(c.id),
+        // One price per grade (what the buyer pays for A, B, C), pesewas per kg.
+        priceTerms: terms,
+        // Pesewas: landed on her phone, and sent but not yet confirmed.
+        paidSoFar: paidOn(c.id, 'successful'),
+        payingNow: paidOn(c.id, 'pending'),
+        unitCode: unitOfOrder(c.lotId)?.code ?? null,
+        kgPerUnit: unitOfOrder(c.lotId)?.kgPerUnit ?? null,
+      };
+    });
 
-    const payouts = await Promise.all((await listPaymentsForFarmer(farmer.id, 50)).map(async (p) => {
-          const contract = await getContract(p.contractId);
-          const lot = (await db.select().from(schema.lots).where(eq(schema.lots.id, contract.lotId)))[0];
-          return {
-            id: p.id,
-            lotCode: lot?.lotCode ?? '—',
-            amount: p.amount,
-            status: p.status,
-            provider: p.provider,
-            providerRef: p.providerRef,
-            counterpartyMsisdn: p.counterpartyMsisdn,
-            createdAt: p.createdAt,
-          };
-        }));
+    // Her payouts are on her own orders, read above; one she was paid on since then is read here.
+    const recentPayouts = await listPaymentsForFarmer(farmer.id, 50);
+    const orderById = new Map(farmerContracts.map((c) => [c.id, c]));
+    for (const id of new Set(recentPayouts.map((p) => p.contractId))) if (!orderById.has(id)) orderById.set(id, await getContract(id));
+    const lotCodeById = new Map(orderLots.map((l) => [l.id, l.lotCode]));
+    const unread = [...new Set([...orderById.values()].map((c) => c.lotId))].filter((id) => !lotCodeById.has(id));
+    if (unread.length) {
+      for (const l of await db.select({ id: schema.lots.id, lotCode: schema.lots.lotCode }).from(schema.lots).where(inArray(schema.lots.id, unread))) lotCodeById.set(l.id, l.lotCode);
+    }
+    const payouts = recentPayouts.map((p) => ({
+      id: p.id,
+      lotCode: lotCodeById.get(orderById.get(p.contractId)!.lotId) ?? '—',
+      amount: p.amount,
+      status: p.status,
+      provider: p.provider,
+      providerRef: p.providerRef,
+      counterpartyMsisdn: p.counterpartyMsisdn,
+      createdAt: p.createdAt,
+    }));
 
-    const activeStates = ['ACCEPTED', 'FUNDS_HELD', 'PICKUP_CONFIRMED', 'GRADED', 'DISPUTED'];
+    // Every sale still under way: from her yes until it is settled or closed (a failed payment can still be retried).
+    const closedStates = ['OFFERED', 'DECLINED', 'EXPIRED', 'CANCELLED', 'CANCELLED_REFUNDED', 'SETTLED'];
     return {
       profile: {
         name: farmer.name,
@@ -182,11 +209,11 @@ export async function farmerPortalRoutes(app: FastifyInstance): Promise<void> {
       },
       stats: {
         activeListings: lots.filter((l) => ['registered', 'matched'].includes(l.status) && l.remainingKg > 0).length,
-        matchedContracts: contracts.filter((c) => activeStates.includes(c.state)).length,
-        totalEarned: payouts.filter((p) => p.status === 'successful').reduce((s, p) => s + p.amount, 0),
+        matchedContracts: contracts.filter((c) => !closedStates.includes(c.state)).length,
+        totalEarned: await farmerEarnings(farmer.id),
       },
       offers: contracts.filter((c) => c.state === 'OFFERED'), // legacy system offers — superseded by offerThreads (Phase 1)
-      offerThreads: await Promise.all((await listOffersForFarmer(farmer.id, 'open')).map(offerView)),
+      offerThreads: await offerViews(await listOffersForFarmer(farmer.id, 'open')),
       contracts: contracts.filter((c) => c.state !== 'OFFERED').slice(0, 15),
       lots,
       payouts,

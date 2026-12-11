@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, gt, inArray } from 'drizzle-orm';
 import { db } from '../db/client';
 import { demands, lots, matches, offers, type Contract, type Demand, type Lot, type Match, type Unit } from '../db/schema';
 import { t } from '../i18n';
@@ -309,9 +309,11 @@ export type MatchWithFit = Match & { breakdown: ScoreBreakdown; rankScore: numbe
 export async function listMatchesWithFit(demandId: string): Promise<Array<MatchWithFit & { assessment: MatchAssessment }>> {
   const demand = await getDemand(demandId);
   const rows = await db.select().from(matches).where(eq(matches.demandId, demandId));
+  const lotIds = [...new Set(rows.map((m) => m.lotId))];
+  const lotById = new Map((lotIds.length ? await db.select().from(lots).where(inArray(lots.id, lotIds)) : []).map((l) => [l.id, l]));
   const out: Array<MatchWithFit & { assessment: MatchAssessment }> = [];
   for (const m of rows) {
-    const lot = (await db.select().from(lots).where(eq(lots.id, m.lotId)))[0];
+    const lot = lotById.get(m.lotId);
     const base = { ...m, breakdown: JSON.parse(m.scoreBreakdown) as ScoreBreakdown };
     if (!lot) continue;
     const assessment = assessLotForDemand(lot, demand, { supplyKg: m.allocatedKg, wantedKg: demand.quantityKg });
@@ -327,6 +329,11 @@ export async function listMatchesWithFit(demandId: string): Promise<Array<MatchW
 export async function fitForContract(contract: Pick<Contract, 'lotId' | 'demandId' | 'quantityKg'>): Promise<MatchFitView | null> {
   const lot = (await db.select().from(lots).where(eq(lots.id, contract.lotId)))[0];
   const demand = (await db.select().from(demands).where(eq(demands.id, contract.demandId)))[0];
+  return fitForContractFrom(contract, lot, demand);
+}
+
+/** fitForContract, from the order's listing and request already read (either may be gone). */
+export function fitForContractFrom(contract: Pick<Contract, 'quantityKg'>, lot: Lot | undefined, demand: Demand | undefined): MatchFitView | null {
   if (!lot || !demand) return null;
   return fitView(assessLotForDemand(lot, demand, { supplyKg: contract.quantityKg, wantedKg: demand.quantityKg }));
 }
@@ -361,7 +368,16 @@ export async function listCandidatesForDemand(demandId: string, now = Date.now()
   const demand = await getDemand(demandId);
   if ((demand.status !== 'open' && demand.status !== 'partially_matched') || demand.remainingKg <= 0) return [];
   const commodity = getCommodityById(demand.commodityId);
-  const rows = await db.select().from(lots).where(eq(lots.commodityId, demand.commodityId));
+  // Only listings on the market now: not every lot of this crop ever listed.
+  const rows = await db
+    .select()
+    .from(lots)
+    .where(and(eq(lots.commodityId, demand.commodityId), inArray(lots.status, ['registered', 'matched']), gt(lots.remainingKg, 0)));
+  // One farmer often has several listings: read each farmer's name and record once.
+  const farmerName = new Map<string, Promise<string | null>>();
+  const farmerRecord = new Map<string, ReturnType<typeof farmerStats>>();
+  const nameOf = (id: string) => farmerName.get(id) ?? farmerName.set(id, getFarmerById(id).then((f) => f?.name ?? null)).get(id)!;
+  const statsOf = (id: string) => farmerRecord.get(id) ?? farmerRecord.set(id, farmerStats(id)).get(id)!;
   const asked = new Set<string>();
   for (const o of await db.select({ lotId: offers.lotId }).from(offers).where(eq(offers.demandId, demandId))) asked.add(o.lotId);
   for (const m of await db.select({ lotId: matches.lotId }).from(matches).where(eq(matches.demandId, demandId))) asked.add(m.lotId);
@@ -378,12 +394,12 @@ export async function listCandidatesForDemand(demandId: string, now = Date.now()
       clockType: commodity.clockType,
       clock: commodity.clock,
       distanceKm,
-      stats: await farmerStats(lot.farmerId),
+      stats: await statsOf(lot.farmerId),
     });
     out.push({
       lotId: lot.id,
       lotCode: lot.lotCode,
-      farmerName: (await getFarmerById(lot.farmerId))?.name ?? null,
+      farmerName: await nameOf(lot.farmerId),
       regionCode: lot.regionCode,
       community: lot.community,
       remainingKg: lot.remainingKg,

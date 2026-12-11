@@ -40,7 +40,7 @@ export function groupLine(g: GroupSummary, t: Translate): string {
 }
 
 /** An invitation, saying who runs the group and what they will see before the yes. */
-export function GroupInvite({ group }: { group: GroupSummary }) {
+export function GroupInvite({ group, onDeclined }: { group: GroupSummary; onDeclined?: () => void }) {
   const { t } = useT();
   const queryClient = useQueryClient();
   const who = group.representative.name || formatMsisdn(group.representative.phone);
@@ -50,6 +50,7 @@ export function GroupInvite({ group }: { group: GroupSummary }) {
       queryClient.setQueryData(GROUPS_KEY, res);
       void queryClient.invalidateQueries({ queryKey: ['farmer-group', group.id] });
       toast(join ? t('web.group.joined', 'You joined {group}', { group: group.name }) : t('web.group.declined', 'You said no to {group}', { group: group.name }), join ? 'success' : 'info');
+      if (!join) onDeclined?.();
     },
     onError: (err) => {
       toast(errorText(err, t, t('web.group.answerFailed', 'Your answer did not go through. Try again.')), 'error');
@@ -106,7 +107,7 @@ export function FarmerGroups({ groups }: { groups: GroupSummary[] }) {
       )}
       {mine.length === 0 && invites.length === 0 && (
         <p className="mb-3 text-subhead leading-relaxed text-[var(--label-secondary)]">
-          {t('web.group.none', 'Farmers in a group can fill a large order together. Each farmer still agrees to their own sale and is paid directly.')}
+          {t('web.group.noneShort', 'Fill a large order together. Each farmer is still paid directly.')}
         </p>
       )}
       <button type="button" className={btnTintedCls} onClick={() => setStarting(true)}>

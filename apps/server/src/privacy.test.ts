@@ -180,6 +180,22 @@ describe('deleting an account', () => {
     expect((await send('DELETE', '/api/privacy/delete-request', token)).json().deletion).toBeNull();
   });
 
+  it('a removed farmer is no longer counted in the pilot summary, nor named on an old listing\'s QR page', async () => {
+    const farmersNow = async () => (await send('GET', '/api/admin/summary', admin())).json().people.farmers as number;
+    const before = await farmersNow();
+    const { farmer, token } = await farmerLogin();
+    const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'SORGHUM', unitCode: 'BAG_100KG', unitQty: 2, declaredBand: 'B' });
+    expect(await farmersNow()).toBe(before + 1);
+    expect((await send('GET', `/api/public/trace/${lot.id}`)).json().farmer.name).toBe('Private A.');
+
+    await send('POST', '/api/privacy/delete-request', token, { confirm: 'DELETE' });
+    const request = (await db.select().from(schema.deletionRequests).where(eq(schema.deletionRequests.subjectId, farmer.id)))[0]!;
+    expect((await send('POST', `/api/admin/deletions/${request.id}/complete`, admin())).statusCode).toBe(200);
+
+    expect(await farmersNow()).toBe(before);
+    expect((await send('GET', `/api/public/trace/${lot.id}`)).json().farmer.name).toBeNull(); // not "Deleted a."
+  });
+
   it('can be asked for from a basic phone', async () => {
     const { farmer } = await farmerLogin();
     const screens = await dial(farmer.phone, ['6', '3', '1']);

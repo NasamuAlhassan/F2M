@@ -12,6 +12,7 @@ import {
   type I18nText,
 } from '@ftm/core';
 import type { IvrCtx, IvrFlow, IvrResult } from '../machine';
+import { again } from './common';
 
 // "Hear the offer, press 1 to accept" — the same domain calls USSD and web make.
 
@@ -65,7 +66,7 @@ async function offerDigits(digits: string, ctx: IvrCtx): Promise<IvrResult> {
     await declineOffer(contractId, farmer.id);
     return { end: [{ key: 'voice.offer.declined' }], outcome: { result: 'declined' } };
   }
-  return { next: 'offer_main' }; // invalid digit — repeat the menu
+  return again('offer_main'); // a key the menu does not offer: say it again
 }
 
 export const offerFlow: IvrFlow = {

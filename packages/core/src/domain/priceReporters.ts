@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, like } from 'drizzle-orm';
 import { db } from '../db/client';
 import {
+  accounts,
   priceObservations,
   priceReporterEvents,
   priceReporters,
@@ -80,6 +81,12 @@ export async function addReporter(input: {
   if (!input.note.trim()) throw new DomainError('Say why in a few words', 'NOTE_REQUIRED');
   const clash = (await db.select().from(priceReporters).where(eq(priceReporters.phone, phone)))[0];
   if (clash) throw new DomainError('That phone number is already a reporter', 'REPORTER_EXISTS', 409);
+  // No login id given: the web login that already holds this phone, so the person can also report from the web.
+  const authUserId =
+    input.authUserId?.trim() || (await db.select({ authUserId: accounts.authUserId }).from(accounts).where(eq(accounts.phone, phone)))[0]?.authUserId || null;
+  if (authUserId && (await db.select({ id: priceReporters.id }).from(priceReporters).where(eq(priceReporters.authUserId, authUserId)))[0]) {
+    throw new DomainError('That login is already a reporter', 'REPORTER_EXISTS', 409);
+  }
   const row = (
     await db
       .insert(priceReporters)
@@ -88,7 +95,7 @@ export async function addReporter(input: {
         name: input.name.trim(),
         regionCode: input.regionCode,
         kind: input.kind,
-        authUserId: input.authUserId?.trim() || null,
+        authUserId,
         rampStart: input.now ?? Date.now(),
         reliability: input.reliability ?? 0.5,
         addedBy: input.reviewer,
@@ -176,6 +183,23 @@ export interface ReportOutcome {
   id: string;
 }
 
+/** A crop's accepted evidence from the last 90 days, which the usual price is worked out from. */
+async function usualEvidence(commodityId: string, now: number): Promise<PriceObservation[]> {
+  return db
+    .select()
+    .from(priceObservations)
+    .where(and(eq(priceObservations.commodityId, commodityId), eq(priceObservations.status, 'accepted'), gte(priceObservations.observedAt, now - 90 * DAY)));
+}
+
+/**
+ * The usual price a report is set against: this region's own evidence when it has at least three rows, else
+ * all of Ghana's. One rule for checking a report and for showing staff what it was checked against.
+ */
+function usualPrice(evidence: PriceObservation[], regionCode: string | null, now: number): number | null {
+  const regional = regionCode ? evidence.filter((r) => r.regionCode === regionCode) : [];
+  return (regional.length >= 3 ? baselineMedian(regional, now) : null) ?? baselineMedian(evidence, now);
+}
+
 export async function submitReport(reporter: PriceReporter, input: ReportInput, now = Date.now()): Promise<ReportOutcome> {
   if (reporter.status !== 'active') throw new DomainError('This reporter is paused', 'REPORTER_PAUSED', 403);
   const commodity = getCommodityByCode(input.commodityCode.toUpperCase());
@@ -204,13 +228,7 @@ export async function submitReport(reporter: PriceReporter, input: ReportInput, 
     .where(and(eq(priceObservations.reporterKey, key), gte(priceObservations.createdAt, Math.floor(now / DAY) * DAY)));
   if (today.length >= MAX_REPORTS_PER_DAY) throw new DomainError(`Daily limit of ${MAX_REPORTS_PER_DAY} reports reached`, 'REPORT_LIMIT', 429);
 
-  // Against the usual price: this region's own evidence when it has some, else all of Ghana's.
-  const evidence = await db
-    .select()
-    .from(priceObservations)
-    .where(and(eq(priceObservations.commodityId, commodity.id), eq(priceObservations.status, 'accepted'), gte(priceObservations.observedAt, now - 90 * DAY)));
-  const regional = evidence.filter((r) => r.regionCode === input.regionCode);
-  const baseline = (regional.length >= 3 ? baselineMedian(regional, now) : null) ?? baselineMedian(evidence, now);
+  const baseline = usualPrice(await usualEvidence(commodity.id, now), input.regionCode, now);
   const verdict = outlierVerdict(pricePerKg, baseline);
   const status: PriceObservationStatus = verdict === 'reject' ? 'rejected' : verdict === 'hold' ? 'held' : 'accepted';
 
@@ -258,15 +276,11 @@ export async function listReports(opts: { status?: PriceObservationStatus; limit
     .limit(opts.limit ?? 200);
   const reporters = new Map((await db.select().from(priceReporters)).map((r) => [reporterKeyOf(r.id), r]));
   const now = Date.now();
+  const evidenceByCrop = new Map<string, PriceObservation[]>();
   const out: ReportForReview[] = [];
   for (const r of rows) {
-    const usual = baselineMedian(
-      await db
-        .select()
-        .from(priceObservations)
-        .where(and(eq(priceObservations.commodityId, r.commodityId), eq(priceObservations.status, 'accepted'), gte(priceObservations.observedAt, now - 90 * DAY))),
-      now,
-    );
+    if (!evidenceByCrop.has(r.commodityId)) evidenceByCrop.set(r.commodityId, await usualEvidence(r.commodityId, now));
+    const usual = usualPrice(evidenceByCrop.get(r.commodityId)!, r.regionCode, now);
     const rep = reporters.get(r.reporterKey!);
     out.push({
       id: r.id,
