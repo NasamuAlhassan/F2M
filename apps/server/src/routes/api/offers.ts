@@ -3,6 +3,7 @@ import {
   counterOffer,
   db,
   describeOffer,
+  describeOffers,
   DomainError,
   getCommodityById,
   getFarmerById,
@@ -10,6 +11,7 @@ import {
   getRegion,
   haversineKm,
   listListingPhotos,
+  listListingPhotosFor,
   listOpenRequests,
   listOffersForBuyer,
   listOffersForFarmer,
@@ -53,6 +55,17 @@ const photoUrl = async (lotId: string): Promise<string | null> => {
 };
 export const offerView = (offer: Offer) => describeOffer(offer, { photoUrl });
 
+/** Each lot's card photo, as `photoUrl`, for a whole list in one query. */
+export async function photoUrls(lotIds: string[]): Promise<Map<string, string | null>> {
+  const photos = await listListingPhotosFor(lotIds);
+  return new Map(lotIds.map((id) => {
+    const photo = photos.get(id)?.[0];
+    return [id, photo ? mediaUrl(photo.path) : null];
+  }));
+}
+/** offerView for a list: a fixed number of queries, not several per thread. */
+export const offerViews = (list: Offer[]) => describeOffers(list, { photoUrls });
+
 async function ownedOffer(req: FastifyRequest, party: Party, id: string): Promise<Offer> {
   const offer = await getOffer(id);
   const owner = party === 'buyer' ? offer.buyerId : offer.farmerId;
@@ -64,7 +77,7 @@ function moveRoutes(app: FastifyInstance, prefix: string, party: Party, guard: t
   app.get(`${prefix}/offers`, { preHandler: [guard] }, async (req) => {
     const { status } = statusQuery.parse(req.query ?? {});
     const list = party === 'buyer' ? await listOffersForBuyer(req.user.sub, status) : await listOffersForFarmer(req.user.sub, status);
-    return { offers: await Promise.all(list.map(offerView)) };
+    return { offers: await offerViews(list) };
   });
   app.get(`${prefix}/offers/:id`, { preHandler: [guard] }, async (req) => {
     const { id } = req.params as { id: string };

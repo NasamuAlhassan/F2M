@@ -217,7 +217,7 @@ export function LotTile({
                 <span className="ml-1.5 text-subhead text-[var(--label-secondary)]">{t('web.market.perUnit', 'per {unit}', { unit })}</span>
               </>
             ) : (
-              <span className="text-headline text-[var(--label)]">{t('web.market.noPriceYet', 'No price set')}</span>
+              <span className="text-headline text-[var(--label)]">{t('web.market.noPriceOffer', 'No price yet. Make an offer.')}</span>
             )}
           </p>
           {/* A lot priced at the market average is always "at or below" it: say nothing there. */}

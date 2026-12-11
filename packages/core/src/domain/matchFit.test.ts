@@ -223,6 +223,8 @@ describe('candidates and matches from the database (read-only)', () => {
     const above = await registerLot({ ...common, unitQty: 5, askingPricePerUnit: 40_000 }); // 400/kg
     const far = await registerLot({ ...common, unitQty: 5, askingPricePerUnit: 60_000 }); // 600/kg
     const none = await registerLot({ ...common, unitQty: 2 }); // no asking price, 200kg
+    const lapsed = await registerLot({ ...common, unitQty: 1, askingPricePerUnit: 36_000 });
+    await db.update(lotsTable).set({ expiresAt: now - 60_000 }).where(eq(lotsTable.id, lapsed.id)); // past its 30 days, not yet swept
     const demand = await createDemand({
       buyerId: buyer.id,
       commodityCode: 'SORGHUM',
@@ -241,6 +243,7 @@ describe('candidates and matches from the database (read-only)', () => {
     expect(ids).toContain(above.id);
     expect(ids).toContain(none.id);
     expect(ids).not.toContain(far.id);
+    expect(ids).not.toContain(lapsed.id);
     const byId = (id: string) => list.find((c) => c.lotId === id)!;
     expect(byId(above.id).fit).toBe('partial');
     expect(byId(above.id).gaps[0]!.kind).toBe('price');

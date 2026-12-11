@@ -15,12 +15,14 @@ export async function pilotSummary(now = Date.now()) {
   const claims = await db.select({ status: orderClaims.status }).from(orderClaims);
   const listings = await db.select({ status: lots.status, remainingKg: lots.remainingKg }).from(lots);
   const open = listings.filter((l) => (l.status === 'registered' || l.status === 'matched') && l.remainingKg > 0);
-  const fleet = await db.select({ active: drivers.active }).from(drivers);
+  // An account removed at its owner's request keeps its row (its sales stay), but is no longer one of the people.
+  const present = (p: { phone: string | null }) => !p.phone?.startsWith('deleted:');
+  const fleet = (await db.select({ active: drivers.active, phone: drivers.phone }).from(drivers)).filter(present);
   return {
     asOf: now,
     people: {
-      farmers: (await db.select({ id: farmers.id }).from(farmers)).length,
-      buyers: (await db.select({ id: buyers.id }).from(buyers)).length,
+      farmers: (await db.select({ phone: farmers.phone }).from(farmers)).filter(present).length,
+      buyers: (await db.select({ phone: buyers.phone }).from(buyers)).filter(present).length,
       drivers: fleet.length,
       driversAvailable: fleet.filter((d) => d.active).length,
     },

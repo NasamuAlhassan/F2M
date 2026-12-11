@@ -558,6 +558,15 @@ describe('supply outlook', () => {
     expect(near.weeks.length).toBeLessThanOrEqual(1);
   });
 
+  it('a perishable outlook read again the same day is one forecast-log row, not one per read', async () => {
+    const morning = Math.floor(now / DAY) * DAY + 8 * 60 * 60 * 1000;
+    const first = await supplyOutlook({ commodityCode: 'PEPPER', now: morning });
+    const again = await supplyOutlook({ commodityCode: 'PEPPER', now: morning + 90_000 });
+    expect(again.perishable).toBe(true);
+    expect(again.forecastLogId).toBe(first.forecastLogId);
+    expect(again.horizon).toEqual(first.horizon);
+  });
+
   it('is totals only: no id, phone or lot code of anyone appears in the answer', async () => {
     const a = await makeFarmer();
     const o = await supplyOutlook({ commodityCode: 'RICE', now });

@@ -89,7 +89,10 @@ export function getUnitById(id: string): Unit {
 /** Convert a locally-quoted quantity to canonical kg — done exactly once, at intake. */
 export function convertToKg(unit: Unit, unitQty: number): number {
   if (unitQty <= 0) throw new DomainError('Quantity must be positive', 'INVALID_QUANTITY');
-  return Math.round(unit.kgPerUnit * unitQty * 10) / 10;
+  const kg = Math.round(unit.kgPerUnit * unitQty * 10) / 10;
+  // A sliver of a unit (or a unit with no weight) rounds to nothing: no 0 kg listing or order.
+  if (!(kg > 0)) throw new DomainError('Quantity is too small', 'INVALID_QUANTITY');
+  return kg;
 }
 
 /** The active rubric for a commodity, parsed and validated. */

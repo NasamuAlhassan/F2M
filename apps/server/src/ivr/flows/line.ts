@@ -18,7 +18,7 @@ import {
 import { eq } from 'drizzle-orm';
 import type { IvrCtx, IvrFlow, IvrNode, IvrResult } from '../machine';
 import { canJoin } from './join';
-import { cropSay, DAY_MS, farmerOf, flash, forgetTries, HINT_KEY, HINT_NUMBER, keysOnly, priceSay, takeFlash, tried, typedCount, typedPrice, typeOrSay, unitSay } from './common';
+import { again, cropSay, DAY_MS, farmerOf, flash, forgetTries, HINT_KEY, HINT_NUMBER, keysOnly, priceSay, takeFlash, tried, typedCount, typedPrice, typeOrSay, unitSay } from './common';
 
 /**
  * The listing line (Phase 2, vision §5.5): a registered farmer who calls hears
@@ -74,7 +74,7 @@ const menu: IvrNode = {
       return { next: 'line_lots' };
     }
     if (digits === '3') return { next: 'line_offers' };
-    return { next: 'line_menu' };
+    return again('line_menu');
   },
 };
 
@@ -127,7 +127,7 @@ const lots: IvrNode = {
         return { next: 'line_lots' };
       }
       default:
-        return { next: 'line_lots' };
+        return again('line_lots');
     }
   },
 };
@@ -157,7 +157,7 @@ const lotQty: IvrNode = {
     const n = typedCount(digits);
     if (n === null) {
       flash(ctx, 'voice.common.sorry');
-      return { next: 'line_lot_qty' };
+      return again('line_lot_qty');
     }
     // The farmer says how many are left to sell; the listing's total also counts what is already in orders.
     return change(ctx, async (lot, farmerId) => {
@@ -180,7 +180,7 @@ const lotPrice: IvrNode = {
     const price = typedPrice(digits);
     if (price === undefined) {
       flash(ctx, 'voice.common.sorry');
-      return { next: 'line_lot_price' };
+      return again('line_lot_price');
     }
     return change(ctx, (lot, farmerId) => updateLot(lot.id, farmerId, { askingPricePerUnit: price }));
   },
@@ -208,7 +208,7 @@ const lotReady: IvrNode = {
     const lot = await getLot(ctx.state.lotId as string);
     const forward = getCommodityById(lot.commodityId).clock.allowsForward;
     const days = READY_DAYS[digits];
-    if (days === undefined || (!forward && days > 1)) return { next: 'line_lot_ready' };
+    if (days === undefined || (!forward && days > 1)) return again('line_lot_ready');
     return change(ctx, (l, farmerId) => updateLot(l.id, farmerId, { readyDate: Date.now() + days * DAY_MS }));
   },
 };

@@ -102,7 +102,7 @@ const LIVE_LOT = ['registered', 'matched'];
 /** Contract states where the buyer's money sits with F2M, waiting to be released to the farmer. */
 const HELD_STATES = ['FUNDS_HELD', 'PICKUP_CONFIRMED', 'GRADED', 'DISPUTED', 'DELIVERED', 'CLAIMED', 'RECEIVED'];
 /** From grading on, part of the sale (the advance) is paid to the farmer before the buyer confirms receipt. */
-const ADVANCE_STATES = ['GRADED', 'DELIVERED', 'CLAIMED', 'RECEIVED'];
+const ADVANCE_STATES = ['GRADED', 'DISPUTED', 'DELIVERED', 'CLAIMED', 'RECEIVED'];
 /**
  * A sale that is moving now: it gets the status card at the top. FUNDING_FAILED
  * stays live (the buyer's payment is tried again), but nothing is held then, so
@@ -292,11 +292,14 @@ function ListLotSheet({
 
   const setStatus = (key: string, status: PhotoStatus) => setPhotos((cur) => cur.map((p) => (p.key === key ? { ...p, status } : p)));
 
+  // One key for this sheet: if the answer is lost and the farmer taps again, the server hands back the lot it already made.
+  const clientKey = useRef(globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const list = useMutation({
     mutationFn: async () => {
       const res = await api<{ lot: { id: string; lotCode?: string } }>('/api/farmer/lots', {
         method: 'POST',
         body: JSON.stringify({
+          clientKey: clientKey.current,
           commodityCode,
           unitCode: activeUnit?.code,
           unitQty: Number(unitQty),
@@ -1736,6 +1739,7 @@ export function FarmerDashboardPage() {
     (contracts.length > 0 ? 1 : 0) +
     1 /* lots */ +
     (hasRequests ? 1 : 0) +
+    1 /* advice */ +
     (anyOffers ? 0 : 1) +
     1 /* payouts */ +
     (groups ? 1 : 0) +
@@ -1844,7 +1848,7 @@ export function FarmerDashboardPage() {
                 {t('web.farmer.listTitle', 'Sell your harvest')}
               </h2>
               <p className="text-subhead leading-relaxed text-[var(--label-secondary)]">
-                {t('web.farmer.listBody', 'Buyers across Ghana see it within seconds. You can also dial *384*7247# from any phone.')}
+                {t('web.farmer.listDial', 'Or dial *384*7247# from any phone.')}
               </p>
               <button type="button" className={btnLargeCls} onClick={() => setListing(true)}>
                 <Glyph name="plus" strokeWidth={2.25} className="h-5 w-5" />
@@ -1901,7 +1905,6 @@ export function FarmerDashboardPage() {
             path="/api/farmer/advice"
             queryKey={['farmer']}
             title={t('web.advice.farmerTitle', 'Good to know')}
-            intro={t('web.advice.farmerIntro', 'From published research and your own listings. It is information, not an instruction.')}
           />
         </div>
 
@@ -1920,7 +1923,7 @@ export function FarmerDashboardPage() {
               compact
               icon={<Glyph name="check" />}
               title={t('web.farmer.noPayoutsTitle', 'No payouts yet')}
-              body={t('web.farmer.noPayoutsBody', 'When a sale is complete, the money goes to your mobile money number {momo} and shows here.', {
+              body={t('web.farmer.noPayoutsShort', 'Your money goes to mobile money number {momo}.', {
                 momo: formatMsisdn(profile.momoMsisdn),
               })}
             />

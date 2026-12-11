@@ -4,10 +4,13 @@ import {
   getCommodityByCode,
   placeBid,
   recordPrice,
+  registerAccount,
   registerFarmer,
   registerLot,
   schema,
+  setDraftLocalesLive,
   submitReport,
+  t,
   type PriceReporter,
 } from '@ftm/core';
 import { acceptFor, testBuyer, testLoginToken } from '@ftm/core/testing';
@@ -188,6 +191,52 @@ describe('reports', () => {
     expect(over.json().error.code).toBe('REPORT_LIMIT');
   });
 
+  it('shows a held report beside the usual price it was held against: its own region\'s when that region has enough', async () => {
+    const groundnut = getCommodityByCode('GROUNDNUT');
+    const at = Date.now() - DAY;
+    for (let i = 0; i < 3; i += 1) {
+      await recordPrice({ commodityId: groundnut.id, regionCode: 'NORTHERN', market: `Tamale gn ${i}`, pricePerKg: 500, source: 'market', refId: `gn-north-${i}`, reporterKey: `manual:gn-north-${i}`, observedAt: at });
+      await recordPrice({ commodityId: groundnut.id, regionCode: 'VOLTA', market: `Ho gn ${i}`, pricePerKg: 1000, source: 'market', refId: `gn-volta-${i}`, reporterKey: `manual:gn-volta-${i}`, observedAt: at });
+    }
+    const p = await appoint();
+    // GHS 8.50/kg: 1.7 times Northern's usual GHS 5, though under the usual for all of Ghana.
+    const held = await report(p.token, { commodityCode: 'GROUNDNUT', unitCode: 'BAG_50KG', price: 850 * 50, market: 'Tamale Central' });
+    expect(held.json().status).toBe('held');
+    const queue = (await send('GET', '/api/admin/price-reports?status=held', admin())).json().reports;
+    const mine = queue.find((r: { reporter: { id: string } | null }) => r.reporter?.id === p.id);
+    expect(mine).toMatchObject({ commodityCode: 'GROUNDNUT', regionCode: 'NORTHERN', usualPerKg: 500 });
+    expect(mine.ratio).toBeGreaterThan(1.6);
+  });
+
+  it('answers a report in the language the screen asked for', async () => {
+    setDraftLocalesLive(true);
+    try {
+      const p = await appoint();
+      const res = await report(p.token, { market: 'Tolon', locale: 'tw' });
+      expect(res.statusCode).toBe(201);
+      const { reasonKey, message } = res.json();
+      expect(reasonKey).toMatch(/^price\.report\.reason\./);
+      expect(message).toBe(t('tw', reasonKey));
+      expect(message).not.toBe(t('en', reasonKey));
+    } finally {
+      setDraftLocalesLive(null);
+    }
+  });
+
+  it('links a new reporter to the web login that already holds their phone', async () => {
+    const number = phone();
+    await registerAccount({ authUserId: 'auth-acct-reporter-1', phone: number, role: 'buyer', name: 'Abena Buyer', regionCode: 'NORTHERN' });
+    // Staff type the number as people say it, with the leading 0, and give no login id.
+    const res = await send('POST', '/api/admin/reporters', admin(), { phone: `0${number.slice(4)}`, name: 'Abena', regionCode: 'NORTHERN', kind: 'aggregator', note: 'Buys in Tamale every week' });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().reporter).toMatchObject({ phone: number, authUserId: 'auth-acct-reporter-1' });
+    expect((await report(testLoginToken('auth-acct-reporter-1', number), { market: 'Kumbungu' })).statusCode).toBe(201);
+    // A number with no web login yet is still appointed, for the phone menu.
+    const bare = await send('POST', '/api/admin/reporters', admin(), { phone: phone(), name: 'Kofi', regionCode: 'NORTHERN', kind: 'driver', note: 'Loads at Tamale' });
+    expect(bare.statusCode).toBe(201);
+    expect(bare.json().reporter.authUserId).toBeNull();
+  });
+
   it('refuses to add the same phone twice, and says why is needed', async () => {
     const r = await appoint();
     const clash = await send('POST', '/api/admin/reporters', admin(), { phone: r.phone, name: 'Second', regionCode: 'NORTHERN', kind: 'driver', note: 'dup' });
@@ -246,9 +295,10 @@ describe('who a price is attributed to', () => {
 
   it('counts deals between one person\'s own two accounts as nothing', async () => {
     // A farmer and a buyer on the same phone number: three deals between them make no figure.
+    // Registration refuses a second role on one phone (D-021), so the pair is written as older data would hold it.
     const same = phone();
     const buyer = (await db.insert(schema.buyers).values({ phone: same, name: 'Self Trader', momoMsisdn: same.slice(1) }).returning())[0]!;
-    const farmer = await registerFarmer({ phone: same, name: 'Self Trader', regionCode: 'UPPER_EAST' });
+    const farmer = (await db.insert(schema.farmers).values({ phone: same, name: 'Self Trader', regionCode: 'UPPER_EAST', momoMsisdn: same.slice(1) }).returning())[0]!;
     for (let i = 0; i < 3; i += 1) {
       const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'SOYBEAN', unitCode: 'BAG_100KG', unitQty: 2, declaredBand: 'A', askingPricePerUnit: 90_000 });
       await placeBid({ buyerId: buyer.id, lotId: lot.id, units: 2, pricePerUnit: 80_000 });

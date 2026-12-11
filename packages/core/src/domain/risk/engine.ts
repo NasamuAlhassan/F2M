@@ -238,7 +238,9 @@ export async function runRiskFlags(opts: { now?: number; facts?: RiskFacts } = {
         continue;
       }
     }
-    const dedupeKey = history.length === 0 ? base : `${base}#${history.length + 1}`;
+    // Number the episode after the highest one still on record: an older episode may have been purged, and counting rows would reuse a kept key.
+    const episode = Math.max(0, ...history.map((r) => (r.dedupeKey === base ? 1 : Number(r.dedupeKey.slice(base.length + 1)) || 1)));
+    const dedupeKey = episode === 0 ? base : `${base}#${episode + 1}`;
     const row = (await db.insert(riskFlags).values({ ...rowValues(c, shadow, now), dedupeKey, createdAt: now }).onConflictDoNothing({ target: riskFlags.dedupeKey }).returning({ id: riskFlags.id }))[0];
     if (!row) continue; // another server raised it a moment ago
     await db.insert(flagEvents).values({ flagId: row.id, at: now, kind: 'opened', toStatus: 'open', note: null, reviewer: 'system' });

@@ -1,38 +1,44 @@
 import { answerInvite, DomainError, leaveGroup, listGroupsForFarmer, t, type GroupSummary, type I18nText } from '@ftm/core';
 import type { UssdCtx, UssdScreen } from '../machine';
-import { invalid, listLines, parseSelection } from './common';
+import { invalid, listLines, pageKeys, paginate, parseSelection, shortName } from './common';
 
 /**
  * My groups (docs/specs/groups.md): a farmer on a basic phone says yes or no to
  * joining, and can leave. Running a group is done on the website.
  */
 
-const MAX_LISTED = 5;
+/** Groups on one screen: a name can run to 60 letters. */
+const PER_PAGE = 3;
 
 async function chosen(ctx: UssdCtx): Promise<GroupSummary | undefined> {
   return ctx.farmer ? (await listGroupsForFarmer(ctx.farmer.id)).find((g) => g.id === ctx.data.groupId) : undefined;
 }
 
-const who = (g: GroupSummary) => ({ name: g.name, rep: g.representative.name, phone: g.representative.phone });
+const who = (g: GroupSummary) => ({ name: shortName(g.name), rep: shortName(g.representative.name), phone: g.representative.phone });
 
 export const groupsList: UssdScreen = {
   key: 'groups_list',
   render: async (ctx) => {
-    const groups = ctx.farmer ? (await listGroupsForFarmer(ctx.farmer.id)).slice(0, MAX_LISTED) : [];
+    const groups = ctx.farmer ? await listGroupsForFarmer(ctx.farmer.id) : [];
     ctx.data.groupIds = groups.map((g) => g.id);
     if (groups.length === 0) return [{ key: 'ussd.groups.none' }, { key: 'ussd.common.back' }];
+    const { pageItems, hasMore, page } = paginate(groups, (ctx.data.groupsPage as number) ?? 0, PER_PAGE);
+    ctx.data.groupsPage = page;
     return [
       { key: 'ussd.groups.title' },
       ...listLines(
-        groups.map((g) => (g.status === 'invited' ? t(ctx.locale, 'ussd.groups.itemInvited', { name: g.name }) : g.name)),
-        { hasMore: false },
+        pageItems.map((g) => (g.status === 'invited' ? t(ctx.locale, 'ussd.groups.itemInvited', { name: shortName(g.name) }) : shortName(g.name))),
+        { hasMore },
       ),
     ];
   },
   handleInput: (input, ctx) => {
-    if (input === '0') return { next: 'home' };
     const ids = (ctx.data.groupIds as string[]) ?? [];
-    const idx = parseSelection(input, ids.length, 0);
+    const { pageItems, hasMore, start } = paginate(ids, (ctx.data.groupsPage as number) ?? 0, PER_PAGE);
+    const turn = pageKeys(input, ctx, 'groupsPage', hasMore);
+    if (turn === 'leave') return { next: 'home' };
+    if (turn) return { next: 'groups_list' };
+    const idx = parseSelection(input, pageItems.length, start);
     if (idx === null) return invalid();
     ctx.data.groupId = ids[idx];
     return { next: 'group_detail' };

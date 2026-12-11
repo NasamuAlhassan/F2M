@@ -714,3 +714,32 @@ describe('managing a listing', () => {
     expect(await failureCode(() => placeBid({ buyerId: buyer.id, lotId: lot.id, units: 1, pricePerUnit: 38000 }))).toBe('LOT_CLOSED');
   });
 });
+
+describe('a double tap', () => {
+  it('two bids sent at once by one buyer make one offer, not two', async () => {
+    const farmer = await newFarmer();
+    const lot = await onionLot(farmer.id, 10);
+    const buyer = await newBuyer('Double Tap Traders');
+    const results = await Promise.allSettled([
+      placeBid({ buyerId: buyer.id, lotId: lot.id, units: 2, pricePerUnit: 36000 }),
+      placeBid({ buyerId: buyer.id, lotId: lot.id, units: 2, pricePerUnit: 36000 }),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ code: 'OFFER_EXISTS' });
+    const open = await db.select().from(offers).where(and(eq(offers.lotId, lot.id), eq(offers.buyerId, buyer.id), eq(offers.status, 'open')));
+    expect(open).toHaveLength(1);
+  });
+
+  it('a farmer’s offer on a request sent twice at once holds the kilos once', async () => {
+    const farmer = await newFarmer();
+    const lot = await onionLot(farmer.id, 10);
+    const request = await onionRequest(300, { engine: false });
+    const input = { farmerId: farmer.id, demandId: request.id, lotId: lot.id, units: 2, pricePerUnit: 36000 };
+    const results = await Promise.allSettled([offerOnRequest(input), offerOnRequest(input)]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ code: 'OFFER_EXISTS' });
+    const open = await db.select().from(offers).where(and(eq(offers.lotId, lot.id), eq(offers.demandId, request.id), eq(offers.status, 'open')));
+    expect(open).toHaveLength(1);
+    expect((await getDemand(request.id)).remainingKg).toBe(200); // 300 − one offer's 100kg
+  });
+});

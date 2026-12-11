@@ -488,10 +488,7 @@ export function MarketplacePage() {
 
   const summary =
     mode === 'pool'
-      ? t(
-          'web.pool.subtitleOffers',
-          'Pick small lots of the same crop to fill one vehicle. We send each farmer an offer for their part, and each one says yes or no.',
-        )
+      ? t('web.pool.subtitleShort', 'Pick small lots of one crop to fill a vehicle. Each farmer says yes or no.')
       : lotsPending
         ? t('web.market.loading', 'Looking for produce…')
         : lotsFailed
@@ -659,10 +656,7 @@ export function MarketplacePage() {
               <EmptyState
                 icon={<CropMark code="MAIZE" />}
                 title={t('web.market.emptyTitle', 'The market is quiet right now')}
-                body={t(
-                  'web.market.emptyBody',
-                  'New lots appear here the moment a farmer lists one, by phone or on the web. Post what you need and we will match it for you.',
-                )}
+                body={t('web.market.emptyShort', 'Post what you need and we will match it for you.')}
                 action={
                   <Link to="/orders?new=1" viewTransition onClick={pushNav} className={`${btnTintedCls} inline-flex items-center`}>
                     {t('web.market.emptyAction', 'Post what you need')}
@@ -691,10 +685,7 @@ export function MarketplacePage() {
               {lots.some((l) => l.channel !== 'web') && (
                 <p className="mb-3 flex items-start gap-2 px-4 text-footnote text-[var(--label-secondary)]">
                   <Glyph name="phone" className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                  {t(
-                    'web.market.phoneNoteOffer',
-                    'Most farmers here list from a basic phone. Make an offer and they hear it in a voice call in their own language. Or call them.',
-                  )}
+                  {t('web.market.phoneNoteShort', 'Farmers hear your offer in a voice call, in their own language.')}
                 </p>
               )}
               <div

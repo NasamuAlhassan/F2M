@@ -1,5 +1,5 @@
 import { formatGhs, getFarmerByPhone, t, type Farmer, type I18nText } from '@ftm/core';
-import type { IvrCtx } from '../machine';
+import type { IvrCtx, IvrResult } from '../machine';
 import type { IvrInput } from '../xml';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -55,5 +55,12 @@ export const keysOnly = (ctx: IvrCtx, field: string): boolean => tries(ctx, fiel
 export const typeOrSay = (field: string) => (ctx: IvrCtx): IvrInput => (keysOnly(ctx, field) ? 'number' : 'numberOrSpeech');
 
 /** The keys every step answers to, said at the end of each prompt. */
-export const HINT_KEY: I18nText = { key: 'voice.common.hintKey' }; // 9 again, 0 back
+export const HINT_KEY: I18nText = { key: 'voice.common.hintKey' }; // 9 again, 0 back: only where 0 goes back
+export const HINT_AGAIN: I18nText = { key: 'voice.common.hintAgain' }; // 9 again, for a step with nowhere to go back to
 export const HINT_NUMBER: I18nText = { key: 'voice.common.hintNumber' }; // * then # again
+
+/** Ask the same step again after an answer it cannot take. Three in a row end the call (machine.ts, MAX_WRONG). */
+export const again = (node: string): IvrResult => ({ next: node, retry: true });
+
+/** The same for a result worked out elsewhere (the next question still missing): it is asked again because of a slip. */
+export const slipped = (result: IvrResult): IvrResult => ('next' in result ? { ...result, retry: true } : result);

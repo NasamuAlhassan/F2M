@@ -15,7 +15,7 @@ import {
   type I18nText,
 } from '@ftm/core';
 import type { IvrCtx, IvrFlow, IvrNode, IvrResult } from '../machine';
-import { farmerOf, flash, takeFlash } from './common';
+import { again, farmerOf, flash, HINT_AGAIN, takeFlash } from './common';
 
 /**
  * Joining by voice: a caller new to F2M registers as a farmer on the call itself, with no text menu
@@ -32,7 +32,6 @@ export async function canJoin(ctx: IvrCtx): Promise<boolean> {
   return !(await farmerOf(ctx)) && !(await getDriverByPhone(phone)) && !(await getBuyerByPhone(phone));
 }
 
-const HINT_AGAIN: I18nText = { key: 'voice.common.hintAgain' };
 const regionName = (ctx: IvrCtx, code: string) => t(ctx.locale, `region.${code}`);
 
 const lang: IvrNode = {
@@ -45,7 +44,7 @@ const lang: IvrNode = {
   ],
   onDigits: async (digits, ctx) => {
     const pick = liveLocales()[Number(digits) - 1];
-    if (!pick) return { next: 'join_lang' };
+    if (!pick) return again('join_lang');
     // The rest of the call, and the profile, are in the language chosen here.
     await setCallLocale(ctx.call.id, pick.code);
     ctx.call.locale = pick.code;
@@ -60,7 +59,7 @@ const consent: IvrNode = {
   onDigits: (digits) => {
     if (digits === '1') return { next: 'join_region' };
     if (digits === '2') return { end: [{ key: 'voice.join.stopped' }], outcome: { result: 'declined' } };
-    return { next: 'join_consent' };
+    return again('join_consent');
   },
 };
 
@@ -88,7 +87,7 @@ const region: IvrNode = {
     }
     const n = Number(digits);
     const chosen = n >= 1 && n <= REGIONS_PER_PAGE ? all[page * REGIONS_PER_PAGE + n - 1] : undefined;
-    if (!chosen) return { next: 'join_region' };
+    if (!chosen) return again('join_region');
     ctx.state.regionCode = chosen.code;
     // Coming back from the read-back to change only the region keeps the name already heard.
     return { next: ctx.state.name ? 'join_confirm' : 'join_name' };
@@ -133,7 +132,7 @@ const confirm: IvrNode = {
       ctx.state.regionPage = 0;
       return { next: 'join_region' };
     }
-    if (digits !== '1') return { next: 'join_confirm' };
+    if (digits !== '1') return again('join_confirm');
     // The number may have been registered by text or on the web since the call began.
     if (!(await canJoin(ctx))) return { next: 'line_menu' };
     try {

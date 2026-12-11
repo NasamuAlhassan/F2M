@@ -49,6 +49,7 @@ import {
   pillCls,
   Skeleton,
   StateBadge,
+  toast,
   useErrorText,
 } from '../components/ui';
 import { signOut, useAccount } from '../lib/session';
@@ -1066,6 +1067,7 @@ function PricesTab() {
               subtitle={
                 <>
                   {REPORTER_KIND[r.kind]} · {words(r.regionCode)} · {r.phone}
+                  {r.authUserId ? '' : ' · no web login'}
                   <br />
                   {r.reportsToday} {r.reportsToday === 1 ? 'report' : 'reports'} today · counts for {Math.round(r.weight * 100)}%
                 </>
@@ -1502,6 +1504,7 @@ function ReporterSheet({ r, onClose }: { r: AdminReporter; onClose: () => void }
         { label: 'Kind', value: REPORTER_KIND[r.kind] },
         { label: 'Area', value: words(r.regionCode) },
         { label: 'Phone', value: r.phone },
+        { label: 'Web login', value: r.authUserId ? 'Linked' : 'Not linked yet. Phone menu only.' },
         { label: 'Counts for', value: `${Math.round(r.weight * 100)}% (reliability ${Math.round(r.reliability * 100)}%)` },
         { label: 'Today', value: `${r.reportsToday} ${r.reportsToday === 1 ? 'report' : 'reports'}` },
       ]}
@@ -1531,9 +1534,11 @@ function AddReporterSheet({ onClose }: { onClose: () => void }) {
   const [note, setNote] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const save = useMutation({
-    mutationFn: () => api('/api/admin/reporters', { method: 'POST', body: JSON.stringify({ name: name.trim(), phone: phone.trim(), regionCode, kind, note: note.trim() }) }),
-    onSuccess: () => {
+    mutationFn: () =>
+      api<{ reporter: AdminReporter }>('/api/admin/reporters', { method: 'POST', body: JSON.stringify({ name: name.trim(), phone: phone.trim(), regionCode, kind, note: note.trim() }) }),
+    onSuccess: ({ reporter }) => {
       void qc.invalidateQueries({ queryKey: ['admin', 'reporters'] });
+      toast(reporter.authUserId ? `${reporter.name} added and linked to their web login.` : `${reporter.name} added. Not linked to a web login yet: phone menu only.`);
       onClose();
     },
     onError: (err) => setProblem(say(err, 'Could not add them. Nothing was changed.')),
@@ -1555,7 +1560,7 @@ function AddReporterSheet({ onClose }: { onClose: () => void }) {
         <FormField id="rep-name" label="Name">
           <input id="rep-name" className={inputCls} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
         </FormField>
-        <FormField id="rep-phone" label="Phone number">
+        <FormField id="rep-phone" label="Phone number" hint="If this number has a web login, they can report there too.">
           <input id="rep-phone" className={inputCls} inputMode="tel" value={phone} maxLength={20} onChange={(e) => setPhone(e.target.value)} />
         </FormField>
         <FormField id="rep-region" label="Region they report from">
@@ -1826,7 +1831,9 @@ function FlagSheet({ f, onClose }: { f: AdminFlag; onClose: () => void }) {
         {!closedAlready && (
           <>
             <SegmentedControl watch={to} role="radiogroup" aria-label="Where this flag stands">
-              {(['in_review', 'dismissed', 'confirmed'] as const).map((d) => (
+              {(['in_review', 'dismissed', 'confirmed'] as const)
+                .filter((d) => d !== 'in_review' || f.status !== 'in_review')
+                .map((d) => (
                 <button key={d} type="button" role="radio" aria-checked={to === d} aria-selected={to === d} className={pillItemCls(to === d)} onClick={() => setTo(d)}>
                   {d === 'in_review' ? 'Looking' : d === 'dismissed' ? 'Not a concern' : 'Confirmed'}
                 </button>

@@ -74,11 +74,7 @@ function Card({ item, canRate }: { item: AdviceItem; canRate: boolean }) {
   return (
     <article className="certificate p-4">
       <p className="text-subhead leading-relaxed text-[var(--label)]">{item.text}</p>
-      <details className="mt-2">
-        <summary className="flex min-h-11 cursor-pointer items-center text-subhead font-semibold text-[var(--tint)]">{t('web.advice.whyHead', 'Why you see this')}</summary>
-        <p className="text-subhead leading-relaxed text-[var(--label-secondary)]">{item.why}</p>
-      </details>
-      <p className="mt-1 text-footnote leading-relaxed text-[var(--label-secondary)]">
+      <p className="mt-2 text-footnote leading-relaxed text-[var(--label-secondary)]">
         {t('web.advice.source', 'Source:')}{' '}
         {link ? (
           <a href={link} target="_blank" rel="noopener noreferrer" className="font-semibold text-[var(--tint)] underline">
@@ -94,7 +90,11 @@ function Card({ item, canRate }: { item: AdviceItem; canRate: boolean }) {
         {' · '}
         {t('web.advice.readOn', 'read {date}', { date: shortDate(Date.parse(item.source.readOn) || 0, code) })}
       </p>
-      {canRate && <Rate item={item} />}
+      <details>
+        <summary className="flex min-h-11 cursor-pointer items-center text-subhead font-semibold text-[var(--tint)]">{t('web.advice.whyHead', 'Why you see this')}</summary>
+        <p className="text-subhead leading-relaxed text-[var(--label-secondary)]">{item.why}</p>
+        {canRate && <Rate item={item} />}
+      </details>
     </article>
   );
 }
@@ -105,7 +105,7 @@ function Card({ item, canRate }: { item: AdviceItem; canRate: boolean }) {
  */
 export function Advice({ path, queryKey, title, intro, limit = SHOWN }: { path: string; queryKey: readonly unknown[]; title: string; intro?: string; limit?: number }) {
   const { t, code } = useT();
-  const { signedIn } = useAccount();
+  const { account } = useAccount();
   const [all, setAll] = useState(false);
   const titleId = useId();
   const sep = path.includes('?') ? '&' : '?';
@@ -141,7 +141,7 @@ export function Advice({ path, queryKey, title, intro, limit = SHOWN }: { path: 
       ) : (
         <div className="flex flex-col gap-3">
           {shown.map((item) => (
-            <Card key={`${item.id}-${item.lotId ?? item.commodityCode ?? ''}`} item={item} canRate={signedIn} />
+            <Card key={`${item.id}-${item.lotId ?? item.commodityCode ?? ''}`} item={item} canRate={account !== null} />
           ))}
           {data.items.length > limit && (
             <button type="button" className={`${pillCls} self-start px-4`} aria-expanded={all} onClick={() => setAll((v) => !v)}>

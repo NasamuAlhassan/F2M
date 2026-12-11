@@ -1,7 +1,7 @@
-import { getFetch, recordFetch } from './sourceFetches';
+import { getFetch, markAttempt, recordFetch } from './sourceFetches';
 import { MOFA_DATASET, importMofaCsv, parseMofaCsv } from './priceImportMofa';
 import { importWfpCsv } from './priceFeeds';
-import { acquireLease, releaseLease } from './settings';
+import { acquireLease, getSetting, releaseLease, setSetting } from './settings';
 import { runInBackground } from '../background';
 
 /**
@@ -20,7 +20,7 @@ import { runInBackground } from '../background';
  * Ground rules, all enforced in `safeGet` and `runPriceFetch`:
  *   - https only, and only the hosts named below; a redirect to any other host is refused (same-host
  *     redirects, at most three, are followed);
- *   - 30 second limit for the whole request, bodies over 40 MB refused (counted while streaming);
+ *   - 10 second limit for a page, 40 for a data file, bodies over 40 MB refused (counted while streaming);
  *   - a generic User-Agent with no personal details;
  *   - at most one attempt per source per 20 hours (read from `source_fetches.last_run_at`; a failed attempt
  *     counts, so there is no retry loop), unless an admin forces it;
@@ -52,7 +52,14 @@ const HDX_PACKAGE = 'https://data.humdata.org/api/3/action/package_show?id=wfp-f
 const HDX_HOST = 'data.humdata.org';
 
 const USER_AGENT = 'F2M price fetch (+prototype)';
-const TIMEOUT_MS = 30_000;
+/** Pages and the HDX metadata are small (about 1 s each, seen live 2026-12-10). */
+const TIMEOUT_MS = 10_000;
+/**
+ * The data files are not: the MoFA CSV is about 1.2 MB from a slow host (24 s over one slow test line, 2026-12-10)
+ * and the WFP CSV about 5 MB. A page and a file together stay under the server function's 60-second limit
+ * (apps/server/vercel.json), with room for the sweep that started them.
+ */
+const FILE_TIMEOUT_MS = 40_000;
 const MAX_BYTES = 40 * 1024 * 1024;
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const MAX_HOPS = 3;
@@ -80,37 +87,83 @@ const hostIs = (host: string) => (h: string) => h === host;
  * file might be redirected to, is refused and shows up as an error rather than being followed.
  */
 const hdxFileHost = (h: string) => h === HDX_HOST || h.endsWith('.humdata.org');
+/**
+ * HDX answers a file download with a 302 to its own S3 bucket, `hdx-production-filestore`, with a short-lived
+ * signed address (seen live, 2026-12-10). That one bucket is followed; any other S3 bucket or host is refused.
+ */
+const HDX_BUCKET = 'hdx-production-filestore';
+export const hdxFilestore = (u: URL): boolean => {
+  const h = u.hostname.toLowerCase();
+  if (h === `${HDX_BUCKET}.s3.amazonaws.com` || /^hdx-production-filestore\.s3[.-][a-z0-9-]+\.amazonaws\.com$/.test(h)) return true;
+  return (h === 's3.amazonaws.com' || /^s3[.-][a-z0-9-]+\.amazonaws\.com$/.test(h)) && u.pathname.startsWith(`/${HDX_BUCKET}/`);
+};
 
 interface GetOptions {
   hosts: (hostname: string) => boolean;
+  /** A redirect to another host is followed only when this says yes to the address it points at. */
+  redirectTo?: (url: URL) => boolean;
   maxBytes?: number;
   accept?: string;
+  timeoutMs?: number;
+  /** What the last good download said about the file; the site answers 304 when it has not changed. */
+  validators?: Validators | null;
 }
+
+/** A file's ETag and Last-Modified, as the site sent them. */
+export interface Validators {
+  etag?: string | null;
+  lastModified?: string | null;
+}
+
+/** A guarded GET's answer: the body, or "not modified" when the validators still match. */
+export type GetResult = { notModified: true } | { notModified: false; body: string; validators: Validators };
+
+const isTimeout = (err: unknown) => {
+  const name = err instanceof Error || (typeof DOMException !== 'undefined' && err instanceof DOMException) ? (err as Error).name : '';
+  return name === 'TimeoutError' || name === 'AbortError';
+};
 
 /** One guarded GET. Returns the body as text; throws PriceFetchError for every refusal. */
 export async function safeGet(url: string, opts: GetOptions): Promise<string> {
+  const res = await guardedGet(url, { ...opts, validators: null });
+  return res.notModified ? '' : res.body;
+}
+
+/** The guarded GET itself, which can also ask "changed since?" (If-None-Match / If-Modified-Since). */
+export async function guardedGet(url: string, opts: GetOptions): Promise<GetResult> {
   const maxBytes = opts.maxBytes ?? MAX_BYTES;
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
+  const seconds = Math.round(timeoutMs / 1000);
+  const signal = AbortSignal.timeout(timeoutMs);
   let current: URL;
   try {
     current = new URL(url);
   } catch {
     throw new PriceFetchError('The address is not a web address');
   }
+  let redirected = false;
   for (let hop = 0; hop <= MAX_HOPS; hop += 1) {
     if (current.protocol !== 'https:') throw new PriceFetchError('Refused: only https addresses are fetched');
     if (current.username || current.password || (current.port && current.port !== '443')) throw new PriceFetchError('Refused: unusual address');
-    if (!opts.hosts(current.hostname.toLowerCase())) throw new PriceFetchError(`Refused: ${current.hostname} is not an allowed host`);
+    const allowed = opts.hosts(current.hostname.toLowerCase()) || (redirected && opts.redirectTo?.(current) === true);
+    if (!allowed) throw new PriceFetchError(`Refused: ${current.hostname} is not an allowed host`);
     let res: Response;
     try {
+      const headers: Record<string, string> = { 'User-Agent': USER_AGENT, Accept: opts.accept ?? '*/*' };
+      if (opts.validators?.etag) headers['If-None-Match'] = opts.validators.etag;
+      if (opts.validators?.lastModified) headers['If-Modified-Since'] = opts.validators.lastModified;
       res = await fetch(current.href, {
-        headers: { 'User-Agent': USER_AGENT, Accept: opts.accept ?? '*/*' },
+        headers,
         redirect: 'manual',
         signal,
       });
     } catch (err) {
-      const name = err instanceof Error ? err.name : '';
-      throw new PriceFetchError(name === 'TimeoutError' || name === 'AbortError' ? 'The site did not answer within 30 seconds' : 'The site could not be reached');
+      throw new PriceFetchError(isTimeout(err) ? `The site did not answer within ${seconds} seconds` : 'The site could not be reached');
+    }
+    if (res.status === 304) {
+      await res.body?.cancel().catch(() => undefined);
+      if (!opts.validators?.etag && !opts.validators?.lastModified) throw new PriceFetchError('The site answered 304 to a plain request');
+      return { notModified: true };
     }
     if (res.status >= 300 && res.status < 400) {
       const where = res.headers.get('location');
@@ -122,7 +175,9 @@ export async function safeGet(url: string, opts: GetOptions): Promise<string> {
       } catch {
         throw new PriceFetchError('The site redirected to an unreadable address');
       }
-      if (next.hostname.toLowerCase() !== current.hostname.toLowerCase()) throw new PriceFetchError(`Refused: redirected to another host (${next.hostname})`);
+      const otherHost = next.hostname.toLowerCase() !== current.hostname.toLowerCase();
+      if (otherHost && opts.redirectTo?.(next) !== true) throw new PriceFetchError(`Refused: redirected to another host (${next.hostname})`);
+      redirected = true;
       current = next;
       continue;
     }
@@ -139,7 +194,8 @@ export async function safeGet(url: string, opts: GetOptions): Promise<string> {
       await res.body?.cancel().catch(() => undefined);
       throw new PriceFetchError('Refused: the file is larger than 40 MB');
     }
-    if (!res.body) return '';
+    const validators: Validators = { etag: res.headers.get('etag'), lastModified: res.headers.get('last-modified') };
+    if (!res.body) return { notModified: false, body: '', validators };
     const reader = res.body.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
@@ -156,9 +212,10 @@ export async function safeGet(url: string, opts: GetOptions): Promise<string> {
       }
     } catch (err) {
       if (err instanceof PriceFetchError) throw err;
-      throw new PriceFetchError('The download was cut off');
+      // The clock covers the whole download, so a slow file runs out of time here, not at the first answer.
+      throw new PriceFetchError(isTimeout(err) ? `The download did not finish within ${seconds} seconds` : 'The download was cut off');
     }
-    return Buffer.concat(chunks).toString('utf8');
+    return { notModified: false, body: Buffer.concat(chunks).toString('utf8'), validators };
   }
   throw new PriceFetchError('Refused: too many redirects');
 }
@@ -213,7 +270,10 @@ function csvLinks(html: string, base: string): { ok: string[]; foreign: number }
 export interface FetchOutcome {
   source: string;
   status: 'ok' | 'error' | 'skipped';
-  /** Why nothing was fetched ('off', 'practice', 'recent', 'running') or what failed. */
+  /**
+   * Why nothing was fetched ('off', 'practice', 'recent', 'running', 'later': due, left for the next sweep),
+   * 'unchanged' on a good run that found the same file as last time, or what failed.
+   */
   reason?: string;
   rows?: number;
   dataDate?: string | null;
@@ -225,18 +285,52 @@ const fail = async (source: string, err: unknown, at: number): Promise<FetchOutc
   return { source, status: 'error', reason: message.slice(0, 300) };
 };
 
-/** Read the dataset page, pick the newest CSV, load it. Idempotent: a second run adds nothing. */
-export async function fetchMofa(at = Date.now()): Promise<FetchOutcome> {
+/**
+ * Which file the last good import came from, so an unchanged file is not downloaded again. MoFA keeps the
+ * file's address and the ETag / Last-Modified its server sent (a file replaced under the same name gets a new
+ * ETag, so it is loaded again); WFP keeps HDX's own record of the file (address, change time, checksum).
+ */
+const versionKey = (source: string) => `pricefetch.${source}.version`;
+type MofaVersion = { link: string } & Validators;
+
+async function lastVersion<T>(source: string): Promise<T | null> {
+  if ((await getFetch(source))?.lastOkAt == null) return null; // no good import to compare with
+  const raw = await getSetting(versionKey(source));
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** A good run that found the same file as last time: keep the last rows and data date, move the success time. */
+async function recordUnchanged(source: string, at: number): Promise<FetchOutcome> {
+  const prev = await getFetch(source);
+  await recordFetch(source, { ok: true, rows: prev?.lastRows ?? 0, dataDate: prev?.lastDataDate ?? null, at });
+  return { source, status: 'ok', reason: 'unchanged', rows: prev?.lastRows ?? 0, dataDate: prev?.lastDataDate ?? null };
+}
+
+/**
+ * Read the dataset page, pick the newest CSV, load it. Idempotent: a second run adds nothing, and asks the
+ * site "changed since?" for a file it already loaded, unless `force` (an admin) wants it loaded again.
+ */
+export async function fetchMofa(at = Date.now(), opts: { force?: boolean } = {}): Promise<FetchOutcome> {
   try {
     const page = await safeGet(MOFA_PAGE, { hosts: hostIs(MOFA_HOST), maxBytes: MAX_PAGE_BYTES, accept: 'text/html' });
     const { ok: links, foreign } = csvLinks(page, MOFA_PAGE);
     const link = pickNewestCsv(links);
     if (!link) throw new PriceFetchError(foreign > 0 ? 'The page lists a CSV only on another host; not fetched' : 'The page lists no CSV file');
-    const csv = await safeGet(link, { hosts: hostIs(MOFA_HOST), accept: 'text/csv,*/*' });
+    const last = opts.force ? null : await lastVersion<MofaVersion>(MOFA_DATASET);
+    const validators = last?.link === link && (last.etag || last.lastModified) ? { etag: last.etag, lastModified: last.lastModified } : null;
+    const got = await guardedGet(link, { hosts: hostIs(MOFA_HOST), accept: 'text/csv,*/*', timeoutMs: FILE_TIMEOUT_MS, validators });
+    if (got.notModified) return recordUnchanged(MOFA_DATASET, at);
+    const csv = got.body;
     // A file with nothing usable must not overwrite the last good date with an empty one.
     const probe = parseMofaCsv(csv);
     if (probe.rows.length === 0) throw new PriceFetchError('The file had no usable rows');
     const stats = await importMofaCsv(csv, { at }); // records the fetch itself
+    await setSetting(versionKey(MOFA_DATASET), JSON.stringify({ link, ...got.validators } satisfies MofaVersion));
     return { source: MOFA_DATASET, status: 'ok', rows: stats.kept, dataDate: stats.newest };
   } catch (err) {
     return fail(MOFA_DATASET, err instanceof PriceFetchError ? err : err instanceof Error && /MoFA/.test(err.message) ? err : new Error('The fetch failed'), at);
@@ -245,26 +339,35 @@ export async function fetchMofa(at = Date.now()): Promise<FetchOutcome> {
 
 // ── WFP on HDX ───────────────────────────────────────────────────────────────
 
+type HdxResource = { format?: string; url?: string; name?: string; last_modified?: string | null; hash?: string | null };
+
 /** Which resource of the HDX package is the Ghana food-price CSV (not a quality-check or HXL copy). */
-function pickWfpCsv(resources: Array<{ format?: string; url?: string; name?: string }>): string | null {
+function pickWfpCsv(resources: HdxResource[]): HdxResource | null {
   const csvs = resources.filter((r) => r.url && (/csv/i.test(r.format ?? '') || /\.csv(\?|$)/i.test(r.url)));
   const plain = csvs.filter((r) => !/(qc|quality|hxl)/i.test(`${r.name ?? ''} ${r.url}`));
   const named = (plain.length ? plain : csvs).find((r) => /food[\s_-]*prices/i.test(`${r.name ?? ''} ${r.url}`));
-  return (named ?? plain[0] ?? csvs[0])?.url ?? null;
+  return named ?? plain[0] ?? csvs[0] ?? null;
 }
 
-/** Ask HDX for the package, pick the CSV, import it through the WFP importer. */
-export async function fetchWfp(at = Date.now()): Promise<FetchOutcome> {
+/** Ask HDX for the package, pick the CSV, import it through the WFP importer (skipped when HDX says the file is unchanged). */
+export async function fetchWfp(at = Date.now(), opts: { force?: boolean } = {}): Promise<FetchOutcome> {
   const source = 'wfp-hdx';
   try {
     const meta = JSON.parse(await safeGet(HDX_PACKAGE, { hosts: hostIs(HDX_HOST), maxBytes: MAX_PAGE_BYTES, accept: 'application/json' })) as {
-      result?: { resources?: Array<{ format?: string; url?: string; name?: string }> };
+      result?: { resources?: HdxResource[] };
     };
-    const url = pickWfpCsv(meta.result?.resources ?? []);
+    const resource = pickWfpCsv(meta.result?.resources ?? []);
+    const url = resource?.url;
     if (!url) throw new PriceFetchError('HDX lists no Ghana food-price CSV');
-    const csv = await safeGet(url, { hosts: hdxFileHost, accept: 'text/csv,*/*' });
+    // HDX's own record of the file: its address, change time and checksum. Any change means download it again.
+    const version = JSON.stringify([url, resource.last_modified ?? '', resource.hash ?? '']);
+    if (!opts.force && (resource.last_modified || resource.hash) && JSON.stringify(await lastVersion<unknown>(source)) === version) {
+      return recordUnchanged(source, at);
+    }
+    const csv = await safeGet(url, { hosts: hdxFileHost, redirectTo: hdxFilestore, accept: 'text/csv,*/*', timeoutMs: FILE_TIMEOUT_MS });
     const res = await importWfpCsv(csv);
     await recordFetch(source, { ok: true, rows: res.imported, dataDate: res.newest, at });
+    await setSetting(versionKey(source), version);
     return { source, status: 'ok', rows: res.imported, dataDate: res.newest };
   } catch (err) {
     const known = err instanceof PriceFetchError || (err instanceof Error && /WFP/.test(err.message));
@@ -291,7 +394,10 @@ export async function runPriceFetch(source: PriceSource, opts: { force?: boolean
       lease = await acquireLease(`lease.pricefetch.${source}`, IN_FLIGHT_LEASE_MS);
       if (!lease) return { source, status: 'skipped', reason: 'running' };
     }
-    return source === 'mofa-srid' ? await fetchMofa(now) : await fetchWfp(now);
+    // Counted before any request goes out: a run the platform stops at its time limit never reaches the line
+    // that records its result, and must still wait its 20 hours instead of trying again every few minutes.
+    await markAttempt(source, now);
+    return source === 'mofa-srid' ? await fetchMofa(now, { force: opts.force }) : await fetchWfp(now, { force: opts.force });
   } catch (err) {
     return { source, status: 'error', reason: (err instanceof Error ? err.message : 'The fetch failed').slice(0, 300) };
   } finally {
@@ -299,10 +405,23 @@ export async function runPriceFetch(source: PriceSource, opts: { force?: boolean
   }
 }
 
-/** Every automatic source in turn, one after the other. Never throws. */
+/**
+ * The automatic sources in turn, but at most one that actually goes to the network per call: two slow downloads
+ * back to back would not fit one server function's 60 seconds. A source left out ('later') is due, and the next
+ * sweep takes it. Never throws.
+ */
 export async function scheduledPriceFetch(now = Date.now()): Promise<FetchOutcome[]> {
   const out: FetchOutcome[] = [];
-  for (const { source } of AUTO_PRICE_SOURCES) out.push(await runPriceFetch(source, { now }));
+  let fetched = false;
+  for (const { source } of AUTO_PRICE_SOURCES) {
+    if (fetched) {
+      out.push({ source, status: 'skipped', reason: 'later' });
+      continue;
+    }
+    const result = await runPriceFetch(source, { now });
+    out.push(result);
+    if (result.status !== 'skipped') fetched = true;
+  }
   return out;
 }
 

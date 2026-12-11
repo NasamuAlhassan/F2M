@@ -28,6 +28,7 @@ import { testBuyer } from '@ftm/core/testing';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { handleUssdRequest } from './index';
+import { endUssdSession } from './machine';
 
 const PHONE = '+233209998877';
 
@@ -50,6 +51,8 @@ async function dial(phone: string, inputs: string[]): Promise<string[]> {
     responses.push(await handleUssdRequest({ sessionId, phoneNumber: phone, text: history.join('*') }));
     if (responses[responses.length - 1]!.startsWith('END')) break;
   }
+  // Left mid-flow: hung up, as the practice phone's End key does, so the next dial starts afresh.
+  if (!responses[responses.length - 1]!.startsWith('END')) await endUssdSession(sessionId);
   return responses;
 }
 
@@ -73,8 +76,8 @@ describe('USSD flows (M2)', () => {
 
   it('shows the registered home menu on re-dial', async () => {
     const [first] = await dial(PHONE, []);
-    expect(first).toContain('Hello Ama Serwaa');
-    expect(first).toContain('1. Sell produce');
+    expect(first).toContain('Hello Ama\n');
+    expect(first).toContain('1. Sell\n');
   });
 
   it('lists a maize lot in olonka end to end', async () => {
@@ -116,12 +119,12 @@ describe('USSD flows (M2)', () => {
   it('re-renders with an error line on invalid input', async () => {
     const [, bad] = await dial(PHONE, ['9']); // 7 became the language menu (M30)
     expect(bad).toContain('Invalid choice');
-    expect(bad).toContain('1. Sell produce'); // same screen re-rendered
+    expect(bad).toContain('1. Sell\n'); // same screen re-rendered
   });
 
   it('lets an UNREGISTERED phone browse market prices (M10)', async () => {
     const [welcome, commodityList, prices] = await dial('+233559990001', ['3', '1']);
-    expect(welcome).toContain('3. Market prices'); // no registration gate on information
+    expect(welcome).toContain('3. Prices'); // no registration gate on information
     expect(commodityList).toContain('Prices for which crop?');
     // Only the seed's figures exist, so the screen says what they are.
     expect(prices).toContain('Sample Maize prices, not real:');
@@ -142,7 +145,7 @@ describe('USSD flows (M2)', () => {
 
   it('reaches market prices from the registered home menu (M10)', async () => {
     const [home, , prices] = await dial(PHONE, ['5', '2']);
-    expect(home).toContain('5. Market prices');
+    expect(home).toContain('5. Prices');
     expect(home).toContain('6. Help');
     expect(prices).toContain('Sample Tomato prices, not real:');
   });
@@ -217,9 +220,9 @@ describe('USSD flows (M2)', () => {
 
     // The farmer sees the grade, the money in two parts (Phase 3), and the reason — and agrees.
     const [, , gradeScreen] = await dial(PHONE, ['3', '1']);
-    expect(gradeScreen).toContain('Graded Grade C. GHS 660.00 paid now, GHS 1540.00 when the buyer receives it.');
+    expect(gradeScreen).toContain('Grade C. GHS 660.00 paid now, GHS 1540.00 when the buyer gets it.');
     expect(gradeScreen).toContain('Reason: some kernels still damp');
-    expect(gradeScreen).toContain('1. Agree with the grade');
+    expect(gradeScreen).toContain('1. Agree');
     const [, , , agreed] = await dial(PHONE, ['3', '1', '1']);
     expect(agreed).toContain('Your advance of GHS 660.00 is on its way to your MoMo');
 

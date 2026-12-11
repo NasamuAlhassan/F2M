@@ -13,7 +13,7 @@ import {
   type Unit,
 } from '@ftm/core';
 import type { IvrCtx, IvrNode, IvrResult } from '../machine';
-import { cropSay, farmerOf, flash, HINT_KEY, HINT_NUMBER, takeFlash, typedCount, typedPrice, unitSay } from './common';
+import { again, cropSay, farmerOf, flash, HINT_AGAIN, HINT_KEY, HINT_NUMBER, takeFlash, typedCount, typedPrice, unitSay } from './common';
 import { draftOf, publishListing, type ListingState } from './listing';
 
 /**
@@ -126,7 +126,7 @@ const cropAgain: IvrNode = {
   onDigits: (digits, ctx) => {
     if (digits === '1') return chooseCrop(ctx, st(ctx).lastCrop!);
     if (digits === '2') return { next: 'short_crop' };
-    return { next: 'short_crop_again' };
+    return again('short_crop_again');
   },
 };
 
@@ -146,7 +146,8 @@ const crop: IvrNode = {
       { key: 'voice.listing.pickCrop' },
       ...items.map((c, i) => ({ key: 'voice.common.option', params: { n: i + 1, label: t(ctx.locale, c.nameKey) } })),
       ...((page + 1) * CROP_PAGE < all.length ? [{ key: 'voice.listing.moreCrops' }] : []),
-      HINT_KEY,
+      // 0 goes back a page, or from the first page to the listing line's menu; a callback has nothing before it.
+      page > 0 || ctx.call.flow === 'line' ? HINT_KEY : HINT_AGAIN,
     ];
   },
   onDigits: async (digits, ctx) => {
@@ -157,11 +158,12 @@ const crop: IvrNode = {
       return { next: 'short_crop' };
     }
     if (digits === '0') {
+      if (page === 0 && ctx.call.flow === 'line') return { next: 'line_menu' };
       st(ctx).cropPage = Math.max(0, page - 1);
-      return { next: 'short_crop' };
+      return page > 0 ? { next: 'short_crop' } : again('short_crop');
     }
     const pick = all[page * CROP_PAGE + Number(digits) - 1];
-    if (!/^[1-3]$/.test(digits) || !pick) return { next: 'short_crop' };
+    if (!/^[1-3]$/.test(digits) || !pick) return again('short_crop');
     st(ctx).cropPage = 0;
     return chooseCrop(ctx, pick.code);
   },
@@ -179,7 +181,7 @@ const qty: IvrNode = {
     const n = typedCount(digits);
     if (n === null) {
       flash(ctx, 'voice.common.sorry');
-      return { next: 'short_qty' };
+      return again('short_qty');
     }
     draftOf(ctx).unitQty = n;
     return next(ctx);
@@ -212,7 +214,7 @@ const price: IvrNode = {
     const typed = typedPrice(digits);
     if (typed === undefined) {
       flash(ctx, 'voice.common.sorry');
-      return { next: 'short_price' };
+      return again('short_price');
     }
     draftOf(ctx).pricePerUnit = typed; // null = let buyers make offers
     if (typed !== null) {
@@ -238,7 +240,7 @@ const priceCheck: IvrNode = {
       delete draftOf(ctx).pricePerUnit;
       return { next: 'short_price' };
     }
-    return { next: 'short_price_check' };
+    return again('short_price_check');
   },
 };
 
@@ -258,7 +260,7 @@ const review: IvrNode = {
   onDigits: async (digits, ctx) => {
     if (digits === '2') return { next: 'short_change' };
     if (digits === '3') return { end: [{ key: 'voice.listing.cancelled' }], outcome: { result: 'cancelled' } };
-    if (digits !== '1') return { next: 'short_review' };
+    if (digits !== '1') return again('short_review');
     // What the short flow does not ask, said plainly in the saved listing.
     const d = draftOf(ctx);
     d.declaredBand = 'B'; // a neutral placeholder for matching; `qualityDeclared: false` is what screens show
@@ -297,7 +299,7 @@ const change: IvrNode = {
       case '4':
         return { next: 'short_unit' };
       default:
-        return { next: 'short_change' };
+        return again('short_change');
     }
   },
 };
@@ -318,7 +320,7 @@ const unit: IvrNode = {
   onDigits: (digits, ctx) => {
     const d = draftOf(ctx);
     const pick = /^[1-8]$/.test(digits) ? listUnits(getCommodityByCode(d.commodityCode!).id)[Number(digits) - 1] : undefined;
-    if (!pick) return { next: 'short_unit' };
+    if (!pick) return again('short_unit');
     if (pick.code !== d.unitCode) {
       // A different size of bag: the count and the price were for the old one.
       d.unitCode = pick.code;

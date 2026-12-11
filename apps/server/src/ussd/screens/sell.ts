@@ -9,10 +9,10 @@ import {
   registerLot,
   t,
   type GradeBand,
+  type I18nText,
 } from '@ftm/core';
 import type { UssdCtx, UssdScreen } from '../machine';
-import { DAY_MS, invalid, listLines, paginate, parseSelection } from './common';
-import { parseGhs } from './offers';
+import { DAY_MS, invalid, listLines, pageKeys, paginate, parseCount, parseGhsAmount, parseSelection } from './common';
 
 // '8' hands over to a voice call (Phase 2): F2M rings the farmer back and the
 // call asks, reads back and publishes the listing, at no cost to the farmer —
@@ -35,14 +35,12 @@ export const sellCommodity: UssdScreen = {
     ];
   },
   handleInput: async (input, ctx) => {
-    if (input === '0') return { next: 'home' };
     const page = (ctx.data.sellPage as number) ?? 0;
     const all = listCommodities();
     const { pageItems, hasMore, start } = paginate(all, page);
-    if (input === '9' && hasMore) {
-      ctx.data.sellPage = page + 1;
-      return { next: 'sell_commodity' };
-    }
+    const turn = pageKeys(input, ctx, 'sellPage', hasMore);
+    if (turn === 'leave') return { next: 'home' };
+    if (turn) return { next: 'sell_commodity' };
     if (input === '8' && page === 0) {
       if (!ctx.farmer) return invalid();
       await queueVoiceCall({ phone: ctx.farmer.phone, locale: ctx.farmer.locale, flow: 'listing' });
@@ -54,6 +52,18 @@ export const sellCommodity: UssdScreen = {
     return { next: 'sell_unit' };
   },
 };
+
+/**
+ * A listing cut off once the crop and unit are chosen is offered back on the next dial: eight
+ * answers can outlast a network's session timer for someone who types slowly
+ * (docs/research/ussd-sessions.md). Before that there is little to lose.
+ */
+function resumeListing(ctx: UssdCtx): I18nText | null {
+  if (!ctx.farmer || !ctx.data.sellCommodity || !ctx.data.sellUnit) return null;
+  const commodity = t(ctx.locale, `commodity.${String(ctx.data.sellCommodity)}`);
+  if (typeof ctx.data.sellQty !== 'number') return { key: 'ussd.resume.sellCrop', params: { commodity } };
+  return { key: 'ussd.resume.sell', params: { qty: ctx.data.sellQty, unit: t(ctx.locale, `unit.${String(ctx.data.sellUnit)}`), commodity } };
+}
 
 function sellUnits(ctx: UssdCtx) {
   const commodity = getCommodityByCode(String(ctx.data.sellCommodity));
@@ -84,12 +94,13 @@ export const sellUnit: UssdScreen = {
 
 export const sellQty: UssdScreen = {
   key: 'sell_qty',
+  resume: resumeListing,
   render: (ctx) => [
     { key: 'ussd.sell.qty', params: { unit: t(ctx.locale, `unit.${String(ctx.data.sellUnit)}`) } },
   ],
   handleInput: (input, ctx) => {
-    const qty = Number(input);
-    if (!Number.isFinite(qty) || qty <= 0 || qty > 100000) {
+    const qty = parseCount(input, { whole: false });
+    if (qty === null || qty <= 0 || qty > 100000) {
       return { error: { key: 'ussd.sell.qtyInvalid' } };
     }
     ctx.data.sellQty = qty;
@@ -99,6 +110,7 @@ export const sellQty: UssdScreen = {
 
 export const sellBand: UssdScreen = {
   key: 'sell_band',
+  resume: resumeListing,
   render: () => [
     { key: 'ussd.sell.band' },
     { key: 'ussd.sell.bandA' },
@@ -132,6 +144,7 @@ function readyChoices(ctx: UssdCtx) {
 
 export const sellReady: UssdScreen = {
   key: 'sell_ready',
+  resume: resumeListing,
   render: (ctx) => [
     { key: 'ussd.sell.ready' },
     ...readyChoices(ctx).map((c, i) => ({
@@ -151,6 +164,7 @@ export const sellReady: UssdScreen = {
 /** The farmer's own asking price per unit (Phase 1) — or 0 to let buyers make offers. */
 export const sellPrice: UssdScreen = {
   key: 'sell_price',
+  resume: resumeListing,
   render: async (ctx) => {
     const lines: Array<{ key: string; params?: Record<string, string | number> }> = [
       { key: 'ussd.sell.price', params: { unit: t(ctx.locale, `unit.${String(ctx.data.sellUnit)}`) } },
@@ -161,13 +175,9 @@ export const sellPrice: UssdScreen = {
     return lines;
   },
   handleInput: (input, ctx) => {
-    if (input.trim() === '0') {
-      ctx.data.sellPrice = null;
-      return { next: 'sell_confirm' };
-    }
-    const pesewas = parseGhs(input);
+    const pesewas = parseGhsAmount(input);
     if (pesewas === null) return { error: { key: 'ussd.offer.priceInvalid' } };
-    ctx.data.sellPrice = pesewas;
+    ctx.data.sellPrice = pesewas === 0 ? null : pesewas; // 0 (or "00"): let buyers make offers
     return { next: 'sell_confirm' };
   },
 };
@@ -190,6 +200,7 @@ function sellGuidance(ctx: UssdCtx, price: number | null) {
 
 export const sellConfirm: UssdScreen = {
   key: 'sell_confirm',
+  resume: resumeListing,
   render: async (ctx) => [
     // A price well off the market is flagged before the farmer presses 1 (D-053).
     ...await (async () => {

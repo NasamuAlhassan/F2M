@@ -89,10 +89,13 @@ export async function priceRoutes(app: FastifyInstance): Promise<void> {
         unitCode: z.string().min(1).max(40),
         price: z.number().int().positive(),
         observedAt: z.number().int().positive().optional(),
+        // The language for `message`; `reasonKey` is there for a screen that words it itself.
+        locale: z.string().max(10).default('en'),
       })
       .parse(req.body ?? {});
-    const outcome = await submitReport(req.reporter, body);
-    return reply.code(201).send({ status: outcome.status, reasonKey: outcome.reasonKey, message: translate('en', outcome.reasonKey) });
+    const { locale, ...report } = body;
+    const outcome = await submitReport(req.reporter, report);
+    return reply.code(201).send({ status: outcome.status, reasonKey: outcome.reasonKey, message: translate(locale, outcome.reasonKey) });
   });
 
   // DEPRECATED: use /prices/board, which counts independent reporters and says when there is not enough data.

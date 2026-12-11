@@ -7,6 +7,7 @@ import { useT, type Translate } from '../lib/i18n';
 import { deadline, useNowClock } from '../lib/time';
 import { cropAccent, CropMark } from './engrave';
 import { FeeNote } from './FeeNote';
+import { parseCedis } from './LotBidForm';
 import { ConfirmSheet, SheetFrame, SuccessSheet, SummaryRows } from './Sheets';
 import {
   affixInputCls,
@@ -534,7 +535,7 @@ function CounterSheet({
   const [units, setUnits] = useState(String(current.units));
   const [errors, setErrors] = useState<{ price?: string; units?: string }>({});
 
-  const pesewas = Math.round(Number(price.replace(/,/g, '')) * 100);
+  const pesewas = parseCedis(price) ?? 0;
   // The units field is optional: left empty, the quantity stays as it is.
   const unitCount = units.trim() === '' ? current.units : Number(units);
   const valid = Number.isFinite(pesewas) && pesewas > 0 && Number.isInteger(unitCount) && unitCount > 0;

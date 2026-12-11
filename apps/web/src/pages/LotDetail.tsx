@@ -79,7 +79,7 @@ function PriceCard({ lot, onBid }: { lot: MarketLot; onBid: () => void }) {
                 <span className="ml-1.5 text-subhead text-[var(--label-secondary)]">{t('web.market.perUnit', 'per {unit}', { unit })}</span>
               </>
             ) : (
-              <span className="text-title3 text-[var(--label)]">{t('web.market.noPriceYet', 'No price set')}</span>
+              <span className="text-title3 text-[var(--label)]">{t('web.market.noPriceOffer', 'No price yet. Make an offer.')}</span>
             )}
           </p>
           {lot.fairPrice && lot.pricePerUnit !== null && lot.priceSource !== 'market' && <FairPrice />}

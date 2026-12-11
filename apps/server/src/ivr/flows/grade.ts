@@ -12,6 +12,7 @@ import {
   type I18nText,
 } from '@ftm/core';
 import type { IvrCtx, IvrFlow, IvrResult } from '../machine';
+import { again } from './common';
 
 async function gradeGuard(ctx: IvrCtx): Promise<I18nText[] | null> {
   const contract = ctx.call.contractId ? await getContract(ctx.call.contractId) : null;
@@ -60,7 +61,7 @@ async function gradeDigits(digits: string, ctx: IvrCtx): Promise<IvrResult> {
     await disputeGrading(contractId, farmer.id);
     return { end: [{ key: 'voice.grade.disputed' }], outcome: { result: 'disputed' } };
   }
-  return { next: 'grade_main' };
+  return again('grade_main');
 }
 
 export const gradeFlow: IvrFlow = {

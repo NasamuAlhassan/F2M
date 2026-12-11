@@ -25,7 +25,7 @@ import {
   Skeleton, LoadGate } from '../components/ui';
 import { pillItemCls, SegmentedControl } from '../components/SlidingPill';
 import { LangSwitch } from '../components/LangSwitch';
-import { AuthError, HOME_FOR, isAdminNext, isInspectorNext, safeNext, signIn, signOut, signUp, useAccount, type AccountView } from '../lib/session';
+import { AuthError, HOME_FOR, isAdminNext, isInspectorNext, isReporterNext, safeNext, signIn, signOut, signUp, useAccount, type AccountView } from '../lib/session';
 import { useMoneyLine, usePublicConfig } from '../components/publicConfig';
 import { useT, type Translate } from '../lib/i18n';
 import { phoneProblem } from '../lib/phone';
@@ -547,6 +547,7 @@ function ProfileForm() {
                 name="name"
                 autoComplete="name"
                 autoCapitalize="words"
+                maxLength={80}
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
@@ -565,6 +566,7 @@ function ProfileForm() {
                   name="organization"
                   autoComplete="organization"
                   autoCapitalize="words"
+                  maxLength={120}
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
                 />
@@ -602,6 +604,7 @@ function ProfileForm() {
               <FormField id="profile-district" label={t('web.login.districtLabel', 'District or community')} optional={t('web.common.optional', 'Optional')}>
                 <input
                   id="profile-district"
+                  maxLength={80}
                   className={fieldCls}
                   type="text"
                   name="district"
@@ -790,6 +793,7 @@ export function LoginPage() {
   // A reviewer signs in with no buyer/farmer/driver profile: send them on, not to "One more step".
   if (signedIn && isAdminNext(params.get('next'))) return <Navigate to="/admin" replace />;
   if (signedIn && isInspectorNext(params.get('next'))) return <Navigate to={params.get('next')!} replace />;
+  if (signedIn && isReporterNext(params.get('next'))) return <Navigate to="/report-price" replace />;
   if (signedIn) return <FinishSignUp />;
   return (
     <Frame

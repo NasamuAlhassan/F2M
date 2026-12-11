@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '../db/client';
 import { priceObservations, sourceFetches } from '../db/schema';
 import { getFetch } from './sourceFetches';
+import { deleteSetting } from './settings';
 import {
   MIN_GAP_MS,
   fetchMofa,
@@ -56,7 +57,7 @@ const WFP_CSV = [
 
 const hdxPackage = (resources: unknown[]) => JSON.stringify({ success: true, result: { resources } });
 
-type Answer = (() => Response) | Error;
+type Answer = ((init?: RequestInit) => Response) | Error;
 let answers: Record<string, Answer>;
 let calls: Array<{ url: string; init?: RequestInit }>;
 
@@ -74,7 +75,7 @@ beforeEach(async () => {
     const answer = answers[url];
     if (!answer) return text('not found', 404);
     if (answer instanceof Error) throw answer;
-    return answer();
+    return answer(init);
   });
   await db.delete(sourceFetches);
   await db.delete(priceObservations).where(eq(priceObservations.dataset, 'mofa-srid'));
@@ -118,12 +119,41 @@ describe('MoFA fetch', () => {
 
   it('is idempotent: a second run adds nothing', async () => {
     mofaAnswers();
+    // Like the real server (2026-12-10): an ETag and Last-Modified, and 304 to a matching "changed since?".
+    const fileHeaders = { etag: '"690d8c85-12fd9f"', 'last-modified': 'Fri, 07 Nov 2025 06:07:01 GMT' };
+    answers[NEW_LINK] = (init) => {
+      const h = (init?.headers ?? {}) as Record<string, string>;
+      return h['If-None-Match'] === fileHeaders.etag ? new Response(null, { status: 304 }) : new Response(MOFA_CSV, { headers: fileHeaders });
+    };
     const first = await fetchMofa();
     const count = await stored('mofa-srid');
     expect(count).toBeGreaterThan(0);
+    calls = [];
     const second = await fetchMofa();
-    expect(second.rows).toBe(first.rows);
+    expect(second).toMatchObject({ status: 'ok', reason: 'unchanged', dataDate: first.dataDate });
+    expect(calls.map((c) => c.url)).toEqual([MOFA_PAGE_URL, NEW_LINK]); // asked "changed since?"; the site said no
+    expect((calls[1]!.init!.headers as Record<string, string>)['If-Modified-Since']).toBe(fileHeaders['last-modified']);
     expect(await stored('mofa-srid')).toBe(count);
+    calls = [];
+    const forced = await fetchMofa(Date.now(), { force: true }); // an admin can still make it load again
+    expect(calls.map((c) => c.url)).toEqual([MOFA_PAGE_URL, NEW_LINK]);
+    expect((calls[1]!.init!.headers as Record<string, string>)['If-None-Match']).toBeUndefined();
+    expect(forced.rows).toBe(first.rows);
+    expect(await stored('mofa-srid')).toBe(count);
+  });
+
+  it('a slow download runs out of time with a message that says so', async () => {
+    answers[MOFA_PAGE_URL] = text(PAGE(NEW_LINK));
+    answers[NEW_LINK] = () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.error(new DOMException('The operation timed out.', 'TimeoutError'));
+          },
+        }),
+      );
+    const out = await fetchMofa();
+    expect(out.reason).toMatch(/did not finish within 40 seconds/);
   });
 
   it('refuses a CSV link on another host and records why', async () => {
@@ -196,8 +226,8 @@ describe('MoFA fetch', () => {
     answers[MOFA_PAGE_URL] = new TypeError('fetch failed');
     expect((await fetchMofa()).reason).toMatch(/could not be reached/);
     answers[MOFA_PAGE_URL] = new DOMException('timed out', 'TimeoutError');
-    expect((await fetchMofa()).reason).toMatch(/30 seconds/);
-    expect((await getFetch('mofa-srid'))!.lastError).toMatch(/30 seconds/);
+    expect((await fetchMofa()).reason).toMatch(/10 seconds/);
+    expect((await getFetch('mofa-srid'))!.lastError).toMatch(/10 seconds/);
   });
 
   it('a file with nothing usable does not wipe the last good date', async () => {
@@ -267,6 +297,29 @@ describe('WFP fetch', () => {
     expect(calls.map((c) => c.url).some((u) => u.includes('amazonaws'))).toBe(false);
   });
 
+  it("follows HDX's redirect to its own S3 file store, and no other bucket", async () => {
+    // What HDX really answers (seen live 2026-12-10): a 302 to a signed address in hdx-production-filestore.
+    const s3 = 'https://s3.us-east-1.amazonaws.com/hdx-production-filestore/resources/def/wfp_food_prices_gha.csv?AWSAccessKeyId=X&Signature=Y&Expires=1';
+    answers[HDX_PACKAGE_URL] = text(hdxPackage([{ name: 'wfp_food_prices_gha.csv', format: 'CSV', url: WFP_URL, last_modified: '2026-10-25T21:35:09', hash: 'abc' }]));
+    answers[WFP_URL] = redirect(s3, 302);
+    answers[s3] = text(WFP_CSV);
+    expect(await fetchWfp()).toMatchObject({ status: 'ok', dataDate: '2023-07-15' });
+    expect(calls.map((c) => c.url)).toEqual([HDX_PACKAGE_URL, WFP_URL, s3]);
+
+    // HDX says the file is the same: no download at all.
+    calls = [];
+    expect(await fetchWfp()).toMatchObject({ status: 'ok', reason: 'unchanged', dataDate: '2023-07-15' });
+    expect(calls.map((c) => c.url)).toEqual([HDX_PACKAGE_URL]);
+
+    // A redirect to another bucket on the same S3 host is refused.
+    await db.delete(sourceFetches);
+    const other = 'https://s3.us-east-1.amazonaws.com/someone-else/wfp.csv';
+    answers[WFP_URL] = redirect(other, 302);
+    answers[other] = text(WFP_CSV);
+    expect((await fetchWfp(Date.now(), { force: true })).reason).toMatch(/redirected to another host/);
+    expect(calls.map((c) => c.url)).not.toContain(other);
+  });
+
   it('accepts a humdata.org subdomain for the file, records an HDX refusal, and rejects non-JSON', async () => {
     const sub = 'https://centre.humdata.org/files/wfp_food_prices_gha.csv';
     answers[HDX_PACKAGE_URL] = text(hdxPackage([{ name: 'wfp_food_prices_gha.csv', format: 'CSV', url: sub }]));
@@ -332,12 +385,30 @@ describe('gates', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('the schedule runs both automatic sources and never touches the World Bank', async () => {
+  it('a run the platform stops half way still counts as an attempt, so it waits its 20 hours', async () => {
+    const t0 = Date.UTC(2026, 11, 10, 6);
+    vi.stubGlobal('fetch', (input: string | URL) => {
+      calls.push({ url: String(input) });
+      return new Promise<Response>(() => {}); // the site never answers; the platform will stop the function
+    });
+    void runPriceFetch('mofa-srid', { now: t0 });
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(await getFetch('mofa-srid')).toMatchObject({ lastRunAt: t0, lastOkAt: null });
+    calls = [];
+    expect(await runPriceFetch('mofa-srid', { now: t0 + 15 * 60_000 })).toMatchObject({ status: 'skipped', reason: 'recent' });
+    expect(calls).toHaveLength(0);
+    await deleteSetting('lease.pricefetch.mofa-srid'); // the stopped run's claim would otherwise outlive this test
+  });
+
+  it('the schedule fetches one source per sweep, takes the other next time, and never touches the World Bank', async () => {
     mofaAnswers();
     answers[HDX_PACKAGE_URL] = text(hdxPackage([{ name: 'wfp_food_prices_gha.csv', format: 'CSV', url: WFP_URL }]));
     answers[WFP_URL] = text(WFP_CSV);
-    const out = await scheduledPriceFetch(Date.UTC(2026, 11, 9));
-    expect(out.map((o) => [o.source, o.status])).toEqual([['mofa-srid', 'ok'], ['wfp-hdx', 'ok']]);
+    const t0 = Date.UTC(2026, 11, 9);
+    const first = await scheduledPriceFetch(t0);
+    expect(first.map((o) => [o.source, o.status, o.reason])).toEqual([['mofa-srid', 'ok', undefined], ['wfp-hdx', 'skipped', 'later']]);
+    const second = await scheduledPriceFetch(t0 + 5 * 60_000);
+    expect(second.map((o) => [o.source, o.status])).toEqual([['mofa-srid', 'skipped'], ['wfp-hdx', 'ok']]);
     expect(await getFetch('worldbank')).toBeUndefined();
     expect(calls.every((c) => /^https:\/\/(srid\.mofa\.gov\.gh|data\.humdata\.org)\//.test(c.url))).toBe(true);
   });

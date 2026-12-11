@@ -966,12 +966,26 @@ export function ContractDetailPage() {
           <ListValueRow
             label={t('web.contract.fitLabel', 'How well it fits your order')}
             value={
-              // A percentage in the reader's locale; the raw score stays in the tooltip.
-              <span className="serial font-normal" title={match.score.toFixed(2)}>
-                {new Intl.NumberFormat(intlLocale(code), { style: 'percent', maximumFractionDigits: 0 }).format(
-                  Math.min(1, Math.max(0, match.score)),
-                )}
-              </span>
+              // The server's word when it gives one, the same as on the order page; else a percentage.
+              match.fit === 'exact' ? (
+                t('web.demand.fitExact', 'Exact match')
+              ) : match.fit === 'partial' ? (
+                <>
+                  {t('web.demand.fitPartial', 'Partial match')}
+                  {/* What the lot did not meet, in the server's own sentences. */}
+                  {(match.gaps ?? []).map((g, i) => (
+                    <span key={`${g.kind}-${i}`} className="mt-0.5 block text-footnote">
+                      {g.sentence}
+                    </span>
+                  ))}
+                </>
+              ) : (
+                <span className="serial font-normal" title={match.score.toFixed(2)}>
+                  {new Intl.NumberFormat(intlLocale(code), { style: 'percent', maximumFractionDigits: 0 }).format(
+                    Math.min(1, Math.max(0, match.score)),
+                  )}
+                </span>
+              )
             }
           />
         </ListSection>
@@ -1119,7 +1133,8 @@ export function ContractDetailPage() {
             contractId={contract.id}
             contractState={contract.state}
             farmerSuggested={(() => {
-              const suggest = [...data.trace].reverse().find((e) => e.type === 'TRANSPORT_SUGGESTED');
+              // A lot can be sold in parts: a request the farmer made on another buyer's order is not this one's.
+              const suggest = [...data.trace].reverse().find((e) => e.type === 'TRANSPORT_SUGGESTED' && (e.payload?.contractId ?? contract.id) === contract.id);
               const request = [...data.trace].reverse().find((e) => e.type === 'TRANSPORT_REQUESTED');
               return !!suggest && (!request || suggest.seq > request.seq);
             })()}
@@ -1611,19 +1626,12 @@ function TransportSection({
           {farmerSuggested && (
             <Notice tone="orange" className="mb-4" icon={<span aria-hidden="true" className="ember mt-1.5 inline-block h-2 w-2 rounded-full bg-[var(--orange)]" />}>
               <p className="font-semibold">
-                {t(
-                  'web.contract.farmerAsked',
-                  '{name} has asked for a driver. To agree, request one below. The fee comes from your account and is held until delivery.',
-                  { name: farmerName },
-                )}
+                {t('web.contract.farmerAskedShort', '{name} has asked for a driver. To agree, request one below. You pay the fee.', { name: farmerName })}
               </p>
             </Notice>
           )}
           <p className="text-subhead leading-relaxed text-[var(--label-secondary)]">
-            {t(
-              'web.contract.quotesExplain',
-              'Prices for every vehicle that can carry this load. When a driver accepts, the fee is held. They are paid when you confirm delivery.',
-            )}
+            {t('web.contract.quotesShort', 'The fee is held when a driver accepts, and paid when you confirm delivery.')}
           </p>
           <button
             type="button"
@@ -1691,10 +1699,7 @@ function TransportSection({
                 </ul>
               )}
               <p className="border-t border-[var(--separator)] py-3 text-footnote text-[var(--label-secondary)]">
-                {t(
-                  'web.contract.hireExplain',
-                  'Hiring offers the job to that driver first, at their vehicle’s price. If they say no, we offer it to the nearest driver.',
-                )}
+                {t('web.contract.hireShort', 'They get the job first. If they say no, the nearest driver is asked.')}
               </p>
             </div>
           )}

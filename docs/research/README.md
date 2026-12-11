@@ -8,6 +8,7 @@
 | [value-chain-and-competitors.md](value-chain-and-competitors.md) | Who does what, evidenced problems, Farmerline, Esoko, Kudu, Twiga, AgroCenta |
 | [channels-and-field-study.md](channels-and-field-study.md) | USSD, keypad voice, conversational voice, human help; field study plan |
 | [telecom-and-regulation.md](telecom-and-regulation.md) | Numbers, short codes, data protection, electronic records, questions for operators |
+| [ussd-sessions.md](ussd-sessions.md) | How long a USSD session lasts, how Africa's Talking reports its end, and picking up a cut-off listing |
 | [language-technology.md](language-technology.md) | What each language can do today, and the licences |
 | [data-sources.md](data-sources.md) | Prices, weather, grades, markets, transport |
 

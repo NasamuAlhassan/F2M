@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import { contracts, offers, voiceCalls, type VoiceCall } from '../db/schema';
@@ -20,29 +20,34 @@ export interface QueueVoiceCallInput {
 
 /** Queue an outbound IVR call. Deduped: one active call per (phone, flow, contract or offer). */
 export async function queueVoiceCall(input: QueueVoiceCallInput): Promise<VoiceCall> {
-  const existing = (await db
-      .select()
-      .from(voiceCalls)
-      .where(
-        and(
-          eq(voiceCalls.phone, input.phone),
-          eq(voiceCalls.flow, input.flow),
-          inArray(voiceCalls.status, [...ACTIVE_STATUSES]),
-        ),
-      ))
-    .find((c) => c.contractId === (input.contractId ?? null) && c.offerId === (input.offerId ?? null));
-  if (existing) return existing;
+  // One at a time per phone and flow (a lock held to the end of the transaction): two taps on
+  // "call the farmer" landing together must see each other, or she is rung twice.
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`voice-call:${input.phone}:${input.flow}`}))`);
+    const existing = (await tx
+        .select()
+        .from(voiceCalls)
+        .where(
+          and(
+            eq(voiceCalls.phone, input.phone),
+            eq(voiceCalls.flow, input.flow),
+            inArray(voiceCalls.status, [...ACTIVE_STATUSES]),
+          ),
+        ))
+      .find((c) => c.contractId === (input.contractId ?? null) && c.offerId === (input.offerId ?? null));
+    if (existing) return existing;
 
-  return (await db
-        .insert(voiceCalls)
-        .values({
-          phone: input.phone,
-          locale: input.locale,
-          flow: input.flow,
-          contractId: input.contractId ?? null,
-          offerId: input.offerId ?? null,
-        })
-        .returning())[0]!;
+    return (await tx
+          .insert(voiceCalls)
+          .values({
+            phone: input.phone,
+            locale: input.locale,
+            flow: input.flow,
+            contractId: input.contractId ?? null,
+            offerId: input.offerId ?? null,
+          })
+          .returning())[0]!;
+  });
 }
 
 export async function getVoiceCall(id: string): Promise<VoiceCall | undefined> {
@@ -239,13 +244,24 @@ export async function setCallState(callId: string, state: Record<string, unknown
   (await db.update(voiceCalls).set({ state: JSON.stringify(state), updatedAt: Date.now() }).where(eq(voiceCalls.id, callId)));
 }
 
-/** Terminal call outcome + a VOICE_CALL trace event on the lot it was about. */
-export async function finishVoiceCall(callId: string, status: 'completed' | 'no_answer' | 'failed', outcome?: Record<string, unknown>): Promise<void> {
+/**
+ * Terminal call outcome + a VOICE_CALL trace event on the lot it was about. Once: a call already
+ * finished keeps its outcome. `from`: finish it only if it is still in the state the caller saw.
+ */
+export async function finishVoiceCall(
+  callId: string,
+  status: 'completed' | 'no_answer' | 'failed',
+  outcome?: Record<string, unknown>,
+  from?: VoiceCall['status'],
+): Promise<void> {
   const call = await getVoiceCall(callId);
   if (!call) return;
-  (await db.update(voiceCalls)
-        .set({ status, outcome: outcome ? JSON.stringify(outcome) : call.outcome, updatedAt: Date.now() })
-        .where(eq(voiceCalls.id, callId)));
+  const finished = await db
+    .update(voiceCalls)
+    .set({ status, outcome: outcome ? JSON.stringify(outcome) : call.outcome, updatedAt: Date.now() })
+    .where(and(eq(voiceCalls.id, callId), inArray(voiceCalls.status, from ? [from] : [...ACTIVE_STATUSES])))
+    .returning({ id: voiceCalls.id });
+  if (finished.length === 0) return;
   // The call belongs to a contract's lot, or (Phase 1 bid calls, which ring
   // before any contract exists) to the lot the offer is about.
   const lotId = call.contractId
@@ -285,9 +301,11 @@ export async function expireStaleVoiceCalls(now = Date.now()): Promise<number> {
     } else if (call.attempts < MAX_CALL_ATTEMPTS) {
       (await db.update(voiceCalls)
                 .set({ status: 'pending', currentNode: null, sessionRef: null, updatedAt: now })
-                .where(eq(voiceCalls.id, call.id)));
+                // Only while it is still ringing: a farmer who picked up since the list was read is
+                // on the line, and must not be dialled again.
+                .where(and(eq(voiceCalls.id, call.id), eq(voiceCalls.status, 'placing'))));
     } else {
-      await finishVoiceCall(call.id, 'no_answer');
+      await finishVoiceCall(call.id, 'no_answer', undefined, 'placing'); // not if she has just picked up
     }
   }
   return stale.length;

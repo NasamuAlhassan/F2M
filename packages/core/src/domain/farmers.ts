@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
-import { farmers, type Farmer } from '../db/schema';
+import { buyers, drivers, farmers, type Farmer } from '../db/schema';
 import { AVAILABLE_LOCALES } from '../i18n';
 import { DomainError, notFound } from './errors';
 import { queueSms } from './notifications';
@@ -81,6 +81,14 @@ export async function registerFarmer(input: RegisterFarmerInput): Promise<Farmer
   if (input.locale !== undefined) assertLocale(input.locale);
   const existing = await getFarmerByPhone(phone);
   if (existing) throw new DomainError('This phone number is already registered', 'FARMER_EXISTS', 409);
+  // One role per phone (D-021), as on the web and the voice line: a buyer who signed up on the
+  // web, or a driver, cannot dial the short code and become a farmer on the same number too.
+  const heldAs = (await db.select({ id: drivers.id }).from(drivers).where(eq(drivers.phone, phone)))[0]
+    ? 'driver'
+    : (await db.select({ id: buyers.id }).from(buyers).where(eq(buyers.phone, phone)))[0]
+      ? 'buyer'
+      : null;
+  if (heldAs) throw new DomainError(`This phone number is already registered as a ${heldAs}`, 'ROLE_TAKEN', 409);
   const farmer = (await db
         .insert(farmers)
         .values({

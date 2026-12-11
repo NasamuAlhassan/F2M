@@ -1,4 +1,4 @@
-import { registerBuyer, registerFarmer } from '@ftm/core';
+import { registerAccount, registerBuyer, registerFarmer } from '@ftm/core';
 import { testBuyerToken, testLoginToken, testToken } from '@ftm/core/testing';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -124,6 +124,25 @@ describe('API spine (M1)', () => {
     expect(asBuyer.json().error.code).toBe('ROLE_TAKEN');
   });
 
+  it('two taps on "create account" make one account, and the second is told so rather than a server error', async () => {
+    const ussdFarmer = await registerFarmer({ phone: '0201117778', name: 'Esi Twice', regionCode: 'VOLTA' });
+    const login = testLoginToken('auth-double-tap', '0201117778');
+    const tap = () =>
+      app.inject({ method: 'POST', url: '/api/account/register', headers: bearer(login), payload: { role: 'farmer', name: 'Esi Twice', regionCode: 'VOLTA' } });
+    const both = await Promise.all([tap(), tap()]);
+    expect(both.map((r) => r.statusCode).sort()).toEqual([201, 409]);
+    expect(both.find((r) => r.statusCode === 409)!.json().error.code).toBe('ACCOUNT_EXISTS');
+    expect((await app.inject({ method: 'GET', url: '/api/account/me', headers: bearer(login) })).json().account.id).toBe(ussdFarmer.id);
+
+    // The same two taps landing together on the server, each past its checks before the other saves.
+    await registerFarmer({ phone: '0201117779', name: 'Kofi Twice', regionCode: 'VOLTA' });
+    const input = { authUserId: 'auth-double-tap-2', phone: '0201117779', role: 'farmer' as const, name: 'Kofi Twice', regionCode: 'VOLTA' };
+    const settled = await Promise.allSettled([registerAccount(input), registerAccount(input)]);
+    expect(settled.filter((s) => s.status === 'fulfilled')).toHaveLength(1);
+    const refused = settled.find((s) => s.status === 'rejected') as PromiseRejectedResult;
+    expect(refused.reason).toMatchObject({ code: 'ACCOUNT_EXISTS', status: 409 });
+  });
+
   it('refuses a valid login of the wrong role, and the anonymous create routes are gone', async () => {
     expect((await app.inject({ method: 'GET', url: '/api/demands', headers: bearer(farmerToken) })).statusCode).toBe(401);
     expect((await app.inject({ method: 'POST', url: '/api/farmers', payload: {} })).statusCode).toBe(404);
@@ -241,6 +260,25 @@ describe('API spine (M1)', () => {
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().error.code).toBe('WINDOW_TOO_FAR');
+  });
+
+  it('measures a request window from its first day, as the request form does', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const post = (windowStart: number, windowEnd: number) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/demands',
+        payload: { commodityCode: 'TOMATO', quantityKg: 100, minBand: 'B', basePricePerKg: 300, windowStart, windowEnd, regionCode: 'ASHANTI' },
+        headers: bearer(token),
+      });
+    // The form's longest tomato window from tomorrow: two whole days, the last ending at 23:59:59.
+    const tomorrow = (Math.floor(Date.now() / DAY) + 1) * DAY;
+    const ok = await post(tomorrow, tomorrow + DAY + 86_399_000);
+    expect(ok.statusCode).toBe(201);
+    await app.inject({ method: 'POST', url: `/api/demands/${ok.json().demand.id}/withdraw`, headers: bearer(token) });
+    // Still no booking tomato for next month, and no window stretched back into the past.
+    expect((await post(Date.now() + 30 * DAY, Date.now() + 31 * DAY)).json().error.code).toBe('WINDOW_TOO_FAR');
+    expect((await post(Date.now() - 30 * DAY, Date.now() + DAY)).json().error.code).toBe('WINDOW_TOO_FAR');
   });
 });
 

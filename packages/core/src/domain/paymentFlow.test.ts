@@ -1,7 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../db/client';
-import { buyers, demands, lots } from '../db/schema';
+import { buyerNotifications, buyers, demands, lots, notifications } from '../db/schema';
 import { getCommodityByCode } from './registries';
 import { MockPaymentProvider, setPaymentProvider } from '../providers/payment/index';
 import { transitionContract } from '../state/contractMachine';
@@ -10,9 +10,10 @@ import { createDemand } from './demands';
 import { registerFarmer } from './farmers';
 import { ACCOUNTS, accountBalance, allJournalsBalanced, contractEscrowBalance } from './ledger';
 import { getLot, registerLot } from './lots';
-import { pollPaymentsOnce, refundHold } from './paymentFlow';
+import { pollPaymentsOnce, refundHold, refundMissedPickups } from './paymentFlow';
 import { confirmReceipt, markDelivered, payAdvance } from './settlement';
 import { getTrace } from './trace';
+import { formatGhs } from './types';
 import { acceptFor, testBuyer } from '../testing/fixtures';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -162,5 +163,56 @@ describe('payment flow (M4)', () => {
     expect((await getLot(lot.id)).remainingKg).toBe(500); // produce back on the market
     expect((await getTrace(lot.id)).map((e) => e.type)).toContain('REFUNDED');
     expect(held.holdAmount).toBeGreaterThan(0);
+  });
+
+  it('gives the farmer the day of grace from when the money arrived, when it came after the window closed', async () => {
+    const buyer = await testBuyer();
+    const { order } = await acceptedOrder('0271000005', buyer.id);
+    // The buyer's money arrives only now, two days after the delivery window closed.
+    (await db.update(demands).set({ windowStart: Date.now() - 4 * DAY, windowEnd: Date.now() - 2 * DAY }).where(eq(demands.id, order.demandId)));
+    await pollPaymentsOnce();
+    expect((await getContract(order.id)).state).toBe('FUNDS_HELD');
+
+    // Nobody could have collected it yet: not a missed pickup, and nothing against the farmer.
+    await refundMissedPickups(Date.now());
+    expect((await getContract(order.id)).state).toBe('FUNDS_HELD');
+
+    // A day after the money arrived, with no pickup, it is.
+    await refundMissedPickups(Date.now() + DAY + 60_000);
+    expect((await getContract(order.id)).state).toBe('CANCELLED_REFUNDED');
+    expect(await contractEscrowBalance(order.id)).toBe(0);
+  });
+
+  it('tells the buyer and the farmer when nobody collected in time and the order is refunded', async () => {
+    const buyer = await testBuyer();
+    const { farmer, order } = await acceptedOrder('0271000007', buyer.id);
+    await pollPaymentsOnce();
+    expect((await getContract(order.id)).state).toBe('FUNDS_HELD');
+    await refundMissedPickups(Date.now() + 15 * DAY + 60_000);
+    expect((await getContract(order.id)).state).toBe('CANCELLED_REFUNDED');
+
+    const farmerTold = await db.select().from(notifications).where(and(eq(notifications.phone, farmer.phone), eq(notifications.templateKey, 'sms.pickupMissed')));
+    expect(farmerTold).toHaveLength(1);
+    expect(farmerTold[0]!.contractId).toBe(order.id);
+    const buyerTold = await db
+      .select()
+      .from(buyerNotifications)
+      .where(and(eq(buyerNotifications.contractId, order.id), eq(buyerNotifications.templateKey, 'notif.pickupMissed')));
+    expect(buyerTold).toHaveLength(1);
+    expect(buyerTold[0]!.message).toContain(formatGhs(order.holdAmount + order.platformFee));
+  });
+
+  it('tells the farmer the sale is off when the buyer never pays, so the produce is not handed over', async () => {
+    const badBuyer = (await db
+              .insert(buyers)
+              .values({ phone: '+233555120000', name: 'Never Pays', momoMsisdn: '233555120000', regionCode: 'GREATER_ACCRA' })
+              .returning())[0]!;
+    const { farmer, order } = await acceptedOrder('0271000006', badBuyer.id);
+    await pollPaymentsOnce(); // fail #1, retried
+    await pollPaymentsOnce(); // fail #2: cancelled
+    expect((await getContract(order.id)).state).toBe('CANCELLED');
+    const told = await db.select().from(notifications).where(and(eq(notifications.phone, farmer.phone), eq(notifications.templateKey, 'sms.orderUnpaid')));
+    expect(told).toHaveLength(1);
+    expect(told[0]!.contractId).toBe(order.id);
   });
 });
