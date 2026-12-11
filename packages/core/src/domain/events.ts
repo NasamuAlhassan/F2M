@@ -6,9 +6,12 @@
  * message. A client that hears one asks the ordinary, authenticated API for the
  * data, so the stream itself cannot leak anything.
  *
- * In-process on purpose: F2M runs as one server on one SQLite file. A second
- * server would need this swapped for a shared bus (Redis, Postgres NOTIFY);
- * the publish/subscribe surface below is all that would change.
+ * In-process on purpose: it reaches only screens connected to the same server
+ * process, which is all of them on one always-on server (local, the practice
+ * server). The hosted server runs on Vercel, whose instances share no memory,
+ * so the web polls there instead (docs/HOSTING.md). A shared bus (Redis,
+ * Postgres NOTIFY) would make it instant across instances; the
+ * publish/subscribe surface below is all that would change.
  */
 
 export type LiveTopic = 'market' | 'prices' | 'offers' | 'notifications' | 'demands' | 'alerts';

@@ -5,7 +5,7 @@ The owner asked for an overnight audit-and-fix pass while they slept. The work w
 - **Front end** (apps/web): the web session. Its log is [overnight-web.md](overnight-web.md).
 - **Back end** (packages/core, apps/server, USSD and voice): this session and four auditors it ran. One auditor covered money and the deal flow, one security and privacy, one the phone menus and voice, and one listings, matching, prices and the sweep.
 
-Nothing here is committed or pushed. Every fix has a test that failed before it and passes after.
+All of this is committed and pushed: branch `connect-language-space` at `6d44e46`, merged to main as `de18939` (the owner approved the push in the web session's chat). Every fix has a test that failed before it and passes after.
 
 **Checked together after all of it:** `npm run check` is clean, and the whole suite passes: 97 test files, 1,456 tests, single worker, early 2026-12-11. That includes the resume work, the query work (price overview included) and migration 0021 with all eight indexes. The web session reports its own type check clean and 384 web tests passing.
 
@@ -19,7 +19,7 @@ Nothing here is committed or pushed. Every fix has a test that failed before it 
 - **Phone menu:** every screen fits in English; numbers are read as people type them; a farmer cut off mid-listing gets it back on the next dial.
 - **Speed:** the busiest pages make far fewer database round trips, for example the farmer dashboard 198 → 22.
 - **Translations** redrafted for every new or changed line; all still behind the native-speaker review gate.
-- **Nothing is committed or pushed.** Pushing would deploy all of it, plus migration 0021, which adds indexes only.
+- **Pushed and merged to main** (`de18939`), which redeploys the website and server. Migration 0021 adds indexes only.
 
 ### Decisions only you can make
 1. **Pilot settings:** set `SIMULATOR_ENABLED=false` before real farmers. While it is on, anyone can act as any phone.
@@ -105,9 +105,7 @@ The mocked tests passed, but a live run against the real hosts on 2026-12-10 fai
 11. **Reporters added by staff could not use the web form.** Staff give a phone; the server now links it to the web login that holds that number. The web session found this one.
 12. **The listing sweep could text a farmer twice** ("expiring", "expired") when two passes overlapped. It could also expire a lot the farmer had just renewed. Each change now applies only if the lot is still as it was read, and the sweep only reads lots about to lapse.
 
-**Not fixed yet.**
-- **Slow on real data:** `/api/engine/feed` and `/api/demands/:id/candidates` read every lot or request ever made.
-- **Lapsed lots:** matching can bid on a lot that lapsed in the last minute, until the next sweep expires it.
+**Not fixed yet.** (The slow engine feed and candidate list, and bids on lapsed lots, were fixed later; see the next section.)
 - **Reporter link trusts an unverified phone** (open sign-up). It happens only when staff appoint the reporter.
 
 ### Matching and feed (this session)
@@ -225,6 +223,41 @@ Production runs in Dublin against Supabase, so every query is a network trip, an
   - open listings and open requests by region;
   - phone-menu sessions by phone.
 
-  It adds indexes only; no data or columns change. It runs automatically on the next deploy.
+  It adds indexes only; no data or columns change. The server's deploy build applies it (`vercel-build` runs `db:setup`).
 - **Price overview.** Its rows with equal timestamps now come back in a fixed order. Before, ties came back in any order, which could shift a weighted median between two reads.
 - **Smoke check by the web session against the faster routes:** 15 screens as visitor, buyer, farmer, driver and staff, with no failed requests, no script errors and no error screens.
+
+## After the push (2026-12-11)
+
+Both deploys of `de18939` succeeded. The web session checked that the server's `/health` answers, the price board loads and the new Twi web keys are served, which means migration 0021 ran. Its write-up readers sent three notes for this side:
+
+1. **The phone's price screen and the web board can show different figures.** The phone shows "F2M estimate" (`estimatePrice`) and the market list. The web shows the daily board (confirmed / thin / stale). Both are honestly labelled, but a farmer can see one number on the phone and another on the web. **Open, for the owner:** move the phone screen onto the board's sentence (`boardSentence`)? That needs new short wording in six languages and screen-fit work.
+2. **The estimate counts the simulation's made-up rows (dataset `sim`).** This is true, but those rows only exist on the practice server: `sim-run.ts` blanks `DATABASE_URL` and uses its own local PGlite file, and `sim.ts` exits unless `F2M_SIM=1`. Every screen there is already marked as a simulation, so it was left unchanged.
+3. **`domain/events.ts` said "one server on one SQLite file".** Fixed: the comment now says the bus reaches only one server process, and that the hosted server's web polls instead (as `docs/HOSTING.md` says).
+
+They also listed docs that have fallen behind: README.md, PRODUCT.md, docs/PROJECT.md, docs/DEPLOY.md, docs/PRICES.md, docs/INTELLIGENCE.md, and docs/BUILDLOG.md (which stops at 8 December). The web session's new `docs/OVERVIEW.md` is the current full write-up. Bringing those docs up to date has not started.
+
+### Outside reviews of OVERVIEW.md (2026-12-11)
+
+The owner shared three outside reviews. Every figure they quote comes from our own docs (OVERVIEW.md, COSTS.md, PILOT.md). This side did the two server items they asked for:
+
+- **Security headers on every server answer** (`apps/server/src/rateLimit.ts`, hooked first in `buildServer.ts`):
+  - `nosniff`;
+  - `strict-origin-when-cross-origin` referrer;
+  - `SAMEORIGIN` framing, with `frame-ancestors 'self'`;
+  - two-year HSTS;
+  - camera, microphone and location allowed for F2M itself only, so the practice handset's mic and the driver map keep working.
+
+  The web session sets the same headers, plus a full Content-Security-Policy, on the web's own pages in `apps/web/vercel.json`.
+- **A limit on changes per signed-in person:** 60 a minute, then `429 RATE_LIMITED` with `Retry-After`. It counts by the verified login's user id, never by address. On the hosted site every browser reaches the server through the web's Vercel rewrite, and Vercel overwrites `X-Forwarded-For` behind another proxy (keeping the visitor's address is Enterprise-only), so an address limit would put every visitor in one bucket. Reading is never limited, and neither are the phone menu, voice calls or cron. Each server instance counts on its own, so it is a ceiling on runaway clients, not an exact quota. Tests: `rateLimit.test.ts` (7).
+- **Checked:** `npm run check` is clean; 98 test files and 1,463 tests pass with a single worker.
+
+### A fourth review, checked by the web session (2026-12-11)
+
+- **Fixed: listings made ahead of harvest lapsed before the crop was ready.** A storable crop can be listed up to 180 days ahead, but every listing lapsed 30 days after it was made. A groundnut listing ready in 90 days was gone, with an "expiring" text, two months before harvest. A listing now lapses a full term after its ready date, or after today if that is later. This holds when it is made and on every change (`listingExpiry` in `lots.ts`). Tests: `lots.test.ts` "a listing made ahead of harvest" (2).
+- **Clarified: when the driver is paid.** The fee goes out when delivery is confirmed, not at the driver's "arrived". That means the buyer's receipt, the automatic receipt after the buyer's silent window, or a claim about the produce. A claim about the transport waits for F2M's review. Only the comment in `settlement.ts` changed; the code already did this.
+- **For the owner, from the same review:**
+  - The 30% advance stays with the farmer when a disputed re-grade comes back REJECT. The buyer is told the true refund (fixed overnight), but no rule says who should bear that 30%.
+  - The farmer has 10 minutes to dispute a grade; the buyer has 24 hours to claim.
+  - Simulator on, plus open sign-up, on a public address: a real number that signed up can be impersonated today.
+- **Checked after all of this:** `npm run check` is clean, and 99 test files with 1,470 tests pass on a single worker. That includes the web session's new `headers.test.ts`.

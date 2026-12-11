@@ -120,3 +120,12 @@ Shorter wording gets a new key, so the other languages show English for it until
 
 - Tried and taken out: a "Lots you could ask" list on the order page, from `GET /api/demands/:id/candidates`. In six made-up requests it was always empty, because an open offer holds the request's kilos, and the server lists nothing while none are free. The moment to show it is when an offer is refused or lapses.
 - Match labels: the buyer's order page now says "Exact match" or "Partial match" on each matched farmer, with what is missing under "Why this farmer" (`pages/DemandDetail.tsx`). The farmer's feed does not show them yet.
+
+## After the push (11 December, not committed)
+
+- **Security headers for the web's own pages** (`apps/web/vercel.json`): no-sniff, referrer policy, no framing by other sites, HTTPS only, camera, microphone and location for this site alone, and a Content-Security-Policy. The policy allows the site's own files, the one inline theme script by its hash, Supabase (sign-in, photos, clips) and the map's tile host. The paths that are passed on to the server are left out, so the server's own headers are the only ones there.
+- **A test guards them** (`apps/web/src/lib/headers.test.ts`): the hash matches `index.html`, every page gets each header, the server's paths get none from the web, and the map host is allowed.
+- **Checked in a browser:** the production build on six public pages, and seventeen screens in the simulation as buyer, farmer, driver, inspector and reviewer, including the trips map. Nothing was refused. A wrong hash and four outside addresses were refused, as they should be.
+- **Not checked:** signing in through Supabase and loading photos from Supabase Storage under the policy. Both exist only on the hosted site. Sign in once after the next deploy.
+- **Link preview** (`apps/web/index.html`): the description now says the site is a prototype with simulated payments, texts and calls.
+- **`docs/OVERVIEW.md`** corrected after outside reviews. The corrections are listed in its section 18.
