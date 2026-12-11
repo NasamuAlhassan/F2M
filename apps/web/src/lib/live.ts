@@ -81,6 +81,8 @@ export function useLiveUpdates(enabled: boolean): boolean {
           const token = await accessToken();
           if (!token) return;
           const res = await fetch('/api/stream', { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
+          // 404: this host has no stream (serverless). Asking again will not help; polling carries the page.
+          if (res.status === 404) return;
           if (!res.ok || !res.body) throw new Error(`stream refused (${res.status})`);
           attempt = 0;
           liveUp = true;
