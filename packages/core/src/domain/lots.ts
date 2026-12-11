@@ -135,7 +135,7 @@ export async function registerLot(input: RegisterLotInput): Promise<Lot> {
                     harvestedAt: input.harvestedAt ?? null,
                     community: input.community?.trim() || null,
                     landmark: input.landmark?.trim() || null,
-                    expiresAt: now + config.LISTING_TTL_DAYS * DAY_MS,
+                    expiresAt: listingExpiry(now, readyDate),
                     regionCode: farmer.regionCode,
                     gpsLat: input.gpsLat ?? farmer.gpsLat,
                     gpsLng: input.gpsLng ?? farmer.gpsLng,
@@ -250,6 +250,12 @@ async function ownedOpenLot(lotId: string, farmerId: string): Promise<Lot> {
   return lot;
 }
 
+/**
+ * When a listing lapses: a full term after it is ready, or after today if that is later. A crop
+ * listed ahead of harvest (up to 180 days for a storable crop) must not lapse before it exists.
+ */
+export const listingExpiry = (now: number, readyDate: number): number => Math.max(now, readyDate) + config.LISTING_TTL_DAYS * DAY_MS;
+
 export interface UpdateLotInput {
   /** New total quantity, in the listing's unit. Can't drop below what is already sold. */
   units?: number;
@@ -265,7 +271,7 @@ export async function updateLot(lotId: string, farmerId: string, input: UpdateLo
   const unit = (await db.select().from(units).where(eq(units.id, lot.unitId)))[0]!;
   const commodity = getCommodityById(lot.commodityId);
   const now = Date.now();
-  const updates: Partial<typeof lots.$inferInsert> = { expiresAt: now + config.LISTING_TTL_DAYS * DAY_MS, expiryWarnedAt: null };
+  const updates: Partial<typeof lots.$inferInsert> = { expiresAt: listingExpiry(now, input.readyDate ?? lot.readyDate), expiryWarnedAt: null };
   if (input.units !== undefined && (!Number.isFinite(input.units) || input.units <= 0)) {
     throw new DomainError('Enter how many you have, at least 1', 'INVALID_UNITS');
   }

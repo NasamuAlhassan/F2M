@@ -41,6 +41,7 @@ import { streamRoutes } from './routes/api/stream';
 import { publicRoutes } from './routes/api/public';
 import { registryRoutes } from './routes/api/registries';
 import { cronRoutes } from './routes/cron';
+import { SECURITY_HEADERS, WindowLimiter, WRITES_PER_MINUTE } from './rateLimit';
 import type { Role } from './types';
 import { ussdRoutes } from './routes/ussd';
 import { voiceRoutes } from './routes/voice';
@@ -72,6 +73,11 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
             },
             ...(opts.logStream ? { stream: opts.logStream } : {}),
           },
+  });
+
+  // First, so every answer carries them: API, static files, 404s and errors alike.
+  app.addHook('onRequest', async (_req, reply) => {
+    reply.headers(SECURITY_HEADERS);
   });
 
   await app.register(formbody); // Africa's Talking posts form-encoded USSD payloads
@@ -131,19 +137,30 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
   });
   }
 
+  // Changes per signed-in person (rateLimit.ts): counted by the verified login, since every
+  // browser on the hosted site reaches this server from the same proxy address.
+  const writeLimiter = new WindowLimiter(WRITES_PER_MINUTE, 60_000);
+
   // Web logins (D-047): verify the Supabase token, then the account behind
   // it. A valid login of the WRONG role must not pass (D-021).
-  async function readLogin(req: FastifyRequest): Promise<boolean> {
+  async function readLogin(req: FastifyRequest, reply: FastifyReply): Promise<boolean> {
     const header = req.headers.authorization ?? '';
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
     if (!token) return false;
     try {
       req.login = await verifyAccessToken(token);
-      return true;
     } catch (err) {
       if (err instanceof DomainError && err.code === 'AUTH_NOT_CONFIGURED') throw err;
       return false;
     }
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const wait = writeLimiter.hit(req.login.authUserId);
+      if (wait !== null) {
+        reply.header('Retry-After', String(wait));
+        throw new DomainError('Too many changes in one minute. Wait a moment, then try again.', 'RATE_LIMITED', 429);
+      }
+    }
+    return true;
   }
   const unauthorized = (reply: FastifyReply, message: string) =>
     reply.code(401).send({ error: { code: 'UNAUTHORIZED', message } });
@@ -164,7 +181,7 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
     return account;
   }
   const roleGuard = (roles: Role[], message: string) => async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!(await readLogin(req))) return unauthorized(reply, message);
+    if (!(await readLogin(req, reply))) return unauthorized(reply, message);
     const account = await accountFor(req.login.authUserId);
     if (!account || !roles.includes(account.role)) return unauthorized(reply, message);
     req.user = { sub: accountRoleId(account), kind: account.role, authUserId: account.authUserId };
@@ -172,13 +189,13 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
   app.decorateRequest('user', null as unknown as FastifyRequest['user']);
   app.decorateRequest('login', null as unknown as FastifyRequest['login']);
   app.decorate('authLogin', async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!(await readLogin(req))) return unauthorized(reply, 'Sign in required');
+    if (!(await readLogin(req, reply))) return unauthorized(reply, 'Sign in required');
   });
   // F2M's own reviewers (ADMIN_USER_IDS): a verified login whose Supabase user id is on the list.
   // The id comes from the signed token and cannot be changed by its owner (a phone number can,
   // while "Confirm phone" is off). No farmer/buyer/driver profile is needed or consulted.
   app.decorate('authAdmin', async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!(await readLogin(req))) return unauthorized(reply, 'Reviewer login required');
+    if (!(await readLogin(req, reply))) return unauthorized(reply, 'Reviewer login required');
     if (!config.adminUserIds.includes(req.login.authUserId)) {
       return reply.code(403).send({ error: { code: 'FORBIDDEN', message: 'Reviewer login required' } });
     }
@@ -186,7 +203,7 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
   // Independent inspectors: a login a reviewer appointed. Like reviewers, they are known by user id.
   app.decorateRequest('inspector', null as unknown as FastifyRequest['inspector']);
   app.decorate('authInspector', async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!(await readLogin(req))) return unauthorized(reply, 'Inspector login required');
+    if (!(await readLogin(req, reply))) return unauthorized(reply, 'Inspector login required');
     const inspector = await inspectorForLogin(req.login.authUserId);
     if (!inspector) return reply.code(403).send({ error: { code: 'FORBIDDEN', message: 'Inspector login required' } });
     req.inspector = inspector;
@@ -194,7 +211,7 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
   // Price reporters: a login a reviewer appointed to report market prices. Known by user id, like inspectors.
   app.decorateRequest('reporter', null as unknown as FastifyRequest['reporter']);
   app.decorate('authReporter', async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!(await readLogin(req))) return unauthorized(reply, 'Reporter login required');
+    if (!(await readLogin(req, reply))) return unauthorized(reply, 'Reporter login required');
     const reporter = await reporterForLogin(req.login.authUserId);
     if (!reporter) return reply.code(403).send({ error: { code: 'FORBIDDEN', message: 'Reporter login required' } });
     req.reporter = reporter;

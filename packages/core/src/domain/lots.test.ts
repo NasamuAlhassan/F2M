@@ -5,7 +5,7 @@ import { buyerNotifications, demands, notifications } from '../db/schema';
 import { openOfferFor, testBuyer } from '../testing/fixtures';
 import { createDemand, getDemand } from './demands';
 import { registerFarmer } from './farmers';
-import { getLot, registerLot, sweepListings, withdrawLot } from './lots';
+import { getLot, registerLot, sweepListings, updateLot, withdrawLot } from './lots';
 import { acceptProposal, getOffer } from './offers';
 import { getCommodityByCode } from './registries';
 import { getTrace } from './trace';
@@ -95,5 +95,37 @@ describe('the listing sweep', () => {
     expect((await getLot(lot.id)).status).toBe('expired');
     expect(await texts(lot.id, 'sms.listingExpired')).toHaveLength(1);
     expect((await getTrace(lot.id)).filter((e) => e.type === 'LOT_EXPIRED')).toHaveLength(1);
+  });
+});
+
+describe('a listing made ahead of harvest', () => {
+  it('stays on the market for a full term after it is ready, not 30 days after it was listed', async () => {
+    const farmer = await registerFarmer({ phone: '+233207490011', name: 'Forward Farmer', regionCode: 'NORTHERN' });
+    const now = Date.now();
+    const readyDate = now + 90 * DAY;
+    const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'GROUNDNUT', unitCode: 'BAG_50KG', unitQty: 4, declaredBand: 'B', readyDate });
+    expect(lot.expiresAt).toBe(readyDate + 30 * DAY);
+
+    // The sweep 31 days on leaves it alone, and sends no "expiring" text.
+    await sweepListings(now + 31 * DAY);
+    expect((await getLot(lot.id)).status).toBe('registered');
+    expect(await db.select().from(notifications).where(and(eq(notifications.lotId, lot.id), eq(notifications.templateKey, 'sms.listingExpiring')))).toHaveLength(0);
+  });
+
+  it('moves its lapse date when the farmer changes the ready date, and any change keeps a ready listing up a full term', async () => {
+    const farmer = await registerFarmer({ phone: '+233207490012', name: 'Forward Farmer Two', regionCode: 'NORTHERN' });
+    const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'GROUNDNUT', unitCode: 'BAG_50KG', unitQty: 4, declaredBand: 'B', readyDate: Date.now() + 60 * DAY });
+
+    const later = Date.now() + 120 * DAY;
+    expect((await updateLot(lot.id, farmer.id, { readyDate: later })).expiresAt).toBe(later + 30 * DAY);
+
+    // A change that leaves the date alone keeps it counted from the ready date.
+    expect((await updateLot(lot.id, farmer.id, { community: 'Savelugu' })).expiresAt).toBe(later + 30 * DAY);
+
+    // Ready now: a full term from today, as before.
+    const before = Date.now();
+    const ready = await updateLot(lot.id, farmer.id, { readyDate: before });
+    expect(ready.expiresAt! - before).toBeGreaterThanOrEqual(30 * DAY);
+    expect(ready.expiresAt! - Date.now()).toBeLessThanOrEqual(30 * DAY);
   });
 });
