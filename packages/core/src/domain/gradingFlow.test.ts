@@ -186,9 +186,9 @@ describe('grading flow (M5)', () => {
     try {
       // Its band is a hash of the stored photos, which the uploader can read and choose.
       setGradingProvider(null);
-      await expect(runGrading(contractId)).rejects.toMatchObject({ code: 'GRADER_UNAVAILABLE' });
+      await expect(runGrading(contractId)).rejects.toMatchObject({ code: 'GRADER_UNAVAILABLE', status: 409 });
       setGradingProvider({ name: 'hf', grade: async () => { throw new Error('model cold'); } });
-      await expect(runGrading(contractId)).rejects.toMatchObject({ code: 'GRADER_UNAVAILABLE' });
+      await expect(runGrading(contractId)).rejects.toMatchObject({ code: 'GRADER_UNAVAILABLE', status: 409 });
       expect((await getContract(contractId)).state).toBe('PICKUP_CONFIRMED');
 
       // A real grader's answer still decides.

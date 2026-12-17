@@ -108,7 +108,7 @@ export async function runGrading(contractId: string): Promise<Grading> {
   // can read and choose. It may decide only where no real money moves.
   if (result.provider === 'mock' && config.PAYMENT_PROVIDER !== 'mock') {
     (await db.update(gradings).set({ status: 'failed', rawResponse: JSON.stringify(result.raw ?? 'stand-in grader') }).where(eq(gradings.id, pending.id)));
-    throw new DomainError('No real grader answered: try again later or ask for an inspector', 'GRADER_UNAVAILABLE', 503);
+    throw new DomainError('No real grader answered: try again later or ask for an inspector', 'GRADER_UNAVAILABLE', 409);
   }
 
   // One step with the order's move: if someone else graded it while the model was thinking,
