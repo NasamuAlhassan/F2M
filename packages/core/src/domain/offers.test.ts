@@ -521,6 +521,9 @@ describe('the matching engine', () => {
     const lot = await onionLot((await newFarmer()).id, 10);
     expect(lot.status).toBe('registered');
     expect(await db.select().from(offers).where(and(eq(offers.demandId, good.id), eq(offers.lotId, lot.id)))).toHaveLength(1);
+
+    // The sweep's full pass still matches the rest, then reports the failure.
+    await expect(runMatching()).rejects.toThrow(/1 request could not be matched/);
   });
 });
 
