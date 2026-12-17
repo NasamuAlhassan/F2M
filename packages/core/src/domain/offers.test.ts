@@ -523,7 +523,30 @@ describe('the matching engine', () => {
     await db.update(demands).set({ windowEnd: Date.now() - 60_000 }).where(eq(demands.id, request.id));
 
     expect(await failureCode(() => acceptProposal(offer.id, 'farmer', farmer.id))).toBe('REQUEST_CLOSED');
+    // Nor kept alive by countering: every counter would restart the bid's clock.
+    expect(await failureCode(() => counterOffer(offer.id, 'farmer', farmer.id, { pricePerUnit: offer.pricePerUnit + 1000 }))).toBe('REQUEST_CLOSED');
     expect((await getOffer(offer.id)).status).toBe('open');
+  });
+
+  it("a bid on a request runs no longer than the request's window", async () => {
+    const farmer = await newFarmer();
+    const lot = await onionLot(farmer.id, 10);
+    const windowEnd = Date.now() + 60 * 60 * 1000; // an hour left; an onion bid's own clock is 12 hours
+    const request = await createDemand({
+      buyerId: (await testBuyer()).id,
+      commodityCode: 'ONION',
+      quantityKg: 200,
+      minBand: 'B',
+      basePricePerKg: 700,
+      windowStart: Date.now(),
+      windowEnd,
+      regionCode: 'NORTHERN',
+    });
+    const offer = (await db.select().from(offers).where(and(eq(offers.demandId, request.id), eq(offers.lotId, lot.id))))[0]!;
+    expect(offer.expiresAt).toBeLessThanOrEqual(windowEnd);
+
+    const countered = await counterOffer(offer.id, 'farmer', farmer.id, { pricePerUnit: offer.pricePerUnit + 1000 });
+    expect(countered.expiresAt).toBeLessThanOrEqual(windowEnd);
   });
 
   it('one unreadable stored request does not stop new listings from being matched to the others', async () => {

@@ -263,6 +263,11 @@ function combinedYesUntil(demand: Demand, lot: Lot, now: number): number {
   return Math.min(demand.windowEnd, now + Math.max(proposalTtlMs(lot), COMBINED_YES_MS));
 }
 
+/** A thread on a request ends with the request's window if that comes before its own clock. */
+function requestThreadUntil(demand: Demand, lot: Lot, now: number): number {
+  return Math.min(now + proposalTtlMs(lot), demand.windowEnd);
+}
+
 /** No yes is taken for an order that can no longer be confirmed. */
 function assertStillWanted(demand: Demand): void {
   if (demand.status === 'cancelled' || demand.status === 'expired' || demand.windowEnd <= Date.now()) {
@@ -558,7 +563,7 @@ export async function offerOnRequest(input: RequestOfferInput): Promise<Offer> {
                     pricePerUnit: input.pricePerUnit,
                     proposedBy: 'farmer',
                     proposedAt: now,
-                    expiresAt: combined ? combinedYesUntil(demand, lot, now) : now + proposalTtlMs(lot),
+                    expiresAt: combined ? combinedYesUntil(demand, lot, now) : requestThreadUntil(demand, lot, now),
                     heldDemandKg: kg,
                   })
                   .returning())[0]!;
@@ -600,7 +605,7 @@ export async function engineBid(args: { demandId: string; lot: Lot; units: numbe
                     pricePerUnit: args.pricePerUnit,
                     proposedBy: 'buyer',
                     proposedAt: now,
-                    expiresAt: now + proposalTtlMs(lot),
+                    expiresAt: requestThreadUntil(demand, lot, now),
                     heldDemandKg: kg,
                   })
                   .returning())[0]!;
@@ -655,6 +660,12 @@ export async function counterOffer(
     await assertToldCombined(offer, channel, opts.toldCombined ?? false);
   }
   const lot = (await db.select().from(lots).where(eq(lots.id, offer.lotId)))[0]!;
+  // A thread on a request lives inside the request's window: once that has closed, or the buyer
+  // has closed the request, no counter restarts its clock (acceptProposal refuses the same).
+  const request = offer.demandId ? (await db.select().from(demands).where(eq(demands.id, offer.demandId)))[0] : undefined;
+  if (offer.demandId && (!request || request.status === 'cancelled' || request.status === 'expired' || request.windowEnd <= Date.now())) {
+    throw new DomainError('The buyer has closed this request', 'REQUEST_CLOSED', 409);
+  }
   const unitsNext = input.units ?? offer.units;
   await assertProposal(lot, unitsNext, input.pricePerUnit);
   if (offer.demandId) {
@@ -674,7 +685,7 @@ export async function counterOffer(
         proposedBy: party,
         proposedAt: now,
         turn: next,
-        expiresAt: farmerInCombined ? combinedYesUntil(combined, lot, now) : now + proposalTtlMs(lot),
+        expiresAt: farmerInCombined ? combinedYesUntil(combined, lot, now) : request ? requestThreadUntil(request, lot, now) : now + proposalTtlMs(lot),
         reminderSentAt: null,
         updatedAt: now,
       })
