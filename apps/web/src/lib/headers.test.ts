@@ -100,7 +100,7 @@ describe('security headers on the web', () => {
     };
     expect(framed('?path=/prices')).toBe('/prices');
     expect(framed('')).toBe('/market');
-    for (const bad of ['javascript:alert(origin)', ' javascript:alert(1)', 'https://elsewhere.example', '//elsewhere.example', '/\\elsewhere.example', 'data:text/html,x']) {
+    for (const bad of ['javascript:alert(origin)', ' javascript:alert(1)', 'https://elsewhere.example', '//elsewhere.example', '/\\elsewhere.example', 'data:text/html,x', '/\t/elsewhere.example', '/\n/elsewhere.example', '/\r/elsewhere.example']) {
       expect(framed(`?path=${encodeURIComponent(bad)}`), bad).toBe('/market');
     }
   });

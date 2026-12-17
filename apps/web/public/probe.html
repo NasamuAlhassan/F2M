@@ -7,8 +7,9 @@
   <script>
     const params = new URLSearchParams(location.search);
     // Only a path on this site: anything else (javascript:, another host) would run or show in our origin.
+    // No tab or line break either: the URL parser drops them, so "/<tab>/host" becomes "//host".
     const path = params.get('path') || '';
-    document.getElementById('f').src = /^\/(?![/\\])/.test(path) ? path : '/market';
+    document.getElementById('f').src = /^\/(?![/\\])[^\t\n\r]*$/.test(path) ? path : '/market';
     if (params.get('h')) document.getElementById('f').style.height = params.get('h') + 'px';
     if (params.get('w')) document.getElementById('f').style.width = params.get('w') + 'px';
   </script>
