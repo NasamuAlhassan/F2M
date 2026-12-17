@@ -1,6 +1,7 @@
 ﻿import { and, eq, inArray } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { config } from '../config';
 import { db } from '../db/client';
 import { demands, lots } from '../db/schema';
 import { MockPaymentProvider, setPaymentProvider } from '../providers/payment/index';
@@ -173,5 +174,40 @@ describe('grading flow (M5)', () => {
     expect(await contractEscrowBalance(contractId)).toBe(0); // hold fully refunded
     expect(await allJournalsBalanced()).toBe(true);
     expect((await getLot(lot.id)).status).toBe('registered'); // produce back on the market
+  });
+
+  it('with real money, the stand-in grader never decides a grade, not even as the fallback', async () => {
+    const { farmer, contractId } = await fundedContract('0281000444');
+    await confirmPickup(contractId, { type: 'farmer', id: farmer.id });
+    await addPhoto({ contractId, buffer: await photoBuffer({ r: 90, g: 90, b: 90 }), actor: { type: 'buyer', id: 'test' } });
+
+    const paymentProvider = config.PAYMENT_PROVIDER;
+    config.PAYMENT_PROVIDER = 'manual';
+    try {
+      // Its band is a hash of the stored photos, which the uploader can read and choose.
+      setGradingProvider(null);
+      await expect(runGrading(contractId)).rejects.toMatchObject({ code: 'GRADER_UNAVAILABLE' });
+      setGradingProvider({ name: 'hf', grade: async () => { throw new Error('model cold'); } });
+      await expect(runGrading(contractId)).rejects.toMatchObject({ code: 'GRADER_UNAVAILABLE' });
+      expect((await getContract(contractId)).state).toBe('PICKUP_CONFIRMED');
+
+      // A real grader's answer still decides.
+      setGradingProvider({
+        name: 'hf',
+        grade: async () => ({ gradeBand: 'B', confidence: 0.8, reasons: [{ criterion: 'rot', observation: 'sound', bandForCriterion: 'B' }], provider: 'hf' }),
+      });
+      await runGrading(contractId);
+      expect((await getContract(contractId)).state).toBe('GRADED');
+    } finally {
+      config.PAYMENT_PROVIDER = paymentProvider;
+      setGradingProvider({
+        name: 'mock',
+        grade: async () => {
+          const next = verdicts.shift();
+          if (!next) throw new Error('no scripted verdict');
+          return next;
+        },
+      });
+    }
   });
 });
