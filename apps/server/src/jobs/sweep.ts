@@ -166,11 +166,17 @@ export const SLOW_SWEEP_LAST_RAN = 'sweep.slow.last';
 /** Set while the latest slow pass had a step that failed; cleared by the next clean pass. */
 export const SLOW_SWEEP_FAILED = 'sweep.slow.failed';
 
-/** The fast lane once: payment checks, then SMS and calls. */
+/** The fast lane once: payment checks, then SMS and calls, each on its own like the slow lane's steps. */
 export async function fastLaneOnce(): Promise<void> {
-  await pollPaymentsOnce();
-  await sendPendingNotifications();
-  await placePendingVoiceCalls();
+  const failures: unknown[] = [];
+  for (const run of [() => pollPaymentsOnce(), () => sendPendingNotifications(), () => placePendingVoiceCalls()]) {
+    try {
+      await run();
+    } catch (err) {
+      failures.push(err);
+    }
+  }
+  if (failures.length > 0) throw sweepFailure(failures);
 }
 
 export type SweepTick = { ran: false } | { ran: true; lane: 'fast' } | { ran: true; lane: 'slow'; result: SweepResult };
