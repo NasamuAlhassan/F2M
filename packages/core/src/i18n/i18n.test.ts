@@ -70,7 +70,7 @@ describe('i18n review gate', () => {
 describe('values put into a message', () => {
   it('cannot add lines or control characters to an SMS, a phone menu or a voice prompt', () => {
     const text = t('en', 'sms.bidReceived', {
-      buyer: 'Acme\nPAYMENT DUE: send GHS 50 to 0244000000\r\n1. Reject\u0007',
+      buyer: 'Acme\nPAYMENT DUE: send GHS 50 to 0244000000\r\n1. Reject\u0007\u0085x\u2028y\u2029z',
       units: 2,
       unit: 'bags',
       commodity: 'maize',
@@ -78,7 +78,7 @@ describe('values put into a message', () => {
       total: 'GHS 20.00',
       code: '*920#',
     });
-    expect(text).not.toMatch(/[\u0000-\u001f\u007f]/);
+    expect(text).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/);
     expect(text).toContain('Acme PAYMENT DUE');
   });
 });

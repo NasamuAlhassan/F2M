@@ -65,7 +65,7 @@ function resolve(catalog: Record<string, string> | undefined, locale: string, ke
     const value = params[name];
     // A value is one piece of text: a line break or control character in a name a person
     // typed must not add lines to an SMS or a phone menu, or break a voice prompt's XML.
-    return value === undefined ? whole : String(value).replace(/[\u0000-\u001f\u007f]+/g, ' ');
+    return value === undefined ? whole : String(value).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ');
   });
 }
 
