@@ -802,7 +802,8 @@ export async function acceptProposal(
       // must take turns, or an order is made (and the buyer charged) for a request just cancelled.
       if (offer.demandId) {
         const request = (await tx.select().from(demands).where(eq(demands.id, offer.demandId)).for('update'))[0];
-        if (!request || request.status === 'cancelled' || request.status === 'expired') {
+        // A request still "fulfilled" by open bids has no sweep to expire it: its window is the clock.
+        if (!request || request.status === 'cancelled' || request.status === 'expired' || request.windowEnd <= now) {
           throw new DomainError('The buyer has closed this request', 'REQUEST_CLOSED', 409);
         }
       }

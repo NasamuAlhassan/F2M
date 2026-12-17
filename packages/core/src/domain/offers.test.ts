@@ -514,6 +514,18 @@ describe('the matching engine', () => {
     expect(await db.select().from(demands).where(and(eq(demands.commodityId, lot.commodityId), eq(demands.status, 'open')))).toHaveLength(0);
   });
 
+  it('a bid on a request cannot be accepted once the delivery window has closed', async () => {
+    const farmer = await newFarmer();
+    const lot = await onionLot(farmer.id, 10);
+    const request = await onionRequest(200);
+    const offer = (await db.select().from(offers).where(and(eq(offers.demandId, request.id), eq(offers.lotId, lot.id))))[0]!;
+    // The window ends while the bid's own clock still runs.
+    await db.update(demands).set({ windowEnd: Date.now() - 60_000 }).where(eq(demands.id, request.id));
+
+    expect(await failureCode(() => acceptProposal(offer.id, 'farmer', farmer.id))).toBe('REQUEST_CLOSED');
+    expect((await getOffer(offer.id)).status).toBe('open');
+  });
+
   it('one unreadable stored request does not stop new listings from being matched to the others', async () => {
     const broken = await onionRequest(100);
     const good = await onionRequest(200);
