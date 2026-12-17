@@ -14,6 +14,7 @@ the record, the ledger and every message exactly as on a live rail.
 | `MANUAL_PAYMENT_DUE_HOURS` | hours before an unrecorded payment is shown as overdue (default 48). It never fails by itself |
 | `ADMIN_USER_IDS` | the reviewers' Supabase user ids: they record payments and decide claims (see supabase/README.md) |
 | `SIMULATOR_ENABLED` | `false`. While it is on, `/ussd` and `/voice` accept anyone as any phone, `/api/dev/sms` shows anyone's texts, and anyone can upload a practice recording. The server warns at start if it is on with manual payments |
+| `CARRIER_WEBHOOK_TOKEN` | a new long random string, made when the simulator goes off. A value set while it was on may have been sent to callers, so do not reuse it |
 
 ## The loop
 
