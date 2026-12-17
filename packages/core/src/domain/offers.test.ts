@@ -503,6 +503,8 @@ describe('the matching engine', () => {
     expect(await failureCode(request({ basePricePerKg: 9e15 }))).toBe('INVALID_PRICE_TERMS');
     // Above GHS 1,000 a kg, the same ceiling the price recorder uses.
     expect(await failureCode(request({ basePricePerKg: 100_001 }, 'A'))).toBe('INVALID_PRICE_TERMS');
+    // Said in cedis, and why a price under the limit can still be refused.
+    expect((await failure(request({ basePricePerKg: 75_000 }))).message).toMatch(/GHS 1000\.00 a kg.*better grades/);
     expect(await failureCode(request({ priceTerms: { A: 200_000, B: 900, C: 700, REJECT: 0 } }))).toBe('INVALID_PRICE_TERMS');
 
     const lot = await onionLot((await newFarmer()).id, 10);

@@ -10,6 +10,7 @@ import { MAX_PRICE_PER_KG } from './priceReporters';
 import { convertToKg, getCommodityByCode, getRegion, getUnit } from './registries';
 import {
   expandPriceTerms,
+  formatGhs,
   gradeBandSchema,
   priceTermsSchema,
   type GradeBand,
@@ -97,7 +98,10 @@ export async function createDemand(input: CreateDemandInput): Promise<Demand> {
   // Check the final schedule, not just the input: a base for a low band is scaled up for the
   // bands above it, and matching re-reads the stored terms for every listing of the crop.
   if (!Object.values(priceTerms).every((p) => Number.isSafeInteger(p) && p >= 0 && p <= MAX_PRICE_PER_KG)) {
-    throw new DomainError(`Prices must be whole pesewas, at most ${MAX_PRICE_PER_KG} a kg`, 'INVALID_PRICE_TERMS');
+    throw new DomainError(
+      `Every grade's price must be at most ${formatGhs(MAX_PRICE_PER_KG)} a kg, and better grades are priced up from your lowest one`,
+      'INVALID_PRICE_TERMS',
+    );
   }
 
   const demand = (await db
