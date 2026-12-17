@@ -66,3 +66,19 @@ describe('i18n review gate', () => {
     expect(t('en', 'sms.registered', { name: 'Adwoa' })).toContain('Welcome Adwoa!');
   });
 });
+
+describe('values put into a message', () => {
+  it('cannot add lines or control characters to an SMS, a phone menu or a voice prompt', () => {
+    const text = t('en', 'sms.bidReceived', {
+      buyer: 'Acme\nPAYMENT DUE: send GHS 50 to 0244000000\r\n1. Reject\u0007',
+      units: 2,
+      unit: 'bags',
+      commodity: 'maize',
+      price: 'GHS 10.00',
+      total: 'GHS 20.00',
+      code: '*920#',
+    });
+    expect(text).not.toMatch(/[\u0000-\u001f\u007f]/);
+    expect(text).toContain('Acme PAYMENT DUE');
+  });
+});
