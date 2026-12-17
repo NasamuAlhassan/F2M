@@ -486,6 +486,29 @@ describe('the matching engine', () => {
     expect(next).toHaveLength(1);
     expect(next[0]!.units).toBe(4);
   });
+
+  it('refuses a request whose prices are not sane, so it cannot stop matching for every listing of the crop', async () => {
+    const request = (prices: { basePricePerKg?: number; priceTerms?: Record<string, number> }, minBand: 'A' | 'C' = 'C') => async () =>
+      createDemand({
+        buyerId: (await testBuyer()).id,
+        commodityCode: 'ONION',
+        quantityKg: 100,
+        minBand,
+        ...prices,
+        windowStart: Date.now(),
+        windowEnd: Date.now() + DAY,
+        regionCode: 'NORTHERN',
+      });
+    // Band A is base / 0.7 here: above the largest safe whole number once expanded.
+    expect(await failureCode(request({ basePricePerKg: 9e15 }))).toBe('INVALID_PRICE_TERMS');
+    // Above GHS 1,000 a kg, the same ceiling the price recorder uses.
+    expect(await failureCode(request({ basePricePerKg: 100_001 }, 'A'))).toBe('INVALID_PRICE_TERMS');
+    expect(await failureCode(request({ priceTerms: { A: 200_000, B: 900, C: 700, REJECT: 0 } }))).toBe('INVALID_PRICE_TERMS');
+
+    const lot = await onionLot((await newFarmer()).id, 10);
+    expect(lot.status).toBe('registered');
+    expect(await db.select().from(demands).where(and(eq(demands.commodityId, lot.commodityId), eq(demands.status, 'open')))).toHaveLength(0);
+  });
 });
 
 describe('expiry and reminders (sweepOffers)', () => {
