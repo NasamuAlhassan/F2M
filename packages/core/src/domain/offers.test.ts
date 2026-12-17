@@ -505,7 +505,9 @@ describe('the matching engine', () => {
     expect(await failureCode(request({ basePricePerKg: 100_001 }, 'A'))).toBe('INVALID_PRICE_TERMS');
     // Said in cedis, and why a price under the limit can still be refused.
     expect((await failure(request({ basePricePerKg: 75_000 }))).message).toMatch(/GHS 1000\.00 a kg.*better grades/);
-    expect(await failureCode(request({ priceTerms: { A: 200_000, B: 900, C: 700, REJECT: 0 } }))).toBe('INVALID_PRICE_TERMS');
+    const own = await failure(request({ priceTerms: { A: 200_000, B: 900, C: 700, REJECT: 0 } }));
+    expect(own.code).toBe('INVALID_PRICE_TERMS');
+    expect(own.message).not.toMatch(/priced up/); // the buyer set each grade's price: nothing was scaled
 
     const lot = await onionLot((await newFarmer()).id, 10);
     expect(lot.status).toBe('registered');

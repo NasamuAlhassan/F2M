@@ -99,7 +99,8 @@ export async function createDemand(input: CreateDemandInput): Promise<Demand> {
   // bands above it, and matching re-reads the stored terms for every listing of the crop.
   if (!Object.values(priceTerms).every((p) => Number.isSafeInteger(p) && p >= 0 && p <= MAX_PRICE_PER_KG)) {
     throw new DomainError(
-      `Every grade's price must be at most ${formatGhs(MAX_PRICE_PER_KG)} a kg, and better grades are priced up from your lowest one`,
+      `Every grade's price must be at most ${formatGhs(MAX_PRICE_PER_KG)} a kg` +
+        (input.priceTerms ? '' : ', and better grades are priced up from your lowest one'),
       'INVALID_PRICE_TERMS',
     );
   }
