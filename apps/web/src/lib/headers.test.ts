@@ -86,6 +86,16 @@ describe('security headers on the web', () => {
     expect(directive('connect-src')).toContain(style);
   });
 
+  it('only the server paths themselves go without the page headers, not look-alikes', () => {
+    for (const exempt of ['/ussd', '/health', '/ussd-tester.html', '/ivr-tester.html', '/api/x', '/voice/answer']) {
+      expect(headerFor(exempt, 'Content-Security-Policy'), exempt).toBeUndefined();
+    }
+    for (const page of ['/ussdx', '/ussd-anything', '/healthy', '/health/x', '/ivr-tester', '/ivr-tester-copy.html']) {
+      expect(headerFor(page, 'Content-Security-Policy'), page).toBe(policy);
+      expect(headerFor(page, 'X-Frame-Options'), page).toBe('SAMEORIGIN');
+    }
+  });
+
   it('every HTML file the web ships carries the policy', () => {
     const pages = fs.readdirSync(path.join(WEB, 'public')).filter((f) => f.endsWith('.html'));
     for (const page of pages) expect(headerFor(`/${page}`, 'Content-Security-Policy'), page).toBe(policy);
