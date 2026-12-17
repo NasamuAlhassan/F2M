@@ -8,7 +8,7 @@ the record, the ledger and every message exactly as on a live rail.
 
 | Variable | Value |
 |---|---|
-| `PAYMENT_PROVIDER` | `manual` |
+| `PAYMENT_PROVIDER` | `manual`. Start on an empty database: an order the mock rail funded before the switch gets no payout on the manual rail (the server logs `[payouts] … not collected on the manual rail`) and waits for a person |
 | `MANUAL_PAY_TO_NUMBER` | the MoMo number buyers send to (required) |
 | `MANUAL_PAY_TO_NAME` | the name that number is registered under (shown to buyers) |
 | `MANUAL_PAYMENT_DUE_HOURS` | hours before an unrecorded payment is shown as overdue (default 48). It never fails by itself |
