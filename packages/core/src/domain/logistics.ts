@@ -595,12 +595,18 @@ async function notifyDriverCancelled(jobId: string): Promise<void> {
  * awaiting pickup confirmation, this confirms it too (D-025) — goods on a
  * truck means the pickup happened.
  */
+const DEAD_ORDER: Contract['state'][] = ['DECLINED', 'EXPIRED', 'CANCELLED', 'CANCELLED_REFUNDED'];
+
 export async function confirmJobPickup(jobId: string, driverId: string): Promise<DeliveryJob> {
   // Together: an order that refuses the pickup (a combined order not yet paid for) leaves the job as it was.
   const job = await db.transaction(async () => {
     const picked = await transitionJob(jobId, 'PICKED_UP', { type: 'driver', id: driverId });
     const contract = (await db.select().from(contracts).where(eq(contracts.id, picked.contractId)))[0];
-    if (contract?.state === 'FUNDS_HELD') {
+    // An order cancelled and refunded moments ago, before the sweep closed its job: nothing to load.
+    if (!contract || DEAD_ORDER.includes(contract.state)) {
+      throw new DomainError('This order was cancelled. Do not load the produce.', 'ORDER_CLOSED', 409);
+    }
+    if (contract.state === 'FUNDS_HELD') {
       await transitionContract(picked.contractId, 'PICKUP_CONFIRMED', { type: 'system' }, { payload: { via: 'driver', jobId } });
     }
     return picked;

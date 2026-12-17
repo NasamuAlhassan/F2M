@@ -195,6 +195,9 @@ describe('logistics (M13)', () => {
     expect((await getJob(job.id)).state).toBe('FUNDS_HELD');
 
     await refundHold(contractId, { reason: 'test' }); // produce contract → CANCELLED_REFUNDED
+    // A driver arriving late, before the sweep cancels the job: nothing to load.
+    await expect(confirmJobPickup(job.id, driver.id)).rejects.toMatchObject({ code: 'ORDER_CLOSED' });
+    expect((await getJob(job.id)).state).toBe('FUNDS_HELD');
     expect(await cancelStaleJobs()).toBe(1);
 
     expect((await getJob(job.id)).state).toBe('CANCELLED_REFUNDED');
