@@ -509,6 +509,17 @@ describe('the matching engine', () => {
     expect(lot.status).toBe('registered');
     expect(await db.select().from(demands).where(and(eq(demands.commodityId, lot.commodityId), eq(demands.status, 'open')))).toHaveLength(0);
   });
+
+  it('one unreadable stored request does not stop new listings from being matched to the others', async () => {
+    const broken = await onionRequest(100);
+    const good = await onionRequest(200);
+    // A row written before requests were checked, or by hand.
+    await db.update(demands).set({ priceTerms: JSON.stringify({ A: 1e17, B: 1e17, C: 1e17, REJECT: 0 }) }).where(eq(demands.id, broken.id));
+
+    const lot = await onionLot((await newFarmer()).id, 10);
+    expect(lot.status).toBe('registered');
+    expect(await db.select().from(offers).where(and(eq(offers.demandId, good.id), eq(offers.lotId, lot.id)))).toHaveLength(1);
+  });
 });
 
 describe('expiry and reminders (sweepOffers)', () => {

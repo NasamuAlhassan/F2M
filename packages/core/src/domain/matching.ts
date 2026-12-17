@@ -113,7 +113,13 @@ export async function runMatching(opts: { demandId?: string; lotId?: string } = 
   const results: OfferResult[] = [];
   for (const demand of openDemands) {
     if (demand.remainingKg <= 0 || (demand.status !== 'open' && demand.status !== 'partially_matched')) continue;
-    results.push(...await matchDemand(demand, opts.lotId));
+    // One request that cannot be matched must not stop the pass for the others, or fail
+    // the farmer's listing or the buyer's request that started it.
+    try {
+      results.push(...await matchDemand(demand, opts.lotId));
+    } catch (err) {
+      console.error(`[matching] request ${demand.id} skipped:`, err);
+    }
   }
   return results;
 }
