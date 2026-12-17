@@ -11,7 +11,7 @@
       ]
     },
     {
-      "source": "/((?!api/|ussd|ivr-tester|voice/|photos/|tts/|recordings/|health|probe\\.html).*)",
+      "source": "/((?!api/|ussd|ivr-tester|voice/|photos/|tts/|recordings/|health).*)",
       "headers": [
         {
           "key": "Content-Security-Policy",
