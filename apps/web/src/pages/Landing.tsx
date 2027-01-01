@@ -654,7 +654,8 @@ function Footer() {
 export function LandingPage() {
   const { t } = useT();
   useEffect(() => {
-    document.title = `Farm to Market · ${t('web.landing.tabTitle', 'Sell your harvest from any phone')}`;
+    // The same words as index.html's <title>, in the reader's language.
+    document.title = `F2M · Farm to Market — ${t('web.landing.tabTitleGhana', 'sell crops from any phone, in your language (Ghana)')}`;
   }, [t]);
   return (
     <div className="min-h-dvh bg-[var(--bg)] text-[var(--label)]">

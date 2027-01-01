@@ -194,10 +194,20 @@ function OpenToAll() {
   return account ? <Layout /> : <PublicShell />;
 }
 
+/** The hosted site's address: search engines are pointed at it, whichever copy is open. */
+const SITE = 'https://farm-2-market.vercel.app';
+
 // Root: scroll restoration for every page. A new page opens at the top; Back
 // and Forward return to where you were.
 // (The chunk-reload guard is a timestamp RouteError keeps; nothing here clears it.)
 function Root() {
+  // index.html names the home page as canonical. Every route is served from
+  // that one file, so once the app runs the link follows the page being read
+  // (its path, no query), or /prices would claim to be a copy of the home page.
+  const { pathname } = useLocation();
+  useEffect(() => {
+    document.querySelector('link[rel="canonical"]')?.setAttribute('href', `${SITE}${pathname}`);
+  }, [pathname]);
   return (
     <>
       <ScrollRestoration />

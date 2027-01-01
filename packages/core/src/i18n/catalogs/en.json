@@ -720,7 +720,6 @@
   "web.landing.langChecked": "Checked",
   "web.landing.langSoon": "Coming soon",
   "web.landing.prototype": "Prototype. Payments are simulated and no real money moves.",
-  "web.landing.tabTitle": "Sell your harvest from any phone",
   "web.login.storyOthers": "Buyers, drivers and farmers with a smartphone can sign in here.",
   "web.login.backHome": "Home",
   "web.login.passwordChoose": "Choose a password with at least 6 characters.",
@@ -3642,5 +3641,6 @@
   "web.phone.demoCode": "{code} (demo)",
   "web.landing.tryNow": "Try it now",
   "web.landing.demoPhoneLink": "Demo phone",
-  "web.phone.website": "Website"
+  "web.phone.website": "Website",
+  "web.landing.tabTitleGhana": "sell crops from any phone, in your language (Ghana)"
 }

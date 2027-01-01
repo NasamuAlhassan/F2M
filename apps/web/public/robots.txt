@@ -1,0 +1,10 @@
+# Farm to Market (F2M), https://farm-2-market.vercel.app
+# Every page may be read, except the developer test pages.
+# /api/ stays open: the landing page reads its languages and settings there.
+User-agent: *
+Allow: /
+Disallow: /probe.html
+Disallow: /ussd-tester.html
+Disallow: /ivr-tester.html
+
+Sitemap: https://farm-2-market.vercel.app/sitemap.xml

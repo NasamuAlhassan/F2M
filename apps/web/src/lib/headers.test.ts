@@ -42,7 +42,10 @@ const directive = (name: string) =>
     .find((d) => d[0] === name)
     ?.slice(1) ?? [];
 
-const OWN_PAGES = ['/', '/prices', '/login', '/market', '/help', '/phone', '/t/abc', '/farmer/dashboard', '/sw.js', '/assets/index-abc.js'];
+const OWN_PAGES = ['/', '/prices', '/login', '/market', '/help', '/phone', '/t/abc', '/farmer/dashboard', '/sw.js', '/assets/index-abc.js', '/robots.txt', '/sitemap.xml', '/og.png'];
+/** Files a crawler or a link preview asks for by name. Each must ship in public/: without it,
+ *  the last rewrite below answers its path with the app's HTML (what /robots.txt used to get). */
+const CRAWLER_FILES = ['/robots.txt', '/sitemap.xml', '/og.png'];
 const SERVER_PATHS = config.rewrites
   .filter((r) => r.destination.startsWith('https://'))
   .map((r) => r.source.replace('/:path*', '/anything/at/all'));
@@ -113,6 +116,20 @@ describe('security headers on the web', () => {
     for (const bad of ['javascript:alert(origin)', ' javascript:alert(1)', 'https://elsewhere.example', '//elsewhere.example', '/\\elsewhere.example', 'data:text/html,x', '/\t/elsewhere.example', '/\n/elsewhere.example', '/\r/elsewhere.example']) {
       expect(framed(`?path=${encodeURIComponent(bad)}`), bad).toBe('/market');
     }
+  });
+
+  it('robots.txt, the sitemap and the preview picture are real files, not the app', () => {
+    const fallback = config.rewrites.at(-1);
+    expect(fallback, 'the last rewrite is the app for every other path').toEqual({ source: '/(.*)', destination: '/index.html' });
+    for (const file of CRAWLER_FILES) {
+      // The host serves a file that exists before it applies any rewrite.
+      expect(fs.existsSync(path.join(WEB, 'public', file)), `public${file}`).toBe(true);
+      expect(read(`public${file}`).startsWith('<!doctype html'), file).toBe(false);
+      // No rewrite sends it to the server instead.
+      for (const r of config.rewrites.slice(0, -1)) expect(new RegExp(`^${r.source.replace('/:path*', '/.*')}$`).test(file), `${file} vs ${r.source}`).toBe(false);
+    }
+    // Social sites fetch the picture again and again; it may be kept for a day.
+    expect(headerFor('/og.png', 'Cache-Control')).toBe('public, max-age=86400');
   });
 
   it('nothing may frame the web but the web, and no plug-in content loads', () => {
