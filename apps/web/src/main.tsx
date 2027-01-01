@@ -58,6 +58,7 @@ const pages = {
   contractDetail: () => import('./pages/ContractDetail').then((m) => ({ Component: m.ContractDetailPage })),
   trace: () => import('./pages/Trace').then((m) => ({ Component: m.TracePage })),
   phone: () => import('./pages/Phone').then((m) => ({ Component: m.PhonePage })),
+  demo: () => import('./pages/Demo').then((m) => ({ Component: m.DemoPage })),
   deal: () => import('./pages/Deal').then((m) => ({ Component: m.DealPage })),
   admin: () => import('./pages/Admin').then((m) => ({ Component: m.AdminPage })),
   inspector: () => import('./pages/Inspector').then((m) => ({ Component: m.InspectorPage })),
@@ -236,6 +237,8 @@ const router = createBrowserRouter([
       // The handset simulator has no web login: a phone identifies itself by
       // the number it dials from, exactly as it does on a real shortcode.
       { path: '/phone', lazy: pages.phone },
+      // The booth poster: QR codes to the Demo phone, printable on one A4 sheet. Public, no login.
+      { path: '/demo', lazy: pages.demo },
       // The reviewer's desk. Its own shell and its own sign-in check: a reviewer has no
       // buyer, farmer or driver profile, and the server decides (403) who may use it.
       { path: '/admin', lazy: pages.admin, errorElement: <RouteError standalone /> },

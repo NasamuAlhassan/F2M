@@ -97,6 +97,15 @@ describe('what search and link previews see', () => {
     }
     expect(locs).toContain(`${SITE}/`);
     expect(locs).toContain(`${SITE}/phone`);
+    // The booth poster: judges and visitors open it without an account.
+    expect(locs).toContain(`${SITE}/demo`);
+  });
+
+  it('the booth poster is a public route of its own page, not behind a login', () => {
+    expect(OPEN_ROUTES.has('/demo')).toBe(true);
+    expect(MAIN).toMatch(/\{ path: '\/demo', lazy: pages\.demo \}/);
+    expect(MAIN).toMatch(/demo: \(\) => import\('\.\/pages\/Demo'\)\.then\(\(m\) => \(\{ Component: m\.DemoPage \}\)\)/);
+    expect(OWN_SIGN_IN).not.toContain('/demo');
   });
 
   it('the test pages ask not to be indexed, and keep working', () => {
