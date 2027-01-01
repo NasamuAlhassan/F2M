@@ -3817,7 +3817,7 @@
   "web.landing.aiPhoto": "Grades a photo",
   "web.landing.aiPhotoLine": "A vision model scores the produce against a crop checklist and gives its reasons. Buyer or farmer can ask for an inspector.",
   "web.landing.aiPrice": "Checks prices",
-  "web.landing.aiPriceLine": "A price guide tested on WFP’s Ghana market prices, 2006–2023. Shown as an estimate, never as the market price.",
+  "web.landing.aiPriceLine": "A range from recorded prices, shown as an estimate, not the market price. Our forecasts did not beat last month’s price.",
   "web.landing.aiTitle": "What the AI does",
   "web.landing.aiIntro": "It suggests. A person decides.",
   "web.landing.aiSpeakTry": "Try the Demo phone",
