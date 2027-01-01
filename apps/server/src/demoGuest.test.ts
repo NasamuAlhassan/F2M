@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { acceptOfferThread, config, db, getCommodityByCode, listNotificationsForPhone, registerFarmer, registerLot, schema } from '@ftm/core';
+import { acceptOfferThread, config, db, getCommodityByCode, listNotificationsForPhone, quoteTransport, registerFarmer, registerLot, schema } from '@ftm/core';
 import { testBuyerToken } from '@ftm/core/testing';
 import { eq, like, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -163,6 +163,27 @@ describe('a guest', () => {
     const [lot] = await db.select().from(schema.lots).where(eq(schema.lots.farmerId, account!.id));
     expect(lot!.commodityId).toBe(getCommodityByCode(want.crop).id);
     expect(lot).toMatchObject({ unitQty: want.units, declaredBand: want.band });
+  });
+
+  it('a guest buyer is in Kumasi, near the farms: a van from Kofi’s Techiman is a fair sum, not GHS 1,219', async () => {
+    demoOn();
+    const session = await guest('buyer');
+    const { account } = await me(session.token);
+    const [row] = await db.select().from(schema.buyers).where(eq(schema.buyers.id, account!.id));
+    expect(row).toMatchObject({ regionCode: 'ASHANTI', gpsLat: 6.66, gpsLng: -1.6 });
+
+    // The stage's sale: the guest buys twenty bags of maize from a farmer where Kofi farms (demo/people.ts).
+    const farmer = await registerFarmer({ phone: '+233207498402', name: 'Techiman Farmer', regionCode: 'BONO_EAST', district: 'Techiman', gpsLat: 7.59, gpsLng: -1.939 });
+    const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'MAIZE', unitCode: 'BAG_50KG', unitQty: 20, declaredBand: 'B' });
+    const bid = await call('POST', `/api/lots/${lot.id}/bids`, session.token, { units: 20, pricePerUnit: 20_600 });
+    expect(bid.statusCode, bid.body).toBeLessThan(300);
+    const { contract } = await acceptOfferThread((bid.json() as { offer: { id: string } }).offer.id, 'farmer', farmer.id);
+    // The rate card is unchanged (van: GHS 40 and GHS 4 a km, straight line): only the distance is nearer.
+    const van = await quoteTransport(contract!.id, 'van');
+    expect(van.vehicleClass).toMatchObject({ baseFee: 4000, perKmRate: 400 });
+    expect(van.distanceKm).toBeGreaterThan(90);
+    expect(van.distanceKm).toBeLessThan(120);
+    expect(van.quoteAmount).toBeLessThan(55_000); // about GHS 480 on a GHS 4,120 sale
   });
 
   it('has a session of at most two hours, and an expired or over-long token is refused', async () => {

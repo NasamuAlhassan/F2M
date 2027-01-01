@@ -128,9 +128,13 @@ export interface GuestSession {
   expiresAt: number;
 }
 
-/** Where each kind of guest is: real towns, as in the demo world. */
+/**
+ * Where each kind of guest is: real towns, as in the demo world. The buyer is in Kumasi, near the
+ * farms, as the feed mill is: from Accra a driver's quote on the stage farmer's Techiman maize was
+ * GHS 1,219 on a GHS 4,120 sale (295 km straight, at the van's rate); from Kumasi it is about GHS 480.
+ */
 const PLACES = {
-  buyer: { regionCode: 'GREATER_ACCRA', town: 'Accra', lat: 5.605, lng: -0.171 },
+  buyer: { regionCode: 'ASHANTI', town: 'Kumasi', lat: 6.66, lng: -1.6 },
   farmer: { regionCode: 'ASHANTI', town: 'Ejura', lat: 7.383, lng: -1.356 },
   driver: { regionCode: 'ASHANTI', town: 'Ejisu', lat: 6.72, lng: -1.47 },
 } as const;
