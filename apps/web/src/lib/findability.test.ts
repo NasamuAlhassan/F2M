@@ -99,6 +99,15 @@ describe('what search and link previews see', () => {
     expect(locs).toContain(`${SITE}/phone`);
     // The booth poster: judges and visitors open it without an account.
     expect(locs).toContain(`${SITE}/demo`);
+    // The impact page: a judge reads it from a link, signed in or not.
+    expect(locs).toContain(`${SITE}/impact`);
+  });
+
+  it('the impact page is open to everyone, in the visitor’s shell or the signed-in one', () => {
+    expect(OPEN_ROUTES.has('/impact')).toBe(true);
+    expect(OWN_SIGN_IN).not.toContain('/impact');
+    expect(MAIN).toMatch(/impact: \(\) => import\('\.\/pages\/Impact'\)\.then\(\(m\) => \(\{ Component: m\.ImpactPage \}\)\)/);
+    expect(MAIN).toMatch(/path: '\/impact',\s*element: <OpenToAll \/>/);
   });
 
   it('the booth poster is a public route of its own page, not behind a login', () => {

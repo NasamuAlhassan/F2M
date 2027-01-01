@@ -67,6 +67,7 @@ import { CancelSearch } from '../components/CancelSearch';
 import { NeedsSignal, sendDriverStep, useOutbox, withPending } from '../lib/outbox';
 import { DriverWhereabouts, SaveSpot, ShareLocation } from '../components/Tracking';
 import { InspectionCard } from '../components/InspectionCard';
+import { AiTrail } from '../components/AiTrail';
 import { useT } from '../lib/i18n';
 import { deadline, useNowClock, type Deadline } from '../lib/time';
 import { stagePace } from '../lib/stage';
@@ -230,6 +231,7 @@ function DealBody({ view, sample, queryKey }: { view: DealView; sample: boolean;
       {view.viewer === 'buyer' && <PayInstructions items={view.payInstructions} />}
       <MoneyCard view={view} />
       <InspectionCard view={view} sample={sample} queryKey={queryKey} />
+      <AiTrail view={view} sample={sample} />
       <Timeline view={view} />
       <RateCard dealId={view.deal.id} ratings={view.ratings} queryKey={queryKey} sample={sample} />
       <PeopleCard view={view} />
