@@ -4,6 +4,8 @@ import {
   carrierCallbackUrl,
   carrierRequestAllowed,
   config,
+  dialLine,
+  resolveText,
   DomainError,
   endCallFromGateway,
   findOutboundCall,
@@ -15,7 +17,6 @@ import {
   normalizePhone,
   queueSms,
   startInboundCall,
-  t,
   getMediaStore,
   mediaUrlAbsolute,
 } from '@ftm/core';
@@ -159,7 +160,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       const locale = (await getFarmerByPhone(phone))?.locale ?? 'en';
       return reply
         .type('application/xml')
-        .send(await sayResponse(t(locale, 'voice.list.failed', { code: config.USSD_SHORTCODE }), locale));
+        .send(await sayResponse(resolveText(locale, dialLine('voice.list.failed')), locale));
     }
 
     async function answerCall() {
@@ -183,7 +184,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       if (!number) {
         return reply
           .type('application/xml')
-          .send(await sayResponse(t(locale, 'voice.list.notRegistered', { code: config.USSD_SHORTCODE }), locale));
+          .send(await sayResponse(resolveText(locale, dialLine('voice.list.notRegistered')), locale));
       }
       const call = await startInboundCall({ phone: number, locale, sessionRef: body.sessionId });
       return reply.type('application/xml').send(await answer(call.id));

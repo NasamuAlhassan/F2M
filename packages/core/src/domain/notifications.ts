@@ -2,7 +2,7 @@ import { and, asc, desc, eq, lt, sql } from 'drizzle-orm';
 import { config, PLACEHOLDER_USSD_SHORTCODE } from '../config';
 import { db } from '../db/client';
 import { notifications, settings, type Notification } from '../db/schema';
-import { t } from '../i18n';
+import { t, type I18nText } from '../i18n';
 import { publishLive } from './events';
 import { getNotifyProvider } from '../providers/notify/index';
 import { getSetting } from './settings';
@@ -56,6 +56,15 @@ export function withoutDialLine(text: string, code: string): string {
     .filter((sentence) => !sentence.includes(code))
     .join(' ')
     .trim();
+}
+
+/**
+ * A spoken line that may tell the caller to dial the USSD code. A call cannot drop a sentence the way a
+ * text does (withoutDialLine): the words around it would no longer join up. So each such line has a whole
+ * twin without the code, `<key>NoCode`, spoken wherever a text would leave the code out (dialCodeLive).
+ */
+export function dialLine(key: string, params: Record<string, string | number> = {}): I18nText {
+  return dialCodeLive() ? { key, params: { ...params, code: config.USSD_SHORTCODE } } : { key: `${key}NoCode`, params };
 }
 
 /** An SMS as it is sent: the template in the reader's language, without a dial line nobody can use. */

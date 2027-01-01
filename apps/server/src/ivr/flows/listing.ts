@@ -1,5 +1,6 @@
 import {
   config,
+  dialLine,
   DomainError,
   findCommodity,
   getCommodityByCode,
@@ -123,7 +124,7 @@ function notUnderstood(ctx: IvrCtx, field: string, keypadNode?: string): IvrResu
 }
 
 async function notRegistered(ctx: IvrCtx): Promise<I18nText[] | null> {
-  return await farmerOf(ctx) ? null : [{ key: 'voice.list.notRegistered', params: { code: config.USSD_SHORTCODE } }];
+  return await farmerOf(ctx) ? null : [dialLine('voice.list.notRegistered')];
 }
 
 // ── 1. tell us ───────────────────────────────────────────────────────────
@@ -484,7 +485,7 @@ export async function publishListing(ctx: IvrCtx, opts: { qualityDeclared?: bool
     if (!(err instanceof DomainError)) throw err;
     await saveVoiceListing({ phone: farmer.phone, farmerId: farmer.id, locale: ctx.locale, heard, parsed: d, error: err.message });
     await queueSms({ phone: farmer.phone, locale: farmer.locale, templateKey: 'sms.listingFailed', params: { code: config.USSD_SHORTCODE } });
-    return { end: [{ key: 'voice.listing.couldNot', params: { code: config.USSD_SHORTCODE } }], outcome: { result: 'failed', error: err.code } };
+    return { end: [dialLine('voice.listing.couldNot')], outcome: { result: 'failed', error: err.code } };
   }
 }
 
