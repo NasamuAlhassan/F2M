@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { fastForwardOrder, listOpenOrders } from '../../demo/fastForward';
 import { presenterOnly } from '../../demo/presenter';
 import { resetDemoScene } from '../../demo/reset';
+import { seedDemoWorld } from '../../demo/world';
 import { warmUp } from '../../demo/warmup';
 import { sweepTick } from '../../jobs/sweep';
 
@@ -13,10 +14,13 @@ import { sweepTick } from '../../jobs/sweep';
  */
 
 /**
- * What fills the demo scene after a reset. Nothing yet: the demo world (apps/server/src/demo/world.ts,
- * seedDemoWorld) is being written separately and is wired in here once it lands.
+ * What fills the demo scene after a reset: the made-up demo world (demo/world.ts), small size. The full
+ * world takes about 27,000 queries, too many for one hosted request (60 s); the small one about 3,800,
+ * with every order stage still present. `npm run demo:world` builds the full one on a local database.
  */
-const seedScene = async (): Promise<void> => {};
+const seedScene = async (): Promise<void> => {
+  await seedDemoWorld({ size: 'small' });
+};
 
 export async function demoRoutes(app: FastifyInstance, opts: { seed?: () => Promise<void> } = {}): Promise<void> {
   const seed = opts.seed ?? seedScene;

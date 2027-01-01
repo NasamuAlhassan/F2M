@@ -133,14 +133,20 @@ describe('resetting the scene', () => {
     expect(await getSetting('demo.test.keep')).toBe('yes');
   });
 
-  it('works from the panel with the presenter key, and the shared test buyer can come back', async () => {
+  it('works from the panel with the presenter key, fills the scene with the demo world, and the shared test buyer can come back', async () => {
     config.demoMode = true;
     config.DEMO_PRESENTER_KEY = KEY;
+    await someActivity();
     expect((await app.inject({ method: 'POST', url: '/api/demo/reset' })).statusCode).toBe(401);
     const res = await app.inject({ method: 'POST', url: '/api/demo/reset', headers: { 'x-presenter-key': KEY } });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ ok: true });
-    expect(await count('buyers')).toBe(0);
+    // What was there before is gone; what is there now is the made-up world, all on its fake numbers.
+    const farmers = await db.select({ phone: schema.farmers.phone }).from(schema.farmers);
+    expect(farmers.length).toBeGreaterThan(0);
+    expect(farmers.every((f) => f.phone.startsWith('+23360555'))).toBe(true);
+    expect(await count('lots')).toBeGreaterThan(0);
+    expect(await count('buyers')).toBeGreaterThan(0);
     expect((await testBuyer()).phone).toBe('+233555000123');
-  });
+  }, 120_000);
 });
