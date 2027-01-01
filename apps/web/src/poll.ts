@@ -1,4 +1,5 @@
 import { isLiveUp } from './lib/live';
+import { inStageFrame, stagePace } from './lib/stage';
 
 /**
  * The one knob for every polling cadence. React Query already pauses these
@@ -14,13 +15,19 @@ import { isLiveUp } from './lib/live';
  */
 const whenStreamDown = (ms: number) => (): number | false => (isLiveUp() ? false : ms);
 
+/**
+ * Inside the stage view's frames (/demo/stage, lib/stage.ts), where each step of a live demo must
+ * reach the projector within two seconds. Read once, when the page loads in its frame.
+ */
+export const ON_STAGE = inStageFrame();
+
 export const POLL = {
   /** Money in motion — payments and grading during a live contract. */
-  live: 4000,
+  live: stagePace(4000, ON_STAGE),
   /** Working surfaces — offers, jobs, dashboards the user is acting on. */
-  active: whenStreamDown(5000),
+  active: whenStreamDown(stagePace(5000, ON_STAGE)),
   /** Ambient lists — market lots, notices, contract ledgers. */
-  ambient: whenStreamDown(8000),
+  ambient: whenStreamDown(stagePace(8000, ON_STAGE)),
   /** Slow-moving context — price matrices. */
   slow: whenStreamDown(15000),
 } as const;

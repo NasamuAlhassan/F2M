@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { guestSession } from '../lib/guest';
 import { useT } from '../lib/i18n';
+import { inStageFrame } from '../lib/stage';
 import { usePublicConfig } from './publicConfig';
 
 /**
@@ -15,7 +16,8 @@ import { usePublicConfig } from './publicConfig';
  */
 export function DemoBanner() {
   const { t } = useT();
-  const demo = usePublicConfig()?.demo === true;
+  // Inside the stage view's frames the stage shows it once, across the whole screen (lib/stage.ts).
+  const demo = usePublicConfig()?.demo === true && !inStageFrame();
   useEffect(() => {
     const html = document.documentElement;
     if (demo) html.dataset.demo = 'on';

@@ -29,7 +29,7 @@ interface WarmupLight {
   ms: number;
   detail: string;
 }
-interface OpenOrder {
+export interface OpenOrder {
   id: string;
   state: string;
   crop: string;
@@ -41,7 +41,7 @@ interface OpenOrder {
   createdAt: number;
 }
 
-class PanelError extends Error {
+export class PanelError extends Error {
   constructor(
     message: string,
     readonly status: number,
@@ -51,14 +51,14 @@ class PanelError extends Error {
   }
 }
 
-function readKey(): string {
+export function readKey(): string {
   try {
     return sessionStorage.getItem(KEY_STORE) ?? '';
   } catch {
     return '';
   }
 }
-function keepKey(key: string | null): void {
+export function keepKey(key: string | null): void {
   try {
     if (key) sessionStorage.setItem(KEY_STORE, key);
     else sessionStorage.removeItem(KEY_STORE);
@@ -68,7 +68,7 @@ function keepKey(key: string | null): void {
 }
 
 /** A presenter call. Not the shared api(): a 401 here is a wrong key, never a lost login. */
-async function call<T>(key: string, path: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {
+export async function call<T>(key: string, path: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, { method, headers: { 'x-presenter-key': key }, signal: AbortSignal.timeout(method === 'GET' ? 15_000 : 60_000) });
@@ -154,7 +154,7 @@ export function DemoPanelPage() {
   );
 }
 
-function KeyForm({ onKey }: { onKey: (key: string) => void }) {
+export function KeyForm({ onKey }: { onKey: (key: string) => void }) {
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

@@ -69,6 +69,7 @@ const pages = {
   privacy: () => import('./pages/Privacy').then((m) => ({ Component: m.PrivacyPage })),
   terms: () => import('./pages/Terms').then((m) => ({ Component: m.TermsPage })),
   demoPanel: () => import('./pages/DemoPanel').then((m) => ({ Component: m.DemoPanelPage })),
+  demoStage: () => import('./pages/DemoStage').then((m) => ({ Component: m.DemoStagePage })),
 };
 
 // Once a signed-in person's account is known and the browser is idle, fetch
@@ -250,6 +251,8 @@ const router = createBrowserRouter([
       { path: '/inspector', lazy: pages.inspector, errorElement: <RouteError standalone /> },
       // The presenter's controls (docs/DEMO.md): demo mode only, behind the presenter key; no login.
       { path: '/demo/panel', lazy: pages.demoPanel, errorElement: <RouteError standalone /> },
+      // The stage view for a projector (docs/DEMO.md): the farmer's phone beside the buyer's pages. Same key.
+      { path: '/demo/stage', lazy: pages.demoStage, errorElement: <RouteError standalone /> },
       // A price reporter's page, same idea: no profile needed, the server decides who may report.
       { path: '/report-price', lazy: pages.reportPrice, errorElement: <RouteError standalone /> },
       // The privacy notice is readable before signing up.

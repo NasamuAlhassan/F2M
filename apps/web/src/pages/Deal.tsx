@@ -69,6 +69,8 @@ import { DriverWhereabouts, SaveSpot, ShareLocation } from '../components/Tracki
 import { InspectionCard } from '../components/InspectionCard';
 import { useT } from '../lib/i18n';
 import { deadline, useNowClock, type Deadline } from '../lib/time';
+import { stagePace } from '../lib/stage';
+import { ON_STAGE } from '../poll';
 
 type T = ReturnType<typeof useT>['t'];
 
@@ -115,7 +117,7 @@ export function DealPage() {
         },
       };
     },
-    refetchInterval: sample ? false : 15_000,
+    refetchInterval: sample ? false : stagePace(15_000, ON_STAGE),
   });
 
   const pending = useOutbox();
