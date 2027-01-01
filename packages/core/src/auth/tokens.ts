@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import { config } from '../config';
 import { DomainError } from '../domain/errors';
 
@@ -31,7 +31,22 @@ function supabaseVerifier(): TokenVerifier {
   const issuer = `${base}/auth/v1`;
   // jose caches the key set and refetches on an unknown key id, so key
   // rotation in Supabase needs no restart here.
-  const jwks = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`));
+  const remote = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`));
+  // A key set that cannot be fetched (timeout, error answer, bad JSON, no network) is this
+  // server's trouble, not a sign the person is signed out: answered 503, so the web keeps
+  // the session. A token that no key matches is still an invalid token.
+  const jwks: JWTVerifyGetKey = async (header, token) => {
+    try {
+      return await remote(header, token);
+    } catch (err) {
+      const code = (err as { code?: unknown }).code;
+      const keySetFailed =
+        !(err instanceof errors.JOSEError) || code === 'ERR_JOSE_GENERIC' || code === 'ERR_JWKS_TIMEOUT' || code === 'ERR_JWKS_INVALID';
+      if (!keySetFailed) throw err;
+      console.error('[auth] signing keys could not be fetched:', err);
+      throw new DomainError('Sign-in cannot be checked right now. Try again in a minute.', 'AUTH_UNAVAILABLE', 503);
+    }
+  };
   return async (token) => {
     const { payload } = await jwtVerify(token, jwks, { issuer, audience: 'authenticated' });
     if (!payload.sub) throw new Error('token has no subject');

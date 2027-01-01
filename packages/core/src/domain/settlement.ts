@@ -19,7 +19,7 @@ import { transitionContract } from '../state/contractMachine';
 import { transitionJob } from '../state/deliveryJobMachine';
 import { queueBuyerNotification } from './buyerNotifications';
 import { DomainError, eachOnItsOwn, notFound } from './errors';
-import type { PaymentClaim } from './payments';
+import { collectedOn, type PaymentClaim } from './payments';
 import { ACCOUNTS, postJournal } from './ledger';
 import { refundHold } from './paymentFlow';
 import { liveTransport } from './gradingFlow';
@@ -141,6 +141,7 @@ async function payFarmer(c: Contract, kind: 'advance' | 'balance', amount: numbe
   const referenceId = crypto.randomUUID();
   const payment = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`payout:${c.id}`}, 0))`);
+    if (!(await collectedOn(provider.name, c.id, null, tx))) return null;
     const payouts = await farmerPayouts(c.id);
     if (kind === 'advance' && payouts.some((p) => p.kind === 'advance' && p.status !== 'failed')) return null;
     const committed = payouts.filter((p) => p.status !== 'failed').reduce((sum, p) => sum + p.amount, 0);

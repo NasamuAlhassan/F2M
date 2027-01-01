@@ -152,7 +152,8 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
     try {
       req.login = await verifyAccessToken(token);
     } catch (err) {
-      if (err instanceof DomainError && err.code === 'AUTH_NOT_CONFIGURED') throw err;
+      // The server cannot check logins right now (not set up, or Supabase's keys out of reach): not a 401.
+      if (err instanceof DomainError && (err.code === 'AUTH_NOT_CONFIGURED' || err.code === 'AUTH_UNAVAILABLE')) throw err;
       return false;
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
