@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { allJournalsBalanced, AVAILABLE_LOCALES, buildBoard, config, db, REPO_ROOT, schema } from '@ftm/core';
+import { allJournalsBalanced, AVAILABLE_LOCALES, buildBoard, config, db, getMediaStore, REPO_ROOT, SAMPLE_PHOTOS, schema } from '@ftm/core';
 import { testLoginToken } from '@ftm/core/testing';
+import { inArray, like } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildServer } from '../buildServer';
@@ -203,6 +204,34 @@ describe('the demo world (small)', () => {
     // Nothing was said in any language: no spoken listing, no transcript, no call answered.
     expect(await db.select().from(schema.voiceListings)).toEqual([]);
     for (const c of calls) expect(['pending', 'placing', 'failed'], c.status).toContain(c.status);
+  });
+
+  it('shows real produce photos on its maize, tomato, yam, rice and onion listings, and grades none of them', async () => {
+    const buyer = person('buyer', 'Dennis Tetteh');
+    const { lots } = await get<{ lots: Array<{ id: string; commodityCode: string; photoUrl: string | null }> }>('/api/market/lots', tokenFor(buyer));
+    const photoCrops = ['MAIZE', 'TOMATO', 'YAM', 'RICE', 'ONION'];
+    const shown = lots.filter((l) => photoCrops.includes(l.commodityCode));
+    expect(new Set(shown.map((l) => l.commodityCode))).toEqual(new Set(photoCrops));
+    for (const l of shown) {
+      const slug = /\/photos\/commons\/([a-z0-9-]+)\.jpg$/.exec(l.photoUrl ?? '')?.[1];
+      const sample = SAMPLE_PHOTOS.find((p) => p.slug === slug);
+      expect(sample, `${l.commodityCode}: ${l.photoUrl}`).toBeDefined();
+      expect(sample!.crop).toBe(l.commodityCode);
+      expect(sample!.fromGhana).toBe(true); // a listing never shows the photo taken outside Ghana
+      expect(await getMediaStore().exists(`photos/commons/${slug}.jpg`)).toBe(true);
+    }
+    // Other crops keep the labelled representative photo (no photo of their own).
+    for (const l of lots.filter((x) => !photoCrops.includes(x.commodityCode))) expect(l.photoUrl, l.commodityCode).toBeNull();
+
+    // The photos are listing photos: no order, and no grade read from them.
+    const rows = await db.select().from(schema.photos).where(like(schema.photos.path, 'photos/commons/%'));
+    expect(rows.length).toBeGreaterThanOrEqual(shown.length);
+    expect(rows.every((p) => p.contractId === null && p.gradingId === null)).toBe(true);
+    expect(await db.select().from(schema.gradings).where(inArray(schema.gradings.lotId, shown.map((l) => l.id)))).toEqual([]);
+    // Every grade the world holds is the labelled stand-in: no model was asked about made-up produce.
+    const grades = await db.select().from(schema.gradings);
+    expect(grades.length).toBeGreaterThan(0);
+    expect(grades.every((g) => g.provider === 'mock' && g.model === null && g.readAt === null)).toBe(true);
   });
 });
 

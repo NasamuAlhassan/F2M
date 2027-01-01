@@ -9,6 +9,7 @@
 // exactly that: @fastify/static requires the ESM-only content-disposition, which
 // crashed every request. Bundled, esbuild links them at build time. Reproduce the
 // loader locally with `node --no-experimental-require-module`.
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -34,3 +35,12 @@ const result = await build({
 });
 const bytes = Object.values(result.metafile.outputs).reduce((n, o) => n + o.bytes, 0);
 console.log(`[bundle] dist/server.mjs ready (${(bytes / 1024).toFixed(0)} KB; external: ${external.join(', ')})`);
+
+// The demo world's listing photos (src/demo/photos.ts) sit in the web's public folder; the
+// function gets its own copy beside the bundle (vercel.json includeFiles ships dist/commons).
+const photosFrom = path.join(SERVER, '..', 'web', 'public', 'images', 'commons');
+const photosTo = path.join(SERVER, 'dist', 'commons');
+fs.mkdirSync(photosTo, { recursive: true });
+const photos = fs.readdirSync(photosFrom).filter((f) => f.endsWith('.jpg'));
+for (const f of photos) fs.copyFileSync(path.join(photosFrom, f), path.join(photosTo, f));
+console.log(`[bundle] ${photos.length} sample photos copied to dist/commons`);
