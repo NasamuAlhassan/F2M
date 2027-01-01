@@ -59,7 +59,7 @@ Four tiles in a row, the same as the landing page's "What the AI does". Each til
 | Tile | Drawing | One line | Guard |
 |---|---|---|---|
 | **Grades a photo** | The maize photo with a camera badge (credit below) | A vision model scores it and gives reasons. | Names its model. No model: amber "not read from the photo". |
-| **Reads a request** | "2 tonnes of maize near Tamale by Friday" turning into chips | Rules first. AI fills gaps. | Each chip says "rules" or "AI". The buyer posts. |
+| **Reads a request** | "2 tonnes of maize near Tamale by Friday" turning into chips | Rules first. AI fills gaps. | Each chip says "F2M rules" or "AI suggestion". The buyer posts. |
 | **Speaks your language** | Chips: Twi · Ewe · Dagbani · Hausa · Kusaal | Hears and speaks, through our open-model Space. | Read back. Live only when the farmer presses 1. |
 | **Checks prices** | A line with a shaded range, tagged "Estimate" | Tested on WFP's Ghana prices. | No forecast unless it beats "same as last month". |
 
