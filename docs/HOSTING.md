@@ -73,7 +73,8 @@ timers. Tests use an in-memory PGlite. No Docker, no cloud account.
   | `TTS_PROVIDER` | `space` (spoken calls; without it calls are text) |
   | `ASR_PROVIDER` | `space` (hears spoken answers) |
   | `MT_PROVIDER` | `space` (turns what was said into English) |
-  | `HF_TOKEN` | a Hugging Face read token (optional). Sent with every call to the language Space, so its GPU time counts against that account: 5 minutes a day on a free account, 2 without a token. Also the key for photo grading on the Hugging Face router. Never logged |
+  | `HF_TOKEN` | a Hugging Face read token (optional). Sent with every call to the language Space, so its GPU time counts against that account: 5 minutes a day on a free account, 2 without a token. Also the key for photo grading on the Hugging Face router, and for the second photo grader below. Never logged |
+  | `GRADING_FALLBACK_MODEL` | optional. The second real photo grader, tried once when the first fails, before any stand-in grade. Default: a Qwen vision model on the Hugging Face router, used only when `HF_TOKEN` is set. `off` turns it off; `GRADING_FALLBACK_BASE_URL` and `GRADING_FALLBACK_API_KEY` point it at another host |
   | `PUBLIC_BASE_URL` | leave for now; set in step 4 |
 
 - Deploy. The build creates the tables and reference data. Note the URL, e.g.

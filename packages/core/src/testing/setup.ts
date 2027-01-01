@@ -10,6 +10,7 @@ process.env.DATABASE_URL = ''; // set-but-empty: .env cannot fill it in, and con
 Object.assign(process.env, {
   GRADING_PROVIDER: 'mock',
   HF_TOKEN: '', // a developer's own key never reaches a stubbed Space or grader; tests that need one set it
+  GRADING_FALLBACK_MODEL: 'off', // grader tests pass the second grader they mean to exercise
   LLM_PROVIDER: 'off', // tests that need the assist install a stand-in with setLlmProvider
   STORAGE_PROVIDER: 'disk',
   PAYMENT_PROVIDER: 'mock',

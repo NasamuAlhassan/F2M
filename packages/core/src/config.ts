@@ -60,6 +60,12 @@ const envSchema = z
     // Must exist in the HF router catalog (GET router.huggingface.co/v1/models);
     // the original 7B VL retired from the router, verified live 2026-08-24.
     GRADING_MODEL: z.string().default('Qwen/Qwen3-VL-30B-A3B-Instruct'),
+    // The second real grader, tried once inside the same time budget when the first fails, before
+    // any stand-in. Default: the Hugging Face router with HF_TOKEN (skipped without a key, or when
+    // it is the same host and model as the first). GRADING_FALLBACK_MODEL=off switches it off.
+    GRADING_FALLBACK_BASE_URL: z.string().default('https://router.huggingface.co/v1'),
+    GRADING_FALLBACK_MODEL: z.string().default('Qwen/Qwen3-VL-30B-A3B-Instruct'),
+    GRADING_FALLBACK_API_KEY: blankIsUnset(z.string().optional()),
 
     // Payments are simulated until Phase 3 picks a licensed payment provider
     // (docs/COSTS.md §6). The value still matters: demo-only shortcuts such as
