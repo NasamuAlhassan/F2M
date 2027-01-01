@@ -358,6 +358,8 @@ export function Modal({
   return createPortal(
     <div
       data-type-size={xl ? 'xl' : undefined}
+      // A full-screen layer: in demo mode it opens below the Simulation bar, which stays above it (index.css).
+      data-overlay
       // Phones: the sheet floats 8px in from the sides and the bottom, and
       // keeps 48px (plus the notch) clear above. Desk: centred, 32px clear.
       className="fixed inset-0 z-40 flex items-end justify-center px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-[calc(3rem+env(safe-area-inset-top))] text-[var(--label)] sm:items-center sm:p-8"
