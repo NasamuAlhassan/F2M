@@ -30,6 +30,7 @@ import {
   withLease,
 } from '@ftm/core';
 import type { FastifyBaseLogger } from 'fastify';
+import { sweepGuests } from '../demo/guest';
 
 export interface SweepResult {
   expiredOffers: number;
@@ -113,6 +114,9 @@ export async function sweepOnce(now = Date.now(), opts: { alerts?: boolean } = {
   const smsDelivered = await step(() => sendPendingNotifications(), 0);
   await step(async () => void (await placePendingVoiceCalls()), undefined);
   await step(async () => void (await expireStaleVoiceCalls(now)), undefined);
+  // Demo guests two hours old go, with everything that was theirs (demo/guest.ts). Only logins the
+  // guest route made qualify, so it also clears any left behind after demo mode was switched off.
+  await step(async () => void (await sweepGuests(now)), undefined);
   if (failures.length > 0) throw sweepFailure(failures);
   return {
     expiredOffers,

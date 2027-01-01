@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { api, type LocaleInfo, type Role } from '../api';
 import { AiMark } from '../components/AiMark';
 import { AppIcon, Glyph } from '../components/engrave';
+import { GuestButtons } from '../components/GuestButtons';
 import { ThemeToggle } from '../components/ThemeSwitch';
 import { LangSwitch } from '../components/LangSwitch';
 import { ListRow } from '../components/list';
@@ -334,6 +335,8 @@ function Hero() {
               {t('web.landing.join', 'Join the pilot')}
             </Link>
           </div>
+          {/* Demo mode only: look around as a made-up buyer, farmer or driver, no account needed. */}
+          <GuestButtons className="mt-6 max-w-sm" />
           <p className={`mt-4 max-w-lg text-[var(--label-secondary)] ${bodyCls}`}>
             {/* Honest about the code: none has been applied for (docs/OVERVIEW.md §11). */}
             {tryFirst

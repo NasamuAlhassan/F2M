@@ -26,8 +26,10 @@ declare module 'fastify' {
   interface FastifyRequest {
     /** Set by the role guards: `sub` is the farmer/buyer/driver row id the request acts as. */
     user: { sub: string; kind: Role; authUserId: string };
-    /** Set by authLogin and the role guards: the verified Supabase login. */
+    /** Set by authLogin and the role guards: the verified Supabase login (or a demo guest's, see `guest`). */
     login: VerifiedLogin;
+    /** True when the login is a demo guest's (demo/guest.ts): demo mode only, never a staff desk. */
+    guest: boolean;
     /** Set by authInspector. */
     inspector: Inspector;
     /** Set by authReporter. */

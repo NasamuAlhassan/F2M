@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { guestSession, guestUserId } from './guest';
 import { simSession } from './sim';
 
 /**
@@ -53,15 +54,17 @@ function storedSession(): string | null {
   }
 }
 
-/** True when this browser holds a saved login, read straight from storage. */
+/** True when this browser holds a saved login (a demo guest's included), read straight from storage. */
 export function hasStoredSession(): boolean {
-  return simSession() !== null || storedSession() !== null;
+  return simSession() !== null || guestSession() !== null || storedSession() !== null;
 }
 
 /** That login's id. Read without renewing anything, so it works with no signal. */
 export function storedUserId(): string | null {
   const sim = simSession();
   if (sim) return `sim:${sim.token}`;
+  const guest = guestSession();
+  if (guest) return guestUserId(guest);
   try {
     return (JSON.parse(storedSession() ?? 'null') as { user?: { id?: string } } | null)?.user?.id ?? null;
   } catch {

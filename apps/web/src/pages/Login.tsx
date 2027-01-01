@@ -32,6 +32,7 @@ import { useT, type Translate } from '../lib/i18n';
 import { phoneProblem } from '../lib/phone';
 import { supabaseConfigured } from '../lib/supabase';
 import { SimPicker } from '../components/SimPicker';
+import { GuestButtons } from '../components/GuestButtons';
 import { SkipLink } from '../components/SkipLink';
 
 /**
@@ -784,6 +785,8 @@ export function LoginPage() {
   if (!supabaseConfigured) {
     return (
       <Frame title={t('web.login.titleSignin', 'Sign in')}>
+        {/* Demo mode: looking around needs no Supabase login at all. */}
+        <GuestButtons className="mb-6" />
         <ErrorLine message={t('web.login.notSetUp', 'Signing in is not available on this copy of F2M yet.')} />
       </Frame>
     );
@@ -818,6 +821,8 @@ export function LoginPage() {
           <ErrorLine message={t('web.login.accountUnavailable', 'We could not check your account. Your connection may be weak.')} />
         </div>
       )}
+      {/* Demo mode only: a made-up person of your own, no number or password (components/GuestButtons). */}
+      <GuestButtons className="mb-8" />
       <CredentialsForm mode={mode} setMode={setMode} />
     </Frame>
   );

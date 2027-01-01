@@ -27,6 +27,8 @@ import { adminPriceRoutes } from './routes/api/adminPrices';
 import { caseRoutes } from './routes/api/cases';
 import { devRoutes } from './routes/api/dev';
 import { demoRoutes } from './routes/api/demo';
+import { guestRoutes } from './routes/api/guest';
+import { isGuestToken, verifyGuestToken } from './demo/guest';
 import { kickFastLane, shouldKick } from './demo/kick';
 import { privacyRoutes } from './routes/api/privacy';
 import { inspectionRoutes } from './routes/api/inspections';
@@ -149,12 +151,24 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
     const header = req.headers.authorization ?? '';
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
     if (!token) return false;
-    try {
-      req.login = await verifyAccessToken(token);
-    } catch (err) {
-      // The server cannot check logins right now (not set up, or Supabase's keys out of reach): not a 401.
-      if (err instanceof DomainError && (err.code === 'AUTH_NOT_CONFIGURED' || err.code === 'AUTH_UNAVAILABLE')) throw err;
-      return false;
+    if (isGuestToken(token)) {
+      // A demo guest (demo/guest.ts): honoured only while demo mode is on with nothing real
+      // connected, and refused outright otherwise, however well signed. Never sent to Supabase.
+      const guest = demoModeSafe() ? await verifyGuestToken(token) : null;
+      if (!guest) return false;
+      // A guest is its made-up person: once swept or reset away, the session is over (asked of the
+      // database, not the remembered profiles, which may still hold it for a minute).
+      if (!(await getAccountByAuthUser(guest.authUserId))) return false;
+      req.login = guest;
+      req.guest = true;
+    } else {
+      try {
+        req.login = await verifyAccessToken(token);
+      } catch (err) {
+        // The server cannot check logins right now (not set up, or Supabase's keys out of reach): not a 401.
+        if (err instanceof DomainError && (err.code === 'AUTH_NOT_CONFIGURED' || err.code === 'AUTH_UNAVAILABLE')) throw err;
+        return false;
+      }
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       const wait = writeLimiter.hit(req.login.authUserId);
@@ -193,6 +207,9 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
   };
   app.decorateRequest('user', null as unknown as FastifyRequest['user']);
   app.decorateRequest('login', null as unknown as FastifyRequest['login']);
+  app.decorateRequest('guest', false);
+  // Staff desks (reviewer, inspector, price reporter) never open to a demo guest, whatever its id.
+  const staffOnly = (reply: FastifyReply, message: string) => reply.code(403).send({ error: { code: 'FORBIDDEN', message } });
   app.decorate('authLogin', async (req: FastifyRequest, reply: FastifyReply) => {
     if (!(await readLogin(req, reply))) return unauthorized(reply, 'Sign in required');
   });
@@ -201,7 +218,7 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
   // while "Confirm phone" is off). No farmer/buyer/driver profile is needed or consulted.
   app.decorate('authAdmin', async (req: FastifyRequest, reply: FastifyReply) => {
     if (!(await readLogin(req, reply))) return unauthorized(reply, 'Reviewer login required');
-    if (!config.adminUserIds.includes(req.login.authUserId)) {
+    if (req.guest || !config.adminUserIds.includes(req.login.authUserId)) {
       return reply.code(403).send({ error: { code: 'FORBIDDEN', message: 'Reviewer login required' } });
     }
   });
@@ -209,6 +226,7 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
   app.decorateRequest('inspector', null as unknown as FastifyRequest['inspector']);
   app.decorate('authInspector', async (req: FastifyRequest, reply: FastifyReply) => {
     if (!(await readLogin(req, reply))) return unauthorized(reply, 'Inspector login required');
+    if (req.guest) return staffOnly(reply, 'Inspector login required');
     const inspector = await inspectorForLogin(req.login.authUserId);
     if (!inspector) return reply.code(403).send({ error: { code: 'FORBIDDEN', message: 'Inspector login required' } });
     req.inspector = inspector;
@@ -217,6 +235,7 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
   app.decorateRequest('reporter', null as unknown as FastifyRequest['reporter']);
   app.decorate('authReporter', async (req: FastifyRequest, reply: FastifyReply) => {
     if (!(await readLogin(req, reply))) return unauthorized(reply, 'Reporter login required');
+    if (req.guest) return staffOnly(reply, 'Reporter login required');
     const reporter = await reporterForLogin(req.login.authUserId);
     if (!reporter) return reply.code(403).send({ error: { code: 'FORBIDDEN', message: 'Reporter login required' } });
     req.reporter = reporter;
@@ -314,6 +333,8 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
   if (config.simulatorEnabled) await app.register(devRoutes, { prefix: '/api' });
   // The presenter panel's routes (/demo/panel, docs/DEMO.md), also simulator-only, and behind the presenter key.
   if (config.simulatorEnabled) await app.register(demoRoutes, { prefix: '/api' });
+  // "Look around as a guest": no key, demo mode only (the route checks it on every call).
+  if (config.simulatorEnabled) await app.register(guestRoutes, { prefix: '/api' });
 
   // In production the built portal ships inside public/ (see Dockerfile), so
   // client-side routes must survive a hard refresh — a buyer scanning a QR
