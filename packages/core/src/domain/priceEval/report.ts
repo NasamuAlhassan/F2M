@@ -285,10 +285,26 @@ export function renderMarkdown(data: ReportData): string {
   if (!data.devOnly) {
     for (const h of PRODUCT_HORIZONS) {
       const b = bestAt(w, 'holdout', h);
-      if (b) out.push(`- **Held-out, ${h} month${h > 1 ? 's' : ''} ahead, national wholesale (pooled).** Best method: ${label(data, b.method)}, error ${num(b.relMase)}x naive's (relative MASE), median error ${pct(b.mdape)} against naive's ${pct(b.naiveMdape)}; Diebold-Mariano p = ${pv(b.dm?.p)} (panel test over ${b.dm?.n ?? 0} months, not a pre-registered adoption test).`);
+      if (b) {
+        const lead = b.relMase! < 1 ? `Best method: ${label(data, b.method)}, error ${num(b.relMase)}x naive's` : `No method beat naive; the closest was ${label(data, b.method)}, error ${num(b.relMase)}x naive's`;
+        out.push(`- **Held-out, ${h} month${h > 1 ? 's' : ''} ahead, national wholesale (pooled).** ${lead} (relative MASE), median error ${pct(b.mdape)} against naive's ${pct(b.naiveMdape)}; Diebold-Mariano p = ${pv(b.dm?.p)} (panel test over ${b.dm?.n ?? 0} months, not a pre-registered adoption test).`);
+      }
     }
     out.push(
       `- **Adoption.** ${ran.length} of ${tests.length} pre-registered tests could run; ${passed.length} passed (raw p < ${ADOPT_P} with a lower loss than naive)${passed.length ? `: ${passed.map((t) => `${t.kind === 'pooled' ? 'pooled' : t.crop} at ${t.h} month(s) with ${label(data, t.method)} (Holm p ${pv(t.pHolm)})`).join('; ')}` : ''}. ${passed.some((t) => (t.pHolm ?? 1) < ADOPT_P) ? 'Some pass after Holm correction too.' : passed.length ? 'None survives the Holm correction for the number of tests.' : ''}`,
+    );
+    const worse = ran.filter((t) => t.holdout?.dm && t.holdout.dm.p < ADOPT_P && t.holdout.dm.meanDiff > 0);
+    if (worse.length) out.push(`- **Significant losses.** ${worse.length} of the ${ran.length} tests came out significantly *worse* than naive (p < ${ADOPT_P}, higher loss): ${worse.map((t) => `${t.kind === 'pooled' ? 'pooled' : t.crop} at ${t.h} month(s) with ${label(data, t.method)} (${num(t.holdout!.relMase)}x naive's error, p ${pv(t.holdout!.dm!.p)})`).join('; ')}.`);
+    const f2m = (scope: string, h: number) => w.pooled.find((p) => p.scope === scope && p.period === 'holdout' && p.h === h && p.method === 'f2mOutlook');
+    const fo = f2m('national', 1);
+    const fm = f2m('market', 1);
+    if (fo && fo.relMase !== null) {
+      out.push(`- **F2M's current seasonal outlook, scored as a forecast.** Held-out, 1 month ahead: ${num(fo.relMase)}x naive's error on national series (p ${pv(fo.dm?.p)}), direction right on ${fo.direction.right} of ${fo.direction.moves} moves above ${pct(m.options.moveBand, 0)}${fm && fm.relMase !== null ? `; ${num(fm.relMase)}x on market series (it moves F2M's cross-market estimate, so it carries the gap between one market and the rest)` : ''}. The product already hides this outlook unless it beats naive in its own backtest (SKILL_GATE) on official data less than 92 days old; this evaluation supports keeping that gate.`);
+    }
+    out.push(
+      passed.length
+        ? `- **Decision.** ${passed.length} pre-registered test(s) passed; each may enter the product only behind SKILL_GATE, labelled an estimate and never shown as a price.`
+        : `- **Decision.** Nothing passed, so nothing goes into the product: F2M keeps its current outlook rules unchanged (shown only when it beats naive in its own backtest, always labelled an estimate, never shown as a price, never used to set a price). With this file, whose last month is ${m.file.lastDate.slice(0, 7)}, the product marks every outlook stale and shows none.`,
     );
   }
   out.push(`- **Data.** ${w.screen.filter((s) => s.flagged).length} wholesale and ${r.screen.filter((s) => s.flagged).length} retail commodity series fail a unit-consistency screen (prices jumping more than ${JUMP_FACTOR}x from one month to the next in over ${pct(JUMP_SHARE_MAX, 0)} of market moves, mostly after 2019) and are reported separately, never pooled. The file stops in ${m.file.lastDate.slice(0, 7)}.`);
@@ -303,6 +319,8 @@ export function renderMarkdown(data: ReportData): string {
     );
     out.push('');
     out.push(adoptionTable(data));
+    out.push('');
+    out.push(`"DM p" is two-sided: a small p with a held-out relative MASE above 1 means significantly *worse* than naive, and does not pass. Holm p adjusts each p for the ${(data.adoption ?? []).filter((t) => t.skipped === null).length} tests that ran.`);
     out.push('');
   }
 
@@ -489,6 +507,8 @@ export function renderMarkdown(data: ReportData): string {
   out.push('- **Changing composition.** The national median is over whichever markets reported that month; markets joining or leaving move it.');
   out.push('- **No outside drivers.** No rainfall, fuel, exchange-rate or harvest-size data enter any method.');
   out.push('- **Intervals assume the past errors repeat.** They are cut from each method\'s own earlier errors; a new regime (as in 2022-23) widens real errors before the intervals catch up.');
+  out.push(`- **Pre-registration is a commit, not an outside registry.** The protocol was committed${m.protocolCommit ? ` (\`${m.protocolCommit}\`)` : ''} before the first held-out score was computed, and development runs used \`--dev-only\`; a reader has to trust this repository's history. Development-period results did shape the design (the log-scale MASE, the quality screen, the ensemble). While diagnosing the unit breaks, the raw national Tomatoes (local) wholesale prices for every month, held-out months included, were printed; no held-out forecast score was seen, and that series is excluded by the screen.`);
+  out.push('- **Many comparisons.** The descriptive tables hold thousands of tests; read single ▲ / ▼ marks there as leads, not findings. Only the pre-registered family decides anything.');
   out.push('');
 
   // ── Reproduce
