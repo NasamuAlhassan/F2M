@@ -8,6 +8,7 @@ import { OfflineBar } from '../components/OfflineBar';
 import { SkipLink } from '../components/SkipLink';
 import { btnGhostCls, btnTintedCls, BusyLabel, Card, EmptyState, errorText, GradeBadge, gradeNote, PageHeader, Skeleton, toast } from '../components/ui';
 import { usePublicConfig } from '../components/publicConfig';
+import { certificationGrader } from '../lib/grader';
 import { useT } from '../lib/i18n';
 import { useScrolled } from '../lib/useScrolled';
 import { TraceEventLog } from './Trace';
@@ -38,10 +39,10 @@ function BoldMarked({ text }: { text: string }) {
 }
 
 /** One field of the pass: a Footnote label over its value, as on a Wallet pass. */
-function PassField({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
+function PassField({ label, children, wide, warn }: { label: string; children: ReactNode; wide?: boolean; warn?: boolean }) {
   return (
     <div className={`min-w-0 ${wide ? 'col-span-2' : ''}`}>
-      <dt className="text-footnote text-[var(--label-secondary)]">{label}</dt>
+      <dt className={`text-footnote ${warn ? 'font-semibold text-[var(--orange)]' : 'text-[var(--label-secondary)]'}`}>{label}</dt>
       <dd className="mt-0.5 break-words text-body text-[var(--label)]">{children}</dd>
     </div>
   );
@@ -124,6 +125,9 @@ export function PublicTracePage() {
   const declared = lot ? lot.qualityDeclared !== false : false;
   const shownGrade = data ? (data.certification?.gradeBand ?? (declared ? data.lot.declaredBand : null)) : null;
   const accent = data ? cropAccent(data.lot.commodityCode) : null;
+  // Who gave the grade: a named model, an inspector, or the stand-in, which is never called AI.
+  const grader = data ? certificationGrader(data.certification, gradedByInspector(data)) : null;
+  const standIn = grader?.kind === 'standin';
 
   return (
     <div className="min-h-dvh bg-[var(--bg-grouped)]">
@@ -244,6 +248,11 @@ export function PublicTracePage() {
                           {t('web.publicTrace.declaredGrade', 'farmer’s own grade')}
                         </span>
                       )}
+                      {standIn && (
+                        <span className="max-w-24 text-center text-footnote font-semibold text-[var(--orange)]">
+                          {t('web.publicTrace.standinShort', 'stand-in grade')}
+                        </span>
+                      )}
                     </span>
                   ) : (
                     // Owner decision: a lot listed with no grade says so plainly, with no seal and no colour.
@@ -275,7 +284,14 @@ export function PublicTracePage() {
                   <PassField label={t('web.publicTrace.fieldListed', 'Listed')}>{shortDate(lot.createdAt, code)}</PassField>
                   {data.certification && (
                     <PassField
-                      label={gradedByInspector(data) ? t('web.publicTrace.checkedByInspector', 'Checked by an independent inspector') : t('web.publicTrace.checkedByAi', 'Checked by AI')}
+                      label={
+                        grader?.kind === 'inspector'
+                          ? t('web.publicTrace.checkedByInspector', 'Checked by an independent inspector')
+                          : standIn
+                            ? t('web.common.standinGrade', 'Stand-in grade · not read from the photo')
+                            : t('web.publicTrace.checkedByAi', 'Checked by AI')
+                      }
+                      warn={standIn}
                       wide
                     >
                       {(data.certification.gradeBand ?? lot.declaredBand) === 'REJECT'
@@ -283,7 +299,7 @@ export function PublicTracePage() {
                         : t('web.publicTrace.gradeBig', 'Grade {g}', { g: data.certification.gradeBand ?? lot.declaredBand })}
                       <span className="text-[var(--label-secondary)]">
                         {' · '}
-                        {data.certification.confidence !== null && (
+                        {data.certification.confidence !== null && !standIn && (
                           <>
                             {t('web.publicTrace.sure', '{pct}% sure', {
                               pct: (data.certification.confidence * 100).toFixed(0),
@@ -291,7 +307,13 @@ export function PublicTracePage() {
                             {' · '}
                           </>
                         )}
-                        {shortDate(data.certification.gradedAt, code)}
+                        {grader?.kind === 'ai' && grader.model && (
+                          <>
+                            <span className="serial font-normal">{grader.model}</span>
+                            {' · '}
+                          </>
+                        )}
+                        {shortDate(grader?.kind === 'ai' && grader.readAt !== null ? grader.readAt : data.certification.gradedAt, code)}
                       </span>
                     </PassField>
                   )}
@@ -365,6 +387,7 @@ export function PublicTracePage() {
  */
 function gradedByInspector(trace: PublicTrace): boolean {
   const c = trace.certification;
+  if (c?.grader) return c.grader.kind === 'inspector';
   return !!c && c.confidence === null && trace.events.some((e) => e.type === 'INSPECTED' && c.gradedAt >= e.createdAt);
 }
 
@@ -384,7 +407,8 @@ function Journey({
   const first = (types: string[]): TraceEvent | undefined =>
     trace.events.filter((e) => types.includes(e.type)).sort((a, b) => a.createdAt - b.createdAt)[0];
   const grade = trace.certification?.gradeBand;
-  const stops: Array<{ key: string; title: string; detail?: string; at?: number }> = [
+  const standIn = certificationGrader(trace.certification, gradedByInspector(trace))?.kind === 'standin';
+  const stops: Array<{ key: string; title: string; detail?: string; warn?: boolean; at?: number }> = [
     {
       key: 'listed',
       title: farmerName
@@ -406,12 +430,22 @@ function Journey({
     { key: 'collected', title: t('web.publicTrace.jCollected', 'Collected from the farm'), at: first(['PICKUP_CONFIRMED', 'IN_TRANSIT'])?.createdAt },
     {
       key: 'graded',
-      title: grade && grade !== 'REJECT' ? t('web.publicTrace.jGraded', 'Checked: grade {g}', { g: grade }) : t('web.publicTrace.jGradedPlain', 'Quality checked'),
-      detail: gradedByInspector(trace)
-        ? t('web.publicTrace.jGradedInspector', 'By an independent inspector.')
-        : trace.certification?.confidence != null
-          ? t('web.publicTrace.jGradedHow', 'From photos taken at pickup, {pct}% sure', { pct: (trace.certification.confidence * 100).toFixed(0) })
-          : undefined,
+      // A stand-in grade is not a check: it says what it is, in amber.
+      title: standIn
+        ? grade === 'REJECT'
+          ? t('web.publicTrace.rejected', 'Rejected')
+          : t('web.publicTrace.gradeBig', 'Grade {g}', { g: grade ?? '' })
+        : grade && grade !== 'REJECT'
+          ? t('web.publicTrace.jGraded', 'Checked: grade {g}', { g: grade })
+          : t('web.publicTrace.jGradedPlain', 'Quality checked'),
+      detail: standIn
+        ? t('web.common.standinGrade', 'Stand-in grade · not read from the photo')
+        : gradedByInspector(trace)
+          ? t('web.publicTrace.jGradedInspector', 'By an independent inspector.')
+          : trace.certification?.confidence != null
+            ? t('web.publicTrace.jGradedHow', 'From photos taken at pickup, {pct}% sure', { pct: (trace.certification.confidence * 100).toFixed(0) })
+            : undefined,
+      warn: standIn,
       at: first(['GRADED', 'DISPUTE_RESOLVED'])?.createdAt,
     },
     { key: 'road', title: t('web.publicTrace.jRoad', 'On the road to market'), at: first(['DRIVER_DEPARTED'])?.createdAt },
@@ -464,7 +498,9 @@ function Journey({
                   {s.title}
                 </p>
                 {s.at && <p className="serial text-footnote font-normal text-[var(--label-secondary)]">{dateTime(s.at, code)}</p>}
-                {done && s.detail && <p className="mt-0.5 text-subhead text-[var(--label-secondary)]">{s.detail}</p>}
+                {done && s.detail && (
+                  <p className={`mt-0.5 text-subhead ${s.warn ? 'font-semibold text-[var(--orange)]' : 'text-[var(--label-secondary)]'}`}>{s.detail}</p>
+                )}
               </div>
             </li>
           );

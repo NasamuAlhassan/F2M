@@ -65,6 +65,8 @@ export interface DealEvent {
     amount?: number;
     kg?: number;
     grade?: string;
+    /** graded: the stand-in gave this grade (its band comes from the photo bytes, not from looking). */
+    standin?: boolean;
     pricePerKg?: number;
     pricePerUnit?: number;
     units?: number;

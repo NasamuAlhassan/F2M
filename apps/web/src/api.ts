@@ -1,5 +1,6 @@
 // Thin fetch client. All calls ride the Vite proxy to the Fastify API.
 import { accessToken } from './lib/session';
+import type { Grader, PublicGrader } from './lib/grader';
 
 export interface PriceTerms {
   A: number;
@@ -246,6 +247,8 @@ export interface ContractDetail {
     status: string;
     reasons: Array<{ criterion: string; observation: string; bandForCriterion: string }>;
     createdAt: number;
+    /** Who gave the grade: a named model and when it read which photos, the stand-in, or an inspector. Newer servers only. */
+    grader?: Grader | null;
   }>;
   trace: TraceEvent[];
 }
@@ -372,7 +375,8 @@ export interface PublicTrace {
     createdAt: number;
   };
   farmer: { name: string; regionName: string; district: string | null } | null;
-  certification: { gradeBand: string | null; confidence: number | null; model: string | null; gradedAt: number } | null;
+  /** `grader`: who gave the grade (newer servers only). A stand-in grade is never shown as AI. */
+  certification: { gradeBand: string | null; confidence: number | null; model: string | null; gradedAt: number; grader?: PublicGrader | null } | null;
   events: TraceEvent[];
 }
 
