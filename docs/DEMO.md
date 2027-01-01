@@ -90,6 +90,13 @@ reloads both halves and goes back to step 1.
 The buyer half shows whoever is signed in on that browser. Sign the buyer in first, or press
 **Look around as a buyer** in it. The sun/moon button sets light or dark for the whole screen.
 
+The Demo phone's ringer starts off on stage (the **Ringer** button is at the top). While it is off,
+a call is held silently: no incoming-call screen, the green key stays **Dial**, and a small "Missed
+call from Farm to Market" line appears under the number until the menu is opened. The call ends
+unanswered, as any unanswered call does: the server tries once more and the text goes out as usual.
+Turning the ringer on makes calls ring again, a call still live included. Everywhere else the phone
+rings as before, muted or not.
+
 ## Before you start (10 minutes ahead)
 
 1. **Wake the models.** Open `/demo/panel` and wait for three green lights (press

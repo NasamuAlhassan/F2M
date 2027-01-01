@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { inStageFrame, rememberStageSim, ringerMutedAtStart, STAGE_PATH, STAGE_SIM_KEY, stageOrdersQuery, stagePace, stageSim, stepFrom } from './stage';
+import {
+  forgetMissedCall,
+  holdsCallsSilently,
+  incomingCallStep,
+  inStageFrame,
+  noteMissedCall,
+  rememberStageSim,
+  ringerMutedAtStart,
+  STAGE_PATH,
+  STAGE_SIM_KEY,
+  stageOrdersQuery,
+  stagePace,
+  stageSim,
+  stepFrom,
+} from './stage';
 
 describe('the stage view', () => {
   const framed = (path: string) => ({ self: {}, top: { location: { pathname: path } } });
@@ -59,5 +73,56 @@ describe('the stage view', () => {
   it('starts the Demo phone with its ringer off on stage, on everywhere else', () => {
     expect(ringerMutedAtStart(true)).toBe(true);
     expect(ringerMutedAtStart(false)).toBe(false);
+  });
+});
+
+// The owner's rule (2027-01-01): the muted stage phone holds calls silently. No call screen takes
+// over the phone, the green key stays Dial, and the call is left to end unanswered, as any unanswered
+// call does (the server's retry and the text still go out). Nothing is sent to end it.
+describe('the muted Demo phone on stage', () => {
+  it('holds calls silently only on stage with the ringer off', () => {
+    expect(holdsCallsSilently(true, true)).toBe(true);
+    expect(holdsCallsSilently(true, false)).toBe(false); // unmuted: rings as normal
+    expect(holdsCallsSilently(false, true)).toBe(false); // muted anywhere else: the call screen still shows
+    expect(holdsCallsSilently(false, false)).toBe(false);
+    // As it opens on stage, the phone holds calls; everywhere else it rings.
+    expect(holdsCallsSilently(true, ringerMutedAtStart(true))).toBe(true);
+    expect(holdsCallsSilently(false, ringerMutedAtStart(false))).toBe(false);
+  });
+
+  it('notes a call arriving while idle instead of showing the call screen', () => {
+    const silent = holdsCallsSilently(true, true);
+    expect(incomingCallStep('idle', 'call-1', silent)).toBe('hold');
+    // Busy in the menu or on another call: nothing changes, muted or not.
+    expect(incomingCallStep('ussd', 'call-1', silent)).toBeNull();
+    expect(incomingCallStep('incall', 'call-1', silent)).toBeNull();
+    expect(incomingCallStep('idle', null, silent)).toBeNull();
+  });
+
+  it('rings as before everywhere else, and on stage once the ringer is on', () => {
+    expect(incomingCallStep('idle', 'call-1', holdsCallsSilently(false, true))).toBe('ring');
+    expect(incomingCallStep('idle', 'call-1', holdsCallsSilently(false, false))).toBe('ring');
+    expect(incomingCallStep('idle', 'call-1', holdsCallsSilently(true, false))).toBe('ring');
+    // A ringing call cancelled at the far end stops, as before; one still live keeps ringing.
+    expect(incomingCallStep('ringing', null, false)).toBe('stop');
+    expect(incomingCallStep('ringing', 'call-1', false)).toBeNull();
+  });
+
+  it('turns a ringing call into a held one when the ringer goes off on stage', () => {
+    expect(incomingCallStep('ringing', 'call-1', holdsCallsSilently(true, true))).toBe('hold');
+    expect(incomingCallStep('ringing', 'call-1', holdsCallsSilently(false, true))).toBeNull();
+  });
+
+  it('counts each held call once, however often it is seen, and forgets one that rings after all', () => {
+    let noted: readonly string[] = [];
+    noted = noteMissedCall(noted, 'call-1');
+    noted = noteMissedCall(noted, 'call-1'); // seen again on the next poll
+    expect(noted).toEqual(['call-1']);
+    noted = noteMissedCall(noted, 'call-2');
+    expect(noted).toEqual(['call-1', 'call-2']);
+    const same = noteMissedCall(noted, 'call-2');
+    expect(same).toBe(noted); // unchanged: no new render
+    expect(forgetMissedCall(noted, 'call-1')).toEqual(['call-2']); // unmuted, it rang: not missed
+    expect(forgetMissedCall(noted, 'call-9')).toBe(noted);
   });
 });

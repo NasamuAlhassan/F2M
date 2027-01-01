@@ -2221,6 +2221,8 @@
   "web.phone.send": "Send",
   "web.phone.incoming": "Incoming call",
   "web.phone.idleScreen": "Press Dial to open",
+  "web.phone.missedCalls.one": "Missed call from Farm to Market",
+  "web.phone.missedCalls.other": "{count} missed calls from Farm to Market",
   "web.phone.otherInvalid": "Enter a Ghana mobile number.",
   "web.phone.ringer": "Ringer",
   "web.phone.subFarmer": "A basic phone, as a farmer sees it",
