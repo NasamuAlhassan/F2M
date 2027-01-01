@@ -1,9 +1,9 @@
 # Sample produce photos: credits
 
 Six photos from [Wikimedia Commons](https://commons.wikimedia.org/), downloaded once with the
-owner's approval (2027-01-01) and self-hosted here, never hotlinked. Each file here is **resized
-from the original**: at most 1280 px on its long side, turned upright, recompressed as a JPEG at
-quality 82, with its metadata removed. The script that made them is
+owner's approval (2027-01-01) and self-hosted here, never hotlinked. Each file here is
+**resized from the original**: at most 1280 px on its long side, turned upright, recompressed as
+a JPEG at quality 82, with its metadata removed. The script that made them is
 `apps/server/scripts/make-commons-photos.ts`.
 
 Every original is licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). A
