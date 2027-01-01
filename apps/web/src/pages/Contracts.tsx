@@ -208,8 +208,6 @@ export function ContractsPage() {
         return line(t('web.contracts.nextReceive', 'Confirm you received it, or report a problem.'));
       case 'grade':
         return line(t('web.contracts.nextGrade', 'Add a pickup photo and check the grade.'));
-      case 'regrade':
-        return line(t('web.contracts.nextRegrade', '{farmer} questioned the grade. Check it again.', { farmer }));
       case 'arrange_pickup':
         return line(t('web.contracts.nextArrange', 'Book a driver to collect it, or collect it yourself.'));
       case 'retry_transport':
@@ -507,7 +505,7 @@ export function ContractsPage() {
 function legacyAction(state: string): string | null {
   if (state === 'DELIVERED') return 'confirm_receipt';
   if (state === 'PICKUP_CONFIRMED') return 'grade';
-  if (state === 'DISPUTED') return 'regrade';
+  if (state === 'DISPUTED') return 'await_inspection'; // every dispute goes to an inspector (D-070)
   if (state === 'FUNDS_HELD') return 'legacy_transport';
   if (state === 'ACCEPTED' || state === 'FUNDING_FAILED') return 'secure_payment';
   return null;

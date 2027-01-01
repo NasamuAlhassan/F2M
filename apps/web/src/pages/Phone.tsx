@@ -10,7 +10,7 @@ import { useT, type Translate } from '../lib/i18n';
 import { browserStores, clearSimKeys, isKiosk, startIdleCountdown, type IdleCountdown } from '../lib/kiosk';
 import { formatMsisdn, normalizeGh, phoneProblem } from '../lib/phone';
 import { signOut } from '../lib/session';
-import { rememberStageSim, ringerMutedAtStart } from '../lib/stage';
+import { forgetMissedCall, holdsCallsSilently, incomingCallStep, noteMissedCall, rememberStageSim, ringerMutedAtStart, type HandsetMode } from '../lib/stage';
 import { hasStoredSession } from '../lib/supabase';
 import { ON_STAGE } from '../poll';
 import { SkipLink } from '../components/SkipLink';
@@ -49,7 +49,7 @@ import { useScrolled } from '../lib/useScrolled';
  */
 
 type Persona = 'farmer' | 'driver';
-type Mode = 'idle' | 'ussd' | 'ringing' | 'incall';
+type Mode = HandsetMode;
 
 /** Each browser gets its own sandbox SIM per persona: these prefixes plus four
  *  random digits. A shared default number would let any visitor read another
@@ -472,7 +472,7 @@ function PhoneScreen({
   onActivity: () => void;
 }) {
   const i18n = useT();
-  const { t, code } = i18n;
+  const { t, tn, code } = i18n;
   useEffect(() => {
     document.title = `${t('web.phone.tab', 'Demo phone')} · Farm to Market`;
   }, [t]);
@@ -501,6 +501,9 @@ function PhoneScreen({
   const [screen, setScreen] = useState<string>('');
   // On stage the ringer starts off: a call must not ring over the presenter (the button stays in view).
   const [muted, setMuted] = useState(() => ringerMutedAtStart(ON_STAGE));
+  // Calls held silently while muted on stage, by id: the home screen notes them as missed.
+  const [missed, setMissed] = useState<readonly string[]>([]);
+  useEffect(() => setMissed([]), [msisdn]);
   const [clock, setClock] = useState(() => new Date());
   const [busy, setBusy] = useState(false);
   const [wireError, setWireError] = useState<string | null>(null);
@@ -635,18 +638,30 @@ function PhoneScreen({
     [callsQuery.data],
   );
 
+  // Muted on stage, a call is held silently (lib/stage.ts): no call screen, the green key stays Dial,
+  // and a small note says it was missed. Nothing ends it from here: it ends unanswered, as any
+  // unanswered call does, so the server's retry and text go out as usual. Unmuted, it rings.
+  const silent = holdsCallsSilently(ON_STAGE, muted);
   useEffect(() => {
-    if (mode === 'idle' && pending) {
+    const next = incomingCallStep(mode, pending?.id ?? null, silent);
+    if (next === 'ring' && pending) {
       callRef.current = pending;
+      setMissed((m) => forgetMissedCall(m, pending.id));
       setMode('ringing');
       setScreen('');
-    }
-    if (mode === 'ringing' && !pending) {
+    } else if (next === 'hold' && pending) {
+      setMissed((m) => noteMissedCall(m, pending.id));
+      if (mode === 'ringing') {
+        // The ringer went off while it rang: back to the home screen, the call still live.
+        callRef.current = null;
+        setMode('idle');
+      }
+    } else if (next === 'stop') {
       // Cancelled at the far end before it was answered.
       callRef.current = null;
       setMode('idle');
     }
-  }, [pending, mode]);
+  }, [pending, mode, silent]);
 
   useRingtone(mode === 'ringing', muted);
 
@@ -654,6 +669,7 @@ function PhoneScreen({
   const dial = useCallback(async () => {
     sessionRef.current = `sim-${Math.random().toString(36).slice(2, 10)}`;
     historyRef.current = [];
+    setMissed([]); // the presenter has the phone in hand: the note has been seen
     setMode('ussd');
     setBusy(true);
     setWireError(null);
@@ -1212,17 +1228,27 @@ function PhoneScreen({
           )
         )}
       </>
-    ) : screen ? (
-      screen
     ) : (
-      <span>
-        {formatMsisdn(msisdn)}
-        {'\n\n'}
-        {t('web.phone.idleScreen', 'Press Dial to open')}
-        {'\n'}
-        {/* Only this demo answers the code: none has been applied for (docs/OVERVIEW.md §11). */}
-        {t('web.phone.demoCode', '{code} (demo)', { code: SHORTCODE })}
-      </span>
+      <>
+        {screen ? (
+          screen
+        ) : (
+          <span>
+            {formatMsisdn(msisdn)}
+            {'\n\n'}
+            {t('web.phone.idleScreen', 'Press Dial to open')}
+            {'\n'}
+            {/* Only this demo answers the code: none has been applied for (docs/OVERVIEW.md §11). */}
+            {t('web.phone.demoCode', '{code} (demo)', { code: SHORTCODE })}
+          </span>
+        )}
+        {/* A call held silently on stage: one small line, as a handset notes a missed call. */}
+        {mode === 'idle' && missed.length > 0 && (
+          <span className="mt-2 block text-[11px]">
+            ☎ {tn('web.phone.missedCalls', missed.length, { one: 'Missed call from Farm to Market', other: '{count} missed calls from Farm to Market' })}
+          </span>
+        )}
+      </>
     );
 
   // The line being typed, live — a real handset always shows what you have

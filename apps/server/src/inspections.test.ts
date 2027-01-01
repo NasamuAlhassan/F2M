@@ -146,20 +146,25 @@ describe('the finding', () => {
     expect(done).toMatchObject({ place: null, farmer: { phone: null } });
   });
 
+  // The owner's rule (2027-01-01, D-070): the farmer's dispute itself books the inspector. This test
+  // used to dispute, then ask for an inspector as a separate step ("3. Ask an inspector").
   it('settles a disputed AI grade, and a REJECT refunds the buyer', async () => {
     const o = await paidOrder();
     await pickUpWithPhoto(o);
     await runGrading(o.order.id);
-    await disputeGrading(o.order.id, o.farmer.id);
 
-    const screens = await dial(o.farmer.phone, ['3', '1', '3']);
-    expect(screens.at(-2)!.length - 4).toBeLessThanOrEqual(182); // fits one USSD screen
-    expect(screens.at(-2)).toContain('3. Ask an inspector');
-    expect(screens.at(-1)).toMatch(/^END Request received/);
+    const disputed = await dial(o.farmer.phone, ['3', '1', '2']);
+    expect(disputed.at(-1)).toMatch(/^END Request received\. An independent inspector will grade your produce\. Their grade is final\./);
+    expect((await getContract(o.order.id)).state).toBe('DISPUTED');
+    const screens = await dial(o.farmer.phone, ['3', '1']);
+    expect(screens.at(-1)!.length - 4).toBeLessThanOrEqual(182); // fits one USSD screen
+    expect(screens.at(-1)).toContain('Grade disputed. An independent inspector will grade it.');
+    expect(screens.at(-1)).not.toContain('Ask an inspector'); // asked already, by the dispute
     await expect(runGrading(o.order.id)).rejects.toMatchObject({ code: 'INSPECTION_PENDING' });
 
     const inspector = await appoint('auth-inspector-3');
     const row = (await db.select().from(schema.inspections).where(eq(schema.inspections.contractId, o.order.id)))[0]!;
+    expect(row).toMatchObject({ requestedByKind: 'farmer', channel: 'ussd', status: 'requested' });
     await send('POST', `/api/admin/inspections/${row.id}/assign`, admin(), { inspectorId: inspector.id });
     await send('POST', `/api/inspector/jobs/${row.id}/report`, inspector.token, { gradeBand: 'REJECT', observations: 'Mould through three bags' });
     expect((await getContract(o.order.id)).state).toBe('CANCELLED_REFUNDED');
@@ -241,6 +246,8 @@ describe('the finding', () => {
     expect((await listNotificationsForPhone(number)).some((n) => n.message.includes('Do not travel'))).toBe(true);
   });
 
+  // The owner's rule (2027-01-01, D-070): the dispute itself is the farmer's appeal, and no model grades
+  // a disputed order again. This test used to appeal as a second step, and to end with an AI re-grade.
   it('still counts as the farmer\'s appeal when the buyer had asked first, and only once', async () => {
     const o = await paidOrder();
     const id = (await send('POST', `/api/deals/${o.order.id}/inspection`, o.buyerToken, {})).json().inspection.id as string;
@@ -248,15 +255,49 @@ describe('the finding', () => {
     await runGrading(o.order.id); // the buyer's request alone holds nothing back
     await disputeGrading(o.order.id, o.farmer.id);
 
-    expect((await send('GET', `/api/deals/${o.order.id}`, o.farmerToken)).json().canRequestInspection).toBe(true);
-    const appeal = await send('POST', `/api/deals/${o.order.id}/inspection`, o.farmerToken, {});
-    expect(appeal.json()).toMatchObject({ already: false, inspection: { id } });
+    const rows = await db.select().from(schema.inspections).where(eq(schema.inspections.contractId, o.order.id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.appealDueAt).not.toBeNull(); // the buyer's request became the farmer's appeal
+    expect((await send('GET', `/api/deals/${o.order.id}`, o.farmerToken)).json().canRequestInspection).toBe(false);
+    const again = await send('POST', `/api/deals/${o.order.id}/inspection`, o.farmerToken, {});
+    expect(again.json()).toMatchObject({ already: true, inspection: { id } });
     await expect(runGrading(o.order.id)).rejects.toMatchObject({ code: 'INSPECTION_PENDING' });
 
-    // Cancelled and asked again: a new request, but the grade is not held up a second time.
+    // Cancelled and asked again: a new request, not held up a second time, and still no model grades it.
     await send('POST', `/api/admin/inspections/${id}/cancel`, admin(), { reason: 'Nobody available' });
-    await send('POST', `/api/deals/${o.order.id}/inspection`, o.farmerToken, {});
-    await expect(runGrading(o.order.id)).resolves.toMatchObject({ gradeBand: 'C' });
+    expect((await send('GET', `/api/deals/${o.order.id}`, o.farmerToken)).json().next).toMatchObject({ actor: 'f2m', action: 'await_inspection' });
+    const asked = await send('POST', `/api/deals/${o.order.id}/inspection`, o.farmerToken, {});
+    expect(asked.statusCode).toBe(201);
+    await expect(runGrading(o.order.id)).rejects.toMatchObject({ code: 'DISPUTE_FOR_INSPECTOR' });
+    const inspector = await appoint('auth-inspector-10');
+    await send('POST', `/api/admin/inspections/${asked.json().inspection.id}/assign`, admin(), { inspectorId: inspector.id });
+    await send('POST', `/api/inspector/jobs/${asked.json().inspection.id}/report`, inspector.token, { gradeBand: 'B', observations: 'Clean, a little dust' });
+    expect(await getContract(o.order.id)).toMatchObject({ state: 'GRADED', finalGrade: 'B' });
+    expect(await allJournalsBalanced()).toBe(true);
+  });
+
+  it('a farmer who asks for an inspector on the web inside their grade window disputes the grade, even after the buyer asked', async () => {
+    const o = await paidOrder();
+    await pickUpWithPhoto(o);
+    await runGrading(o.order.id); // C, from the stand-in
+    const buyerAsked = await send('POST', `/api/deals/${o.order.id}/inspection`, o.buyerToken, {});
+    expect(buyerAsked.statusCode).toBe(201);
+    expect((await getContract(o.order.id)).state).toBe('GRADED'); // the buyer's request alone changes nothing
+
+    expect((await send('GET', `/api/deals/${o.order.id}`, o.farmerToken)).json().canRequestInspection).toBe(true);
+    const asked = await send('POST', `/api/deals/${o.order.id}/inspection`, o.farmerToken, { reason: 'It is grade A' });
+    expect(asked.statusCode).toBe(201);
+    expect(asked.json().inspection.id).toBe(buyerAsked.json().inspection.id);
+    expect(await getContract(o.order.id)).toMatchObject({ state: 'DISPUTED', disputeNote: 'It is grade A' });
+    expect((await send('GET', `/api/deals/${o.order.id}`, o.buyerToken)).json().next).toMatchObject({ actor: 'f2m', action: 'await_inspection' });
+
+    const inspector = await appoint('auth-inspector-11');
+    await send('POST', `/api/admin/inspections/${asked.json().inspection.id}/assign`, admin(), { inspectorId: inspector.id });
+    const sent = await send('POST', `/api/inspector/jobs/${asked.json().inspection.id}/report`, inspector.token, { gradeBand: 'A', observations: 'Dry, clean, even' });
+    expect(sent.json()).toEqual({ ok: true, appliedAsGrade: true });
+    expect(await getContract(o.order.id)).toMatchObject({ state: 'GRADED', finalGrade: 'A' });
+    expect((await send('GET', `/api/deals/${o.order.id}`, o.farmerToken)).json().canRequestInspection).toBe(false);
+    expect(await allJournalsBalanced()).toBe(true);
   });
 
   it('leaves nothing half done when the report cannot be applied', async () => {

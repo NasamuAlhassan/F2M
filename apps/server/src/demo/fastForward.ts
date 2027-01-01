@@ -1,4 +1,4 @@
-import { config, db, DomainError, getCommodityById, getContract, liveTransport, rejectWaitsUntil, schema, t, type Contract } from '@ftm/core';
+import { config, db, DomainError, getCommodityById, getContract, liveTransport, openInspectionsFor, rejectWaitsUntil, schema, t, type Contract } from '@ftm/core';
 import { and, desc, eq, gt, inArray, notInArray } from 'drizzle-orm';
 
 /**
@@ -106,6 +106,11 @@ export interface OpenOrder {
   farmer: string;
   buyer: string;
   clock: { kind: ClockKind; at: number } | null;
+  /**
+   * An independent inspector has been asked for and has not reported. On a disputed order that
+   * inspector's grade decides it (D-070): the presenter gives the simulated inspector's finding.
+   */
+  inspection: boolean;
   createdAt: number;
 }
 
@@ -138,6 +143,7 @@ export async function listOpenOrders(limit = 40, only: OrderFilter = {}): Promis
   const buyerIds = [...new Set(rows.map((r) => r.buyerId))];
   const farmers = new Map((await db.select({ id: schema.farmers.id, name: schema.farmers.name }).from(schema.farmers).where(inArray(schema.farmers.id, farmerIds))).map((f) => [f.id, f.name]));
   const buyers = new Map((await db.select({ id: schema.buyers.id, name: schema.buyers.name, company: schema.buyers.company }).from(schema.buyers).where(inArray(schema.buyers.id, buyerIds))).map((b) => [b.id, b.company || b.name]));
+  const asked = await openInspectionsFor(rows.map((r) => r.id));
   const out: OpenOrder[] = [];
   for (const c of rows) {
     out.push({
@@ -149,6 +155,7 @@ export async function listOpenOrders(limit = 40, only: OrderFilter = {}): Promis
       farmer: farmers.get(c.farmerId) ?? 'Farmer',
       buyer: buyers.get(c.buyerId) ?? 'Buyer',
       clock: await orderClock(c),
+      inspection: asked.has(c.id),
       createdAt: c.createdAt,
     });
   }

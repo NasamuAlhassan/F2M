@@ -107,3 +107,41 @@ export function stageOrdersQuery(farmerPhone: string | null, buyerId: string | n
 export function ringerMutedAtStart(onStage: boolean): boolean {
   return onStage;
 }
+
+/**
+ * The muted Demo phone on stage holds calls silently (the owner's rule, 2027-01-01): an offer's call
+ * arrives within a second of listing, and a full call screen would take the phone from the presenter.
+ * Only on stage and only with the ringer off; unmuted, or anywhere else, it rings as a phone does.
+ */
+export function holdsCallsSilently(onStage: boolean, muted: boolean): boolean {
+  return onStage && muted;
+}
+
+/** The Demo phone's screen: its home screen, the menu, a call ringing, a call answered. */
+export type HandsetMode = 'idle' | 'ussd' | 'ringing' | 'incall';
+
+/**
+ * What the Demo phone does about the call ringing it (`live`, its id, or null when none is):
+ * ring shows the call screen with Answer and Reject; hold leaves the home screen and the green key
+ * as they are and notes a missed call; stop ends a ringing call the far end cancelled; null changes
+ * nothing. A held call is never ended from here: it ends unanswered, as any unanswered call does,
+ * so the server retries it once and the text goes out as for any call nobody answered.
+ */
+export function incomingCallStep(mode: HandsetMode, live: string | null, silent: boolean): 'ring' | 'hold' | 'stop' | null {
+  if (mode === 'ringing') {
+    if (!live) return 'stop';
+    return silent ? 'hold' : null; // the ringer went off while it rang: hold it instead
+  }
+  if (mode === 'idle' && live) return silent ? 'hold' : 'ring';
+  return null;
+}
+
+/** The calls held silently, by id, each counted once however often the phone sees it. */
+export function noteMissedCall(noted: readonly string[], id: string): readonly string[] {
+  return noted.includes(id) ? noted : [...noted, id];
+}
+
+/** A held call that rang after all (the ringer went on while it was still live) is not missed. */
+export function forgetMissedCall(noted: readonly string[], id: string): readonly string[] {
+  return noted.includes(id) ? noted.filter((n) => n !== id) : noted;
+}

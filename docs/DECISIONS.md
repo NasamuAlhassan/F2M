@@ -695,3 +695,17 @@ The owner's decision. Until now a REJECT from the AI grader cancelled the sale a
 - The AI trail says "AI marked reject · the farmer may ask for an inspector until …", then who decided: the farmer let it stand, asked for an inspector, or the inspector's grade.
 - Why: AI suggests, a person decides. A machine's reading alone must not end a sale or move money.
 - Rejected: keeping the instant refund.
+
+## D-070 · 2027-01-01 · Every dispute goes to an inspector (changes D-069)
+
+The owner's decision. Until now a farmer who disputed an ordinary grade (say a B they thought was an A) got a second grade from the AI, and that re-grade was final. If it said REJECT, the sale ended and the buyer was refunded with no person involved.
+
+- Every dispute, whatever the grade, books an independent inspector whose grade is final. This is the path D-069 gave an AI's reject. The farmer disputes on the phone menu (**2. Dispute**), on a call (press 2) or on the sale page (**Ask for an inspector**, inside the grade window).
+- The model never grades a disputed order again, even after the inspector's time runs out (`DISPUTE_FOR_INSPECTOR`).
+- The inspector's grade moves the money as before. A REJECT refunds the buyer what is still held, and the farmer keeps any advance already sent. A, B or C continues the sale with that grade, which cannot be disputed again.
+- A grade cannot be disputed once an inspector has already reported on the order: the buyer asked after the grade, and the report was kept as evidence. The farmer reports a problem to F2M instead.
+- If a reviewer cancels the inspection, the order stays disputed and either side can ask again.
+- Texts, calls, the phone menu, the sale pages and the AI trail say an inspector will grade it. None of them mentions a re-grade. Orders disputed before this change keep their model re-grade in the record.
+- Demo mode: the presenter panel gives a made-up inspector's grade (A, B, C or Reject) on an order waiting for one, and it counts exactly as a real report. **Skip ahead** cannot grade a disputed order.
+- Why: a contested grade is decided by a person.
+- Rejected: keeping the AI's re-grade as final.

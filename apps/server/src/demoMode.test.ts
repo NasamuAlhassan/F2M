@@ -7,8 +7,10 @@ import {
   config,
   configWarnings,
   confirmPickup,
+  contractEscrowBalance,
   db,
   demoModeSafe,
+  disputeGrading,
   estimatePrice,
   fileClaim,
   getClaim,
@@ -385,6 +387,59 @@ describe('skipping one order ahead', () => {
     expect(row).toMatchObject({ state: 'DELIVERED', farmer: 'Millet Farmer', clock: { kind: 'receipt window' } });
     const settled = (await db.select().from(schema.contracts).where(eq(schema.contracts.state, 'SETTLED'))).map((c) => c.id);
     expect((res.json().orders as Array<{ id: string }>).some((o) => settled.includes(o.id))).toBe(false);
+  });
+});
+
+// The owner's rule (2027-01-01, D-070): every dispute books an inspector whose grade is final. On
+// stage no real inspector can be sent, so the presenter gives a made-up inspector's finding.
+describe('the simulated inspector', () => {
+  const inspect = (id: string, body: unknown, key: string | null = KEY) => send('POST', `/api/demo/orders/${id}/inspect`, { key: key ?? undefined, body });
+
+  it('grades a disputed order with the band the presenter gives: a passing grade continues the sale, and skip ahead still moves it on', async () => {
+    demoOn();
+    const order = await gradedOrder();
+    await disputeGrading(order.contractId, order.farmer.id, 'It is grade A');
+    const listed = (await send('GET', '/api/demo/orders', { key: KEY })).json().orders as Array<{ id: string; state: string; inspection: boolean; clock: unknown }>;
+    expect(listed.find((o) => o.id === order.contractId)).toMatchObject({ state: 'DISPUTED', inspection: true, clock: null });
+    // Skip ahead cannot decide a grade: a person has to.
+    expect((await send('POST', `/api/demo/orders/${order.contractId}/skip`, { key: KEY })).json().moved).toEqual([]);
+
+    expect((await inspect(order.contractId, { gradeBand: 'A' }, null)).statusCode).toBe(401);
+    expect((await inspect(order.contractId, { gradeBand: 'AA' })).statusCode).toBe(400);
+    const res = await inspect(order.contractId, { gradeBand: 'A' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ id: order.contractId, state: 'GRADED', appliedAsGrade: true });
+    expect(await getContract(order.contractId)).toMatchObject({ state: 'GRADED', finalGrade: 'A' });
+    const graded = (await db.select().from(schema.gradings).where(eq(schema.gradings.contractId, order.contractId))).sort((a, b) => b.attempt - a.attempt)[0]!;
+    expect(graded).toMatchObject({ provider: 'inspector', gradeBand: 'A' });
+    const inspector = (await db.select().from(schema.inspectors).where(eq(schema.inspectors.authUserId, 'demo-inspector')))[0]!;
+    expect(inspector.phone).toMatch(/^\+23360555\d{4}$/); // the made-up range no real number uses
+    expect(await allJournalsBalanced()).toBe(true);
+
+    // Nothing left for the inspector; the grade's own clock still skips ahead to delivery.
+    expect((await inspect(order.contractId, { gradeBand: 'B' })).json().error.code).toBe('NO_INSPECTION');
+    const skipped = await send('POST', `/api/demo/orders/${order.contractId}/skip`, { key: KEY });
+    expect(skipped.json()).toMatchObject({ moved: ['dispute window'] });
+    expect((await getContract(order.contractId)).state).toBe('DELIVERED');
+  });
+
+  it('a REJECT from the simulated inspector refunds the buyer what is still held', async () => {
+    demoOn();
+    const order = await gradedOrder();
+    await disputeGrading(order.contractId, order.farmer.id);
+    const res = await inspect(order.contractId, { gradeBand: 'REJECT' });
+    expect(res.json()).toMatchObject({ state: 'CANCELLED_REFUNDED', appliedAsGrade: true });
+    await pollPaymentsOnce();
+    expect(await getContract(order.contractId)).toMatchObject({ state: 'CANCELLED_REFUNDED', endReasonKey: 'grade_reject' });
+    expect(await contractEscrowBalance(order.contractId)).toBe(0);
+    expect(await allJournalsBalanced()).toBe(true);
+  });
+
+  it('is simulated money only', async () => {
+    const order = await gradedOrder();
+    await disputeGrading(order.contractId, order.farmer.id);
+    config.PAYMENT_PROVIDER = 'manual';
+    expect((await inspect(order.contractId, { gradeBand: 'A' })).statusCode).toBe(404);
   });
 });
 

@@ -24,7 +24,7 @@ import {
   setPaymentProvider,
   sweepSettlement,
 } from '@ftm/core';
-import { acceptFor, testBuyer, testBuyerToken, testLoginToken, testToken } from '@ftm/core/testing';
+import { acceptFor, inspectorGrades, testBuyer, testBuyerToken, testLoginToken, testToken } from '@ftm/core/testing';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import sharp from 'sharp';
@@ -274,6 +274,17 @@ describe('who decided the grade, said honestly', () => {
     const d = await gradedDeal({ grader: 'reject', transport: false });
     await disputeGrading(d.contractId, d.farmer.id);
     expect((await trailOf(d.contractId, d.buyerToken)).grade).toMatchObject({ band: 'REJECT', decision: 'questioned', decidedBy: 'farmer' });
+  });
+
+  // The owner's rule (2027-01-01, D-070): every dispute goes to an inspector, whose grade is final.
+  it('an ordinary grade the farmer questions: asked for an inspector, and the inspector’s grade decides', async () => {
+    const d = await gradedDeal({ grader: 'hf', transport: false });
+    await disputeGrading(d.contractId, d.farmer.id, 'It is grade A');
+    expect((await trailOf(d.contractId, d.farmerToken)).grade).toMatchObject({ mark: 'ai', band: 'B', decision: 'questioned', decidedBy: 'farmer' });
+
+    await inspectorGrades(d.contractId, 'A');
+    const trail = await trailOf(d.contractId, d.buyerToken);
+    expect(trail.grade).toMatchObject({ mark: 'person', band: 'A', decision: 'final', decidedBy: 'inspector', grader: { kind: 'inspector' }, confidence: null });
   });
 
   it('the buyer’s receipt inside the farmer’s window closes it early: not the farmer letting it stand', async () => {

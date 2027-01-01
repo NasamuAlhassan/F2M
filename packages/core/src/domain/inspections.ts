@@ -21,7 +21,7 @@ import { queueBuyerNotification } from './buyerNotifications';
 import { getContract } from './contracts';
 import { DomainError, notFound } from './errors';
 import { normalizePhone } from './farmers';
-import { afterGrade, commitGrade, finishedGradings } from './gradingFlow';
+import { afterGrade, canDispute, commitGrade, finishedGradings } from './gradingFlow';
 import { openInspection, standDown, startAppeal } from './inspectionHold';
 import { queueSms } from './notifications';
 import { listPhotosForContract } from './photos';
@@ -183,9 +183,13 @@ export async function requestInspection(input: {
   return { inspection: result.inspection, already: result.already };
 }
 
-/** Whether this side can still ask: nothing asked yet, or a farmer who has not appealed their disputed grade. */
+/**
+ * Whether this side can still ask: nothing asked yet, a farmer who may still dispute the grade (asking
+ * is their dispute, even after the buyer asked: D-070), or one who has not appealed their disputed grade.
+ */
 export async function canAskForInspection(contract: Contract, kind: InspectionParty['kind']): Promise<boolean> {
   if (!canBeInspected(contract)) return false;
+  if (kind === 'farmer' && (await canDispute(contract))) return true;
   const rows = await db.select().from(inspections).where(eq(inspections.contractId, contract.id));
   if (rows.every((r) => r.status === 'cancelled')) return true;
   const open = rows.find((r) => r.status === 'requested' || r.status === 'assigned');

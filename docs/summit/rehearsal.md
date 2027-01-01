@@ -24,7 +24,7 @@ For the live pitch in [pitch.md](pitch.md). Showcase on 27 April 2027 per the of
 - [ ] Run the whole sale once on `/demo/stage`: list on the phone, **Make an offer**, accept with 1, then on the buyer's full record **Confirm goods collected**, **Add a photo**, **Check quality with AI**, **Skip ahead** on that order in the panel, **I have received the goods**.
 - [ ] **Skip ahead** is a required step when the buyer collects. The farmer has 10 minutes to question the grade, and **I have received the goods** waits for that.
 - [ ] A new maize listing gets the demo feed mill's offer within a second, every time (its standing request). Plan for it: practise picking the guest buyer's offer in **My offers** on the menu.
-- [ ] Each offer also calls the farmer. On stage the phone shows the call with the ringer off: practise pressing **Reject**, then opening the menu.
+- [ ] Each offer also calls the farmer. On stage, with the ringer off, the phone holds the call silently: no call screen, only a small "Missed call from Farm to Market" line under the number. Practise opening the menu straight away; the line clears when you dial.
 - [ ] The stage farmer is Kofi Boateng Asare, Techiman, +233 60 555 1005. There is no northern maize farmer in the small world. Ama Serwaa Boakye, Ejura, +233 60 555 1001, is the spare; her phone speaks Twi.
 - [ ] Kofi's phone speaks English by default, so no unreviewed machine Twi shows by surprise. The other farmers keep their regions' languages. To show the switch live: dial, 7 (Language), 2 (Twi). Dial, 7, 1 goes back to English. A reset puts him back in English.
 
@@ -78,7 +78,7 @@ For the live pitch in [pitch.md](pitch.md). Showcase on 27 April 2027 per the of
 | Request parts slow | The rules fill their parts anyway; type the rest | "The rules read it without the AI. The AI only fills gaps." |
 | Match missing | Skip the **Why this farmer** card | None needed |
 | Offer SMS late | **Run sweep now** on the panel | "Texts go out every few seconds in demo mode." |
-| The phone shows an incoming call | Press **Reject**; the offer waits in **My offers** and in Messages | None needed |
+| The phone shows an incoming call | The ringer is on. Press **Reject**, then turn the **Ringer** off; the offer waits in **My offers** and in Messages | None needed |
 | Feed mill's offer accepted by mistake | List again and repeat the offer; else clip D (only the guest buyer's own deal opens on stage) | "A standing request matched her listing too." |
 | **I have received the goods** still missing after **Skip ahead** | **Run sweep now**; else clip C | None needed |
 | Stage stuck or key refused | **Start over**; else separate tabs (Demo phone, buyer's Market); else clip D | None needed |

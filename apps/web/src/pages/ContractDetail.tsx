@@ -70,7 +70,7 @@ const DONE_STATES = ['SETTLED', 'CANCELLED_REFUNDED', 'CANCELLED', 'DECLINED', '
 const TRANSPORT_STATES = ['FUNDS_HELD', 'PICKUP_CONFIRMED', 'GRADED', 'DISPUTED', 'DELIVERED', 'SETTLED'];
 
 /** The buyer's own next move on this page, if any: the status card holds its one filled button. */
-type BuyerStep = 'pickup' | 'photo' | 'grade' | 'deliver' | 'receipt';
+type BuyerStep = 'pickup' | 'photo' | 'grade' | 'inspector' | 'deliver' | 'receipt';
 
 /** UPPER_EAST → "Upper East": region codes never reach the screen raw. */
 const regionLabel = (code: string): string =>
@@ -757,14 +757,17 @@ export function ContractDetailPage() {
   const deliverable = job && (job.state === 'PICKED_UP' || job.state === 'ARRIVED') ? job : null;
   // One next step, worked out once: collecting, then a photo, then the grade,
   // then the goods reaching the buyer. The status card holds its filled button.
+  // A disputed grade is the inspector's to give: nothing for the buyer to press (D-070).
   const step: BuyerStep | null =
     contract.state === 'FUNDS_HELD'
       ? 'pickup'
-      : contract.state === 'PICKUP_CONFIRMED' || contract.state === 'DISPUTED'
-        ? photos.length > 0
-          ? 'grade'
-          : 'photo'
-        : deliverable
+      : contract.state === 'DISPUTED'
+        ? 'inspector'
+        : contract.state === 'PICKUP_CONFIRMED'
+          ? photos.length > 0
+            ? 'grade'
+            : 'photo'
+          : deliverable
           ? 'deliver'
           : contract.state === 'DELIVERED'
             ? 'receipt'
@@ -805,27 +808,25 @@ export function ContractDetailPage() {
       : step === 'photo'
         ? t('web.contract.stepNowPhoto', 'Add a photo of the produce. Then check the quality: the grade fixes the price.')
         : step === 'grade'
-          ? contract.state === 'DISPUTED'
-            ? t('web.contract.stepNowRegrade', '{name} questioned the grade. Check it again: the second grade is final.', { name: farmerName })
-            : t('web.contract.stepNowGrade', 'Check the quality from your photos. Then the price is fixed.')
-          : step === 'deliver'
-            ? gradedNow
-              ? t('web.contract.stepNowDeliverGraded', 'When the goods reach you, confirm you have them. That pays the driver and releases the rest to {name}.', {
-                  name: farmerName,
-                })
-              : t('web.contract.stepNowDeliver', 'When the goods reach you, confirm you have them. That pays the driver.')
-            : step === 'receipt' && !due
-              ? t('web.contract.stepNowReceipt', 'Confirm you received the goods, or report a problem, on the sale page.')
-              : null;
+          ? t('web.contract.stepNowGrade', 'Check the quality from your photos. Then the price is fixed.')
+          : step === 'inspector'
+            ? t('web.contract.stepNowInspector', '{name} disputed the grade. An independent inspector will grade the produce, and their grade is final.', { name: farmerName })
+            : step === 'deliver'
+              ? gradedNow
+                ? t('web.contract.stepNowDeliverGraded', 'When the goods reach you, confirm you have them. That pays the driver and releases the rest to {name}.', {
+                    name: farmerName,
+                  })
+                : t('web.contract.stepNowDeliver', 'When the goods reach you, confirm you have them. That pays the driver.')
+              : step === 'receipt' && !due
+                ? t('web.contract.stepNowReceipt', 'Confirm you received the goods, or report a problem, on the sale page.')
+                : null;
 
   const gradeLabel =
-    contract.state === 'DISPUTED'
-      ? t('web.contract.regrade', 'Check the grade again')
-      : grader === 'ai'
-        ? t('web.contract.grade', 'Check quality with AI')
-        : grader === 'standin'
-          ? t('web.contract.gradeStandin', 'Check quality (stand-in grader)')
-          : t('web.contract.gradePlain', 'Check quality');
+    grader === 'ai'
+      ? t('web.contract.grade', 'Check quality with AI')
+      : grader === 'standin'
+        ? t('web.contract.gradeStandin', 'Check quality (stand-in grader)')
+        : t('web.contract.gradePlain', 'Check quality');
 
   const stepButton: ReactNode =
     step === 'pickup' ? (
@@ -1446,35 +1447,25 @@ export function ContractDetailPage() {
 
       {sheet === 'grade' && (
         <ConfirmSheet
-          title={
-            contract.state === 'DISPUTED'
-              ? t('web.contract.regradeSheetTitle', 'Check the grade again?')
-              : t('web.contract.gradeSheetTitle', 'Check the quality now?')
-          }
+          title={t('web.contract.gradeSheetTitle', 'Check the quality now?')}
           body={
-            contract.state === 'DISPUTED'
-              ? grader === 'ai'
-                ? t('web.contract.regradeSheetBody', 'The AI grades the produce again from your photos. This second grade is final, and it fixes the price.')
-                : grader === 'standin'
-                  ? t('web.contract.regradeSheetBodyStandin', 'The stand-in grader grades it again. It does not read your photos. This second grade is final, and it fixes the price.')
-                  : t('web.contract.regradeSheetBodyPlain', 'This second grade is final, and it fixes the price.')
-              : grader === 'ai'
+            grader === 'ai'
+              ? t(
+                  'web.contract.gradeSheetBody',
+                  'The AI grades the produce from your photos, and the grade fixes the price. If it passes, {name} is paid an advance straight away. If it is rejected, your money comes back to you.',
+                  { name: farmerName },
+                )
+              : grader === 'standin'
                 ? t(
-                    'web.contract.gradeSheetBody',
-                    'The AI grades the produce from your photos, and the grade fixes the price. If it passes, {name} is paid an advance straight away. If it is rejected, your money comes back to you.',
+                    'web.contract.gradeSheetBodyStandin',
+                    'A stand-in grader sets the grade. It does not read your photos. The grade fixes the price. If it passes, {name} is paid an advance straight away. If it is rejected, your money comes back to you.',
                     { name: farmerName },
                   )
-                : grader === 'standin'
-                  ? t(
-                      'web.contract.gradeSheetBodyStandin',
-                      'A stand-in grader sets the grade. It does not read your photos. The grade fixes the price. If it passes, {name} is paid an advance straight away. If it is rejected, your money comes back to you.',
-                      { name: farmerName },
-                    )
-                  : t(
-                      'web.contract.gradeSheetBodyPlain',
-                      'The grade fixes the price. If it passes, {name} is paid an advance straight away. If it is rejected, your money comes back to you.',
-                      { name: farmerName },
-                    )
+                : t(
+                    'web.contract.gradeSheetBodyPlain',
+                    'The grade fixes the price. If it passes, {name} is paid an advance straight away. If it is rejected, your money comes back to you.',
+                    { name: farmerName },
+                  )
           }
           summary={[
             { label: t('web.contract.sumFarmer', 'Farmer'), value: farmerName },

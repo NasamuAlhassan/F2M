@@ -29,7 +29,7 @@ import {
 } from '../db/schema';
 import { t } from '../i18n';
 import { finishedGradings, finishedGradingsFor } from './gradingFlow';
-import { inspectionAhead, inspectionAheadFrom, openInspectionsFor } from './inspectionHold';
+import { inspectionAhead, inspectionAheadFrom, openInspection, openInspectionsFor } from './inspectionHold';
 import { inspectionsForContract, canAskForInspection } from './inspections';
 import { getJobForContract, getJobsForContracts } from './logistics';
 import { notFound } from './errors';
@@ -66,7 +66,6 @@ export interface NextStep {
     | 'go_to_pickup'
     | 'grade'
     | 'review_grade'
-    | 'regrade'
     | 'deliver'
     | 'confirm_receipt'
     | 'answer_claim'
@@ -107,6 +106,8 @@ interface NextStepFacts {
   job: DeliveryJob | undefined;
   /** PICKUP_CONFIRMED and DISPUTED: inspectionAhead. */
   ahead?: (Inspection & { until: number }) | undefined;
+  /** DISPUTED: the open inspection (openInspection), due or overdue. */
+  open?: Inspection | undefined;
   /** GRADED: the newest finished grading (finishedGradings). */
   lastGrading?: Grading | undefined;
   /** CLAIMED: the order's latest claim. */
@@ -119,6 +120,7 @@ export async function dealNextStep(contract: Contract): Promise<NextStep | null>
   return nextStepFrom(contract, {
     job,
     ahead: contract.state === 'PICKUP_CONFIRMED' || contract.state === 'DISPUTED' ? await inspectionAhead(contract) : undefined,
+    open: contract.state === 'DISPUTED' ? await openInspection(contract.id) : undefined,
     lastGrading: contract.state === 'GRADED' ? (await finishedGradings(contract.id))[0] : undefined,
     claim: contract.state === 'CLAIMED' ? await latestClaim(contract.id) : undefined,
   });
@@ -139,11 +141,11 @@ export async function dealNextSteps(list: Contract[], opts: { jobs?: Map<string,
   ]);
   return new Map(list.map((c) => [
     c.id,
-    nextStepFrom(c, { job: jobs.get(c.id), ahead: inspectionAheadFrom(c, open.get(c.id), now), lastGrading: graded.get(c.id)?.[0], claim: claimed.get(c.id) }),
+    nextStepFrom(c, { job: jobs.get(c.id), ahead: inspectionAheadFrom(c, open.get(c.id), now), open: open.get(c.id), lastGrading: graded.get(c.id)?.[0], claim: claimed.get(c.id) }),
   ]));
 }
 
-function nextStepFrom(contract: Contract, { job, ahead, lastGrading, claim }: NextStepFacts): NextStep | null {
+function nextStepFrom(contract: Contract, { job, ahead, open, lastGrading, claim }: NextStepFacts): NextStep | null {
   const liveJob = job && LIVE_JOB.includes(job.state) ? job : undefined;
   switch (contract.state) {
     case 'OFFERED':
@@ -161,7 +163,9 @@ function nextStepFrom(contract: Contract, { job, ahead, lastGrading, claim }: Ne
     case 'PICKUP_CONFIRMED':
     case 'DISPUTED': {
       if (ahead) return { actor: 'f2m', action: 'await_inspection', dueAt: ahead.until, ref: ahead.id };
-      return { actor: 'buyer', action: contract.state === 'DISPUTED' ? 'regrade' : 'grade', dueAt: null }; // pickup photos, then the AI grade
+      // A disputed grade waits for its inspector, however late: no model grades it again (D-070).
+      if (contract.state === 'DISPUTED') return { actor: 'f2m', action: 'await_inspection', dueAt: open?.dueAt ?? null, ref: open?.id };
+      return { actor: 'buyer', action: 'grade', dueAt: null }; // pickup photos, then the AI grade
     }
     case 'GRADED': {
       // An inspector's grade is final, so there is nothing for the farmer to review.

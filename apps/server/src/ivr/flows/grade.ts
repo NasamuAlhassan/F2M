@@ -1,6 +1,7 @@
 import {
   advanceFor,
   agreeGrading,
+  canDispute,
   orderTotal,
   disputeGrading,
   formatGhs,
@@ -54,7 +55,7 @@ async function gradeSay(ctx: IvrCtx): Promise<I18nText[]> {
         reason: standin ? '' : (reasons[0]?.observation ?? ''),
       },
     },
-    { key: contract.state === 'GRADED' && grading?.provider !== 'inspector' ? 'voice.grade.menu' : 'voice.grade.menuNoDispute' },
+    { key: (await canDispute(contract)) ? 'voice.grade.menu' : 'voice.grade.menuNoDispute' },
   ];
 }
 
@@ -83,9 +84,10 @@ async function gradeDigits(digits: string, ctx: IvrCtx): Promise<IvrResult> {
       outcome: { result: 'agreed' },
     };
   }
-  if (digits === '2' && contract.state === 'GRADED' && (await finishedGradings(contractId))[0]?.provider !== 'inspector') {
+  // Her dispute books an independent inspector, whose grade is final (the owner's rule, 2027-01-01).
+  if (digits === '2' && (await canDispute(contract))) {
     await disputeGrading(contractId, farmer.id);
-    return { end: [{ key: 'voice.grade.disputed' }], outcome: { result: 'disputed' } };
+    return { end: [{ key: 'voice.grade.inspectorAsked' }], outcome: { result: 'disputed' } };
   }
   return again('grade_main');
 }

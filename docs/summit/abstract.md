@@ -29,7 +29,7 @@ F2M is a marketplace where a farmer on any phone can do what a buyer on the web 
 
 **The AI.** Each one suggests; a person decides.
 
-- **Photo grading.** A vision model (`qwen/qwen3.8-27b` on Groq; `Qwen/Qwen3-VL-30B-A3B-Instruct` via Hugging Face as second) scores up to three photos against a crop checklist, with reasons. Every grade names its model. With no model, the button says "stand-in grader", the grade shows in amber as "not read from the photo", and real money refuses it. The farmer can dispute once, or ask for an inspector.
+- **Photo grading.** A vision model (`qwen/qwen3.8-27b` on Groq; `Qwen/Qwen3-VL-30B-A3B-Instruct` via Hugging Face as second) scores up to three photos against a crop checklist, with reasons. Every grade names its model. With no model, the button says "stand-in grader", the grade shows in amber as "not read from the photo", and real money refuses it. A farmer who disputes a grade gets an independent inspector, whose grade is final.
 - **Reading text.** Rules read a buyer's request first; an open model (`openai/gpt-oss-120b` on Groq) fills only the gaps, and the same model fills gaps in a spoken listing, never the crop or grade. Each part is marked "F2M rules" or "AI suggestion", and the person checks it first. Phone numbers and e-mail addresses are removed before text leaves the server.
 - **Speech.** Our open-model Hugging Face Space hears, translates and speaks Twi, Ewe, Dagbani, Hausa and Kusaal. A spoken listing is read back and goes live only when the farmer presses 1; after two misses the call switches to the keypad.
 - The price guide, matching, alerts and advice are fixed rules, and the screens say so. The deal page's "AI at work" strip marks each step of a sale AI, F2M rules or Person.

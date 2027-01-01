@@ -210,6 +210,11 @@ describe('voice/IVR (M16)', () => {
 describe('the grade call', () => {
   /** A yam order picked up, photographed and graded B by `grader`; what the farmer hears when she answers the grade call. */
   async function gradeCall(phone: string, grader: 'hf' | 'mock'): Promise<string> {
+    return (await gradedCall(phone, grader)).heard;
+  }
+
+  /** gradeCall, with the call and the order it is about. */
+  async function gradedCall(phone: string, grader: 'hf' | 'mock') {
     const { farmer } = await openBid(phone);
     const order = await acceptFor(farmer.id);
     await pollPaymentsOnce();
@@ -232,13 +237,27 @@ describe('the grade call', () => {
     await runGrading(order.id);
     await placePendingVoiceCalls();
     const call = (await listVoiceCallsForPhone(farmer.phone)).find((c) => c.flow === 'grade')!;
-    return voiceLeg(call.id, phone, `grade-${phone}`);
+    return { heard: await voiceLeg(call.id, phone, `grade-${phone}`), callId: call.id, contractId: order.id, farmer };
   }
 
   it('says what the vision model saw', async () => {
     const heard = await gradeCall('+233207770391', 'hf');
     expect(heard).toContain('The reason given: clean intact tubers');
     expect(heard).toContain('Press 1 if you agree');
+  });
+
+  // The owner's rule (2027-01-01, D-070): a dispute books an independent inspector, whose grade is final.
+  it('takes a 2 as a dispute: an inspector is asked for, and no model grades it again', async () => {
+    const phone = '+233207770393';
+    const { heard, callId, contractId } = await gradedCall(phone, 'hf');
+    expect(heard).toContain('Press 2 to dispute the grade');
+    const said = await voiceLeg(callId, phone, `grade-${phone}`, '2');
+    expect(said).toContain('An independent inspector will grade your produce, and their grade is final');
+    expect(said).not.toMatch(/re-grade/i);
+    expect((await getContract(contractId)).state).toBe('DISPUTED');
+    const booked = await db.select().from(schema.inspections).where(eq(schema.inspections.contractId, contractId));
+    expect(booked).toMatchObject([{ requestedByKind: 'farmer', status: 'requested' }]);
+    await expect(runGrading(contractId)).rejects.toMatchObject({ code: 'INSPECTION_PENDING' });
   });
 
   it('calls a stand-in grade one, gives no reason, and says an inspector can check it', async () => {

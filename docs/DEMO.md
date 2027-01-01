@@ -36,6 +36,7 @@ The presenter opens `/demo/panel` on their own laptop or phone and types the key
 | **Warm up** | wakes the voice and language Space, the AI assist and photo grading, and shows a light for each: green ready, gold slow, red down, grey a stand-in. It runs once when the panel opens. |
 | **Run sweep now** | does all background work at once: offer expiry, payments, messages. |
 | **Skip ahead** (on an order) | moves that order's own clock to now (offer expiry, dispute window, 24-hour receipt window or claim answer time) and runs the sweep. Other orders are not touched. |
+| **A / B / C / Reject** (on an order waiting for the inspector) | the simulated inspector's grade. Every dispute books an independent inspector whose grade is final (D-070), and nobody can be sent to a farm on stage, so the presenter chooses the grade for a made-up "Demo Inspector". It counts exactly like a real inspector's report: a pass continues the sale, a Reject refunds the buyer what is still held and the farmer keeps any advance. Reject asks first. **Skip ahead** cannot grade a disputed order: a person has to. |
 | **Reset scene** | deletes every person, listing, order, payment and message and starts fresh. Crops, regions and published prices stay. **On the hosted site this removes real sign-ups too.** |
 
 ## Guests: looking around without an account
@@ -88,6 +89,13 @@ reloads both halves and goes back to step 1.
 
 The buyer half shows whoever is signed in on that browser. Sign the buyer in first, or press
 **Look around as a buyer** in it. The sun/moon button sets light or dark for the whole screen.
+
+The Demo phone's ringer starts off on stage (the **Ringer** button is at the top). While it is off,
+a call is held silently: no incoming-call screen, the green key stays **Dial**, and a small "Missed
+call from Farm to Market" line appears under the number until the menu is opened. The call ends
+unanswered, as any unanswered call does: the server tries once more and the text goes out as usual.
+Turning the ringer on makes calls ring again, a call still live included. Everywhere else the phone
+rings as before, muted or not.
 
 ## Before you start (10 minutes ahead)
 

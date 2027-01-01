@@ -2,6 +2,7 @@ import { config, DomainError, normalizePhone } from '@ftm/core';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { fastForwardOrder, listOpenOrders } from '../../demo/fastForward';
+import { presenterInspects } from '../../demo/inspector';
 import { presenterOnly } from '../../demo/presenter';
 import { resetDemoScene } from '../../demo/reset';
 import { seedDemoWorld } from '../../demo/world';
@@ -57,6 +58,16 @@ export async function demoRoutes(app: FastifyInstance, opts: { seed?: () => Prom
     const after = (await listOpenOrders(200)).find((o) => o.id === id);
     req.log.info({ contractId: id, moved, ran: tick.ran }, 'demo: order skipped ahead');
     return { id, moved, state: after?.state ?? null, tick: { ran: tick.ran } };
+  });
+
+  // The simulated inspector (demo/inspector.ts): the presenter gives the finding on the order's open
+  // inspection, a disputed grade's included, and it counts exactly as a real inspector's report.
+  app.post('/demo/orders/:id/inspect', guarded, async (req) => {
+    const { id } = req.params as { id: string };
+    const { gradeBand } = z.object({ gradeBand: z.enum(['A', 'B', 'C', 'REJECT']) }).parse(req.body ?? {});
+    const { appliedAsGrade, contract } = await presenterInspects(id, gradeBand);
+    req.log.info({ contractId: id, gradeBand, appliedAsGrade }, 'demo: simulated inspector reported');
+    return { id, state: contract.state, appliedAsGrade };
   });
 
   // One full sweep now, through the same lease as the timers and pg_cron.
