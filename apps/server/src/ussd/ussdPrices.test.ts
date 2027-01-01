@@ -1,10 +1,13 @@
-import { getCommodityByCode, recordPrice, registerFarmer } from '@ftm/core';
-import { beforeAll, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import { config, getCommodityByCode, practicePricesCount, recordPrice, registerFarmer } from '@ftm/core';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { handleUssdRequest } from './index';
 import { endUssdSession } from './machine';
 
 const PHONE = '+233209990042';
 const DAY = 24 * 60 * 60 * 1000;
+const originalDemoMode = config.demoMode;
+const ENGLISH = JSON.parse(fs.readFileSync(new URL('../../../../packages/core/src/i18n/catalogs/en.json', import.meta.url), 'utf8')) as Record<string, string>;
 
 async function dial(phone: string, inputs: string[]): Promise<string[]> {
   const sessionId = `test-${Math.random().toString(36).slice(2)}`;
@@ -66,5 +69,55 @@ describe('USSD sell flow with price advice (D-053)', () => {
   it('still lets her list at the odd price', async () => {
     const responses = await dial(PHONE, [...toPrice, '900', '1']);
     expect(responses[responses.length - 1]).toMatch(/^END/);
+  });
+});
+
+describe('USSD prices where practice prices count (demo mode)', () => {
+  // In demo mode the estimates may rest on the made-up world's practice prices (practicePricesCount,
+  // domain/practice.ts), so every price line says "Practice", as the web's price pages do.
+  const SCREEN = 182;
+  const shown = (screen: string) => [...screen.replace(/^(CON|END) /, '')].length;
+
+  afterEach(() => {
+    config.demoMode = originalDemoMode;
+  });
+
+  it('labels the estimate "Practice" and still fits the screen', async () => {
+    config.demoMode = true;
+    expect(practicePricesCount()).toBe(true);
+    const responses = await dial('+233559990078', ['3', '1']);
+    const prices = responses[responses.length - 1]!;
+    expect(prices).toMatch(/Practice estimate \d{4}-\d\d-\d\d: GHS 4\.\d\d\/kg, \d+ reports\./);
+    expect(prices).not.toContain('F2M estimate');
+    expect(shown(prices)).toBeLessThanOrEqual(SCREEN);
+  });
+
+  it('labels the recent prices on the sell screen "Practice" too', async () => {
+    config.demoMode = true;
+    const responses = await dial(PHONE, ['1', '1', '1', '5', '2', '1']);
+    const priceScreen = responses[responses.length - 1]!;
+    expect(priceScreen).toContain('Practice prices: GHS 3');
+    expect(priceScreen).not.toContain('Recent prices');
+    expect(shown(priceScreen)).toBeLessThanOrEqual(SCREEN);
+  });
+
+  it('says nothing of practice where practice prices do not count', async () => {
+    config.demoMode = false;
+    expect(practicePricesCount()).toBe(false);
+    const prices = (await dial('+233559990079', ['3', '1'])).at(-1)!;
+    expect(prices).toContain('F2M estimate');
+    expect(prices).not.toMatch(/practice/i);
+    const sell = (await dial(PHONE, ['1', '1', '1', '5', '2', '1'])).at(-1)!;
+    expect(sell).toContain('Recent prices: GHS 3');
+    expect(sell).not.toMatch(/practice/i);
+  });
+
+  it('keeps the practice line to the rule every USSD price follows: an estimate, dated, with its count', () => {
+    const line = ENGLISH['ussd.prices.estimatePractice']!;
+    expect(line).toMatch(/^Practice/);
+    expect(line).toMatch(/estimate/i);
+    expect(line).toContain('{date}');
+    expect(line).toContain('{count}');
+    expect(ENGLISH['ussd.sell.rangePractice']).toMatch(/^Practice/);
   });
 });

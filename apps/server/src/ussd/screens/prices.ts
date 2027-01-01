@@ -1,4 +1,4 @@
-import { estimatePrice, formatGhs, getCommodityByCode, listCommodities, listMarketPrices, priceTrend, t, trendText } from '@ftm/core';
+import { estimatePrice, formatGhs, getCommodityByCode, listCommodities, listMarketPrices, practicePricesCount, priceTrend, t, trendText } from '@ftm/core';
 import type { UssdScreen } from '../machine';
 import { invalid, linesThatFit, listLines, pageKeys, paginate, parseSelection } from './common';
 
@@ -37,13 +37,14 @@ export const pricesShow: UssdScreen = {
     const commodity = getCommodityByCode(String(ctx.data.pricesCommodity));
     const listed = await listMarketPrices(commodity.id);
     const reported = listed.filter((p) => !p.sample);
-    // The live number first — from recent deals and reports, with its direction (D-053).
+    // The live number first — from recent deals and reports, with its direction (D-053). Where the
+    // made-up world's practice prices count (demo mode, the practice server), it says "Practice", as the web does.
     const live = await estimatePrice(commodity.id, { regionCode: ctx.farmer?.regionCode });
     const liveLine =
       live && live.confidence !== 'reference'
         ? [
             {
-              key: 'ussd.prices.estimate',
+              key: practicePricesCount() ? 'ussd.prices.estimatePractice' : 'ussd.prices.estimate',
               params: {
                 date: new Date(live.newestAt).toISOString().slice(0, 10),
                 price: formatGhs(live.pricePerKg),

@@ -4,6 +4,7 @@ import {
   guidanceParams,
   listCommodities,
   listUnits,
+  practicePricesCount,
   priceGuidance,
   queueVoiceCall,
   registerLot,
@@ -171,7 +172,8 @@ export const sellPrice: UssdScreen = {
     ];
     // What it has been fetching lately, so the farmer names a price knowing the market (D-053).
     const g = await sellGuidance(ctx, null);
-    if (g?.messageKey === 'price.hint.range') lines.push({ key: g.messageKey, params: guidanceParams(g) });
+    // Where practice prices count (demo mode), the range may rest on them: it says so.
+    if (g?.messageKey === 'price.hint.range') lines.push({ key: practicePricesCount() ? 'ussd.sell.rangePractice' : g.messageKey, params: guidanceParams(g) });
     return lines;
   },
   handleInput: (input, ctx) => {
