@@ -141,7 +141,7 @@ This is the central flow. In the code a listing is a `lot`, a buyer's request is
 | 4 | Buyer pays. The money is held, not sent to the farmer. | Buyer | `FUNDS_HELD` |
 | 5 | (Optional) Buyer asks for a driver; the nearest suitable driver is offered the job | Buyer, driver | Order unchanged; a transport job runs beside it |
 | 6 | Pickup is confirmed | Farmer, buyer or driver | `PICKUP_CONFIRMED` |
-| 7 | Produce is graded from pickup photos (or by an inspector). A grade below the listed one does not change the price; only "reject" does, by refunding the buyer. | Buyer triggers; a grader or inspector decides | `GRADED`. **Farmer is sent 30%.** |
+| 7 | Produce is graded from pickup photos (or by an inspector). A grade below the listed one does not change the price; only "reject" does, by refunding the buyer (an AI's reject first waits through the farmer's window). | Buyer triggers; a grader or inspector decides | `GRADED`. **Farmer is sent 30%.** |
 | 8 | Farmer may dispute the grade within 10 minutes; one re-grade, which is final | Farmer | `DISPUTED`, then back to `GRADED` |
 | 9 | Goods are delivered | Driver or buyer | `DELIVERED` |
 | 10 | Buyer confirms receipt, or says nothing for 24 hours (then it confirms itself) | Buyer | `RECEIVED` |
@@ -153,7 +153,7 @@ This is the central flow. In the code a listing is a `lot`, a buyer's request is
 | --- | --- |
 | Buyer's payment fails | One retry with a fresh reference; then the order is cancelled (`FUNDING_FAILED` → `CANCELLED`) |
 | Nobody picks up in time | 24 hours after the pickup window, the buyer is refunded and the listing reopens (`CANCELLED_REFUNDED`) |
-| Grade is "reject" | Buyer is refunded |
+| Grade is "reject" | From an inspector: the buyer is refunded at once. From the AI: the money stays held through the farmer's grade window (10 minutes). The farmer can ask for an inspector, whose grade decides. If they do not, the buyer is refunded when the window closes (D-069). |
 | Buyer reports a problem on arrival (short weight, quality, damage, late, not delivered) | `CLAIMED`. The buyer proposes a deduction. The farmer has 24 hours to accept or refuse. If refused or unanswered, the undisputed part is paid and a reviewer decides the rest. |
 | A step is pressed twice, or two people act at once | The second one gets "this already changed" and nothing is done twice |
 
