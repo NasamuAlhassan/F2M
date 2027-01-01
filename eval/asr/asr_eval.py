@@ -19,19 +19,19 @@
 # %%
 # Kaggle already has torch. Pin what matters for reproducibility.
 import subprocess, sys
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "transformers>=4.46,<5", "datasets>=3.0,<4", "jiwer==3.0.5", "soundfile", "librosa"], check=True)
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "transformers>=4.46,<5", "jiwer==3.0.5", "soundfile", "librosa"], check=True)
 
 # %%
-import hashlib, heapq, io, json, platform, random, re, time, unicodedata
+import csv, fnmatch, hashlib, heapq, io, json, platform, random, re, time, unicodedata
 import numpy as np
 import soundfile as sf
 import librosa
 import torch
 import jiwer
+import pyarrow
+import pyarrow.parquet as pq
 import transformers
-import datasets
-from datasets import load_dataset, Audio
-from huggingface_hub import HfApi
+from huggingface_hub import HfApi, HfFileSystem
 from transformers import AutoProcessor, Wav2Vec2BertForCTC
 
 SEED = 2027
@@ -45,8 +45,10 @@ RUNS = [
     ("Akan (Twi)", "aka_asr", "PrinceAlhassanNasamu/tekyerema-asr-ctc-twi-v2", "not confirmed"),
     ("Ewe", "ewe_asr", "PrinceAlhassanNasamu/tekyerema-asr-ctc-ewe-v3", "not confirmed"),
 ]
+# Run a subset by naming languages here, e.g. ["Ewe"]; None runs all three.
+LANGUAGES = None
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-print("device:", DEVICE, "| torch", torch.__version__, "| transformers", transformers.__version__, "| datasets", datasets.__version__)
+print("device:", DEVICE, "| torch", torch.__version__, "| transformers", transformers.__version__, "| pyarrow", pyarrow.__version__)
 
 # %% [markdown]
 # ## Text normalisation
@@ -79,12 +81,37 @@ assert norm_b("O ka’ gbaŋ.") == "o ka' gbaŋ"
 # ## A fixed, repeatable sample
 # Every test row gets the key sha256("2027:" + id); the 200 smallest keys are the sample. The same
 # seed always picks the same clips, whatever order the files stream in.
+#
+# The test files are read directly (the file names come from the dataset card's own split
+# patterns), because one Ewe test file carries an extra pandas index column that the dataset's
+# declared layout lacks, which makes the `datasets` loader refuse it.
 
 # %%
+api = HfApi()
+info = api.dataset_info(DATASET)
+dataset_sha = info.sha
+REPO_FILES = api.list_repo_files(DATASET, repo_type="dataset", revision=dataset_sha)
+CONFIGS = {c["config_name"]: c for c in info.card_data.to_dict()["configs"]}
+fs = HfFileSystem()
+
+def test_files(config: str):
+    patterns = []
+    for entry in CONFIGS[config]["data_files"]:
+        if entry["split"] == "test":
+            patterns += entry["path"] if isinstance(entry["path"], list) else [entry["path"]]
+    files = sorted(f for f in REPO_FILES if any(fnmatch.fnmatch(f, p) for p in patterns))
+    assert files, f"no test files for {config}"
+    return files
+
+def test_rows(config: str):
+    for name in test_files(config):
+        with fs.open(f"datasets/{DATASET}@{dataset_sha}/{name}", "rb") as f:
+            for batch in pq.ParquetFile(f).iter_batches(batch_size=32, columns=["id", "speaker_id", "transcription", "audio"]):
+                yield from batch.to_pylist()
+
 def pick_sample(config: str):
-    ds = load_dataset(DATASET, config, split="test", streaming=True).cast_column("audio", Audio(decode=False))
     heap, total = [], 0
-    for row in ds:
+    for row in test_rows(config):
         total += 1
         key = hashlib.sha256(f"{SEED}:{row['id']}".encode()).hexdigest()
         item = (key, row["id"], row["speaker_id"], row["transcription"], row["audio"]["bytes"])
@@ -162,10 +189,10 @@ def rate_with_ci(pairs: np.ndarray):
     return float(round(100 * point, 1)), float(round(100 * lo, 1)), float(round(100 * hi, 1))
 
 # %%
-api = HfApi()
-dataset_sha = api.dataset_info(DATASET).sha
 results, per_clip, started = [], [], time.time()
 for language, config, model_id, held_out in RUNS:
+    if LANGUAGES and language not in LANGUAGES:
+        continue
     t0 = time.time()
     rows, total = pick_sample(config)
     audio = [load_audio(r[4]) for r in rows]
@@ -187,16 +214,22 @@ for language, config, model_id, held_out in RUNS:
     for r, h in zip(rows, hyps):
         per_clip.append({"language": language, "id": r[1], "speaker_id": r[2], "reference": r[3], "hypothesis": h})
     print(json.dumps(entry, ensure_ascii=False))
+    # Saved as each language finishes, so a later failure loses nothing already measured.
+    with open(f"results_{config}.json", "w", encoding="utf-8") as f:
+        json.dump(entry, f, ensure_ascii=False, indent=2)
+    with open(f"per_clip_{config}.csv", "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["language", "id", "speaker_id", "reference", "hypothesis"])
+        w.writeheader()
+        w.writerows(c for c in per_clip if c["language"] == language)
     del audio
     if DEVICE == "cuda":
         torch.cuda.empty_cache()
 
 # %%
-import csv
 meta = {
     "dataset": DATASET, "dataset_sha": dataset_sha, "split": "test", "seed": SEED, "per_language": N_PER_LANGUAGE,
     "bootstrap": BOOTSTRAP, "device": DEVICE, "python": platform.python_version(), "torch": torch.__version__,
-    "transformers": transformers.__version__, "datasets": datasets.__version__, "jiwer": jiwer.__version__ if hasattr(jiwer, "__version__") else "3.0.5",
+    "transformers": transformers.__version__, "pyarrow": pyarrow.__version__, "languages": LANGUAGES or "all", "jiwer": jiwer.__version__ if hasattr(jiwer, "__version__") else "3.0.5",
     "decoding": "greedy CTC, no language model", "normalisation": {"A": "NFC, punctuation removed, upper case", "B": "NFC, punctuation except apostrophes removed, lower case"},
     "minutes": round((time.time() - started) / 60, 1),
 }
