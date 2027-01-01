@@ -1036,9 +1036,9 @@ function along(from: Point, to: Point, share: number): Point {
   return { lat: from.lat + (to.lat - from.lat) * share, lng: from.lng + (to.lng - from.lng) * share };
 }
 
-/** The band the offline grader gives one stored picture (providers/grading/mockProvider.ts). */
-function mockBand(stored: Buffer): Band | 'REJECT' {
+/** The band the offline grader gives one stored picture (providers/grading/mockProvider.ts): never REJECT. */
+function mockBand(stored: Buffer): Band {
   const hash = crypto.createHash('sha256').update(stored.toString('base64')).digest();
   const roll = (hash[0]! / 255) * 100;
-  return roll < 25 ? 'A' : roll < 70 ? 'B' : roll < 95 ? 'C' : 'REJECT';
+  return roll < 25 ? 'A' : roll < 70 ? 'B' : 'C';
 }

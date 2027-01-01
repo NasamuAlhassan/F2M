@@ -11,6 +11,7 @@ import {
   registerLot,
   REPO_ROOT,
   SAMPLE_PHOTO_DIR,
+  SAMPLE_PHOTOS,
   setGradingProvider,
   setPaymentProvider,
   type GradingResult,
@@ -76,6 +77,23 @@ const verdict = (provider: 'hf' | 'mock', model?: string): GradingResult => ({
   reasons: [{ criterion: 'colour', observation: 'even red colour', bandForCriterion: 'A' }],
   provider,
   ...(model ? { model } : {}),
+});
+
+describe('the stand-in and the sample photos', () => {
+  // First in this file: no real reading of any sample is stored yet, so none is reused here.
+  it('the stand-in never rejects a sample photo: every one leaves the sale standing, the money still held', async () => {
+    setGradingProvider(null); // the configured stand-in itself (GRADING_PROVIDER=mock), as on the hosted fallback
+    for (const p of SAMPLE_PHOTOS) {
+      const o = await collectedTomatoes();
+      await upload(o.order.id, o.token, sample(p.slug));
+      const graded = await app.inject({ method: 'POST', url: `/api/contracts/${o.order.id}/grade`, headers: { authorization: `Bearer ${o.token}` } });
+      expect(graded.statusCode, `${p.slug}: ${graded.body}`).toBe(200);
+      expect(graded.json().grading.gradeBand, p.slug).not.toBe('REJECT');
+      expect(graded.json().grading.grader.kind, p.slug).toBe('standin');
+      const detail = (await app.inject({ method: 'GET', url: `/api/contracts/${o.order.id}`, headers: { authorization: `Bearer ${o.token}` } })).json();
+      expect(detail.contract.state, p.slug).toBe('GRADED');
+    }
+  });
 });
 
 describe('grading a sample photo live', () => {

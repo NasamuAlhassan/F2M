@@ -21,14 +21,17 @@ import { getTrace } from './trace';
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** A grading provider whose next verdicts are scripted. */
+/**
+ * A grading provider whose next verdicts are scripted: the stand-in's, or with `model` a real
+ * model's. The stand-in never rejects (providers/grading/mockProvider.ts), so a REJECT is a model's.
+ */
 const verdicts: GradingResult[] = [];
-function scriptVerdict(gradeBand: string, confidence = 0.9) {
+function scriptVerdict(gradeBand: string, confidence = 0.9, model?: string) {
   verdicts.push({
     gradeBand,
     confidence,
     reasons: [{ criterion: 'rot', observation: `scripted ${gradeBand} verdict`, bandForCriterion: gradeBand }],
-    provider: 'mock',
+    ...(model ? { provider: 'hf' as const, model } : { provider: 'mock' as const }),
   });
 }
 
@@ -160,13 +163,14 @@ describe('grading flow (M5)', () => {
     await expect((() => disputeGrading(contractId, farmer.id))()).rejects.toThrow(/final/);
   });
 
-  it('refunds the buyer outright on a REJECT grade', async () => {
+  it('refunds the buyer outright on a real model’s REJECT grade', async () => {
     const { farmer, lot, contractId } = await fundedContract('0281000333');
     await confirmPickup(contractId, { type: 'farmer', id: farmer.id });
     await addPhoto({ contractId, buffer: await photoBuffer({ r: 30, g: 30, b: 30 }), actor: { type: 'buyer', id: 'test' } });
 
-    scriptVerdict('REJECT', 0.95);
-    await runGrading(contractId);
+    scriptVerdict('REJECT', 0.95, 'vision/model');
+    const grading = await runGrading(contractId);
+    expect(grading).toMatchObject({ provider: 'hf', model: 'vision/model', gradeBand: 'REJECT' });
 
     const contract = await getContract(contractId);
     expect(contract.state).toBe('CANCELLED_REFUNDED');
