@@ -702,8 +702,6 @@
   "web.landing.sections": "Sections",
   "web.landing.openDesk": "Open your desk",
   "web.landing.signIn": "Sign in",
-  "web.landing.closeMenu": "Close menu",
-  "web.landing.openMenu": "Open menu",
   "web.landing.ussd2": "2. My offers",
   "web.landing.ussd3": "3. My lots",
   "web.landing.ussd4": "4. Payments",
@@ -3642,5 +3640,6 @@
   "web.landing.tryNow": "Try it now",
   "web.landing.demoPhoneLink": "Demo phone",
   "web.phone.website": "Website",
-  "web.landing.tabTitleGhana": "sell crops from any phone, in your language (Ghana)"
+  "web.landing.tabTitleGhana": "sell crops from any phone, in your language (Ghana)",
+  "web.landing.menu": "Menu"
 }

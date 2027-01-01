@@ -8,7 +8,7 @@ import { LangSwitch } from '../components/LangSwitch';
 import { ListRow } from '../components/list';
 import { useDemoPhone, usePublicConfig } from '../components/publicConfig';
 import { SkipLink } from '../components/SkipLink';
-import { btnLargeCls, btnTintedCls, iconBtnCls, pillSolidCls, textLinkCls } from '../components/ui';
+import { btnLargeCls, btnTintedCls, pillSolidCls, textLinkCls } from '../components/ui';
 import { useT } from '../lib/i18n';
 import { HOME_FOR, useAccount, useCachedRole } from '../lib/session';
 import { hasStoredSession } from '../lib/supabase';
@@ -207,19 +207,21 @@ function Header() {
               {t('web.landing.signIn', 'Sign in')}
             </Link>
           )}
+          {/* The icon and the word: a bare burger is not read as a menu by everyone.
+              The word is the button's name; aria-expanded says open or shut. */}
           <button
             ref={toggleRef}
             type="button"
-            className={`${iconBtnCls} -mr-2 text-[var(--label)] xl:hidden`}
+            className="-mr-2 inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-subhead font-semibold text-[var(--label)] transition-[background-color] hover:bg-[var(--fill)] active:bg-[var(--highlight)] xl:hidden"
             aria-expanded={open}
             aria-controls="landing-menu"
-            aria-label={open ? t('web.landing.closeMenu', 'Close menu') : t('web.landing.openMenu', 'Open menu')}
             onClick={() => setOpen((v) => !v)}
           >
             <span aria-hidden className="flex w-[18px] flex-col gap-[5px]">
               <span className={`h-[1.75px] rounded bg-current transition-[translate,rotate] duration-[var(--dur-base)] ${open ? 'translate-y-[3.4px] rotate-45' : ''}`} />
               <span className={`h-[1.75px] rounded bg-current transition-[translate,rotate] duration-[var(--dur-base)] ${open ? '-translate-y-[3.4px] -rotate-45' : ''}`} />
             </span>
+            {t('web.landing.menu', 'Menu')}
           </button>
         </div>
       </div>
@@ -343,7 +345,7 @@ function Hero() {
           </p>
         </div>
 
-        <div className="relative mx-auto w-full max-w-[520px] pb-10">
+        <div className="relative mx-auto w-full max-w-[520px] lg:pb-10">
           {/* One real produce photo: no filter, never dimmed. */}
           <div className="aspect-[16/9] overflow-hidden rounded-group bg-[var(--fill-strong)] lg:aspect-[4/5]">
             {/* Low data first: a phone takes the 13-53 KB WebP that fits it, not the 251 KB original.
@@ -366,7 +368,9 @@ function Hero() {
               />
             </picture>
           </div>
-          <div className="absolute -bottom-2 left-4 sm:-left-6">
+          {/* Below lg the card sits under the photo, over its bottom edge only,
+              so the produce still reads; from lg it overlaps the portrait's corner. */}
+          <div className="relative -mt-8 flex justify-center lg:absolute lg:-bottom-2 lg:-left-6 lg:mt-0 lg:block">
             <UssdCard />
           </div>
         </div>
@@ -603,9 +607,13 @@ function Footer() {
             <Link to="/prices" className={footLinkCls}>
               {t('web.landing.prices', 'Market prices')}
             </Link>
+          </li>
+          <li>
             <Link to="/privacy" className={footLinkCls}>
               {t('web.privacy.title', 'Privacy')}
             </Link>
+          </li>
+          <li>
             <Link to="/terms" className={footLinkCls}>
               {t('web.terms.title', 'Terms of use')}
             </Link>

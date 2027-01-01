@@ -327,7 +327,7 @@ All buttons are capsules. Labels are sentence-case verbs ("Place a bid", "Accept
 - **`Toaster`.**
   - A `--hud` capsule above the tab bar (`bottom: calc(var(--tabbar-h) + 8px + env(safe-area-inset-bottom))`), or 24px from the bottom on desk.
   - White 15/500 text (17.01). Minimum height 52px. `--shadow-raised`.
-  - A leading 28px circle: success `#34C77B` (7.78) with a dark check, error `#FF6961` (6.03) with "!", info white with a bell.
+  - A leading 28px circle in the journal's filled colours, mid-tone in light and dark so they show on the HUD in both: success `--tint-fill` with a white check, error `--red-fill` with a white "!", info white with a dark bell.
   - A trailing 44px Close.
   - The timing rules stay: 4s plus 1s per 20 characters, paused on hover or focus, with the sr-only live region.
   - Toasts confirm only small, undoable things.

@@ -871,15 +871,22 @@ export function Toaster() {
       {items.map((t) => (
         <div
           key={t.id}
-          // White 15/500 on --hud (17.01). A leading 28px circle: success
-          // #34C77B with a dark check (7.78), error #FF6961 with "!" (6.03),
-          // info white with a bell. A trailing 44px Close.
+          // White 15/500 on --hud (17.01). A leading 28px circle in the
+          // journal's own filled colours, which stay mid-tone in light and
+          // dark so they show on the dark HUD in both: success --tint-fill
+          // with a white check, error --red-fill with a white "!" (each
+          // pair in tokens.test.ts), info white with a dark bell. A
+          // trailing 44px Close.
           className={`${t.leaving ? 'toast-out' : 'toast-in'} pointer-events-auto flex min-h-[52px] max-w-md items-center gap-3 rounded-[26px] bg-[var(--hud)] py-1 pl-3 pr-1 text-subhead font-medium text-white shadow-[var(--shadow-raised)]`}
         >
           <span
             aria-hidden
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-black ${
-              t.tone === 'error' ? 'bg-[#FF6961]' : t.tone === 'success' ? 'bg-[#34C77B]' : 'bg-white'
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
+              t.tone === 'error'
+                ? 'bg-[var(--red-fill)] text-white'
+                : t.tone === 'success'
+                  ? 'bg-[var(--tint-fill)] text-[var(--on-tint)]'
+                  : 'bg-white text-black'
             }`}
           >
             {t.tone === 'error' ? (
