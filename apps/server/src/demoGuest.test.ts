@@ -1,0 +1,253 @@
+import { randomUUID } from 'node:crypto';
+import { config, db, schema } from '@ftm/core';
+import { testBuyerToken } from '@ftm/core/testing';
+import { eq, like, sql } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { buildServer } from './buildServer';
+import { GUEST_REMOVAL_TABLES, GUEST_SESSION_MS, signGuestToken, sweepGuests } from './demo/guest';
+import { demoKickIdle } from './demo/kick';
+import { isDemoPhone } from './demo/world';
+import { sweepOnce } from './jobs/sweep';
+import { GUESTS_PER_ADDRESS, MAX_GUESTS } from './routes/api/guest';
+
+/**
+ * "Look around as a guest" (demo/guest.ts): a private made-up person and a short signed session,
+ * in demo mode only. This file's own throwaway database; no demo world (demoGuestWorld.test.ts
+ * trades with one).
+ */
+
+let app: FastifyInstance;
+let address = 0;
+const original = { demoMode: config.demoMode, payments: config.PAYMENT_PROVIDER, admins: config.adminUserIds };
+
+beforeAll(async () => {
+  expect(config.DATABASE_PATH).toBe(':memory:');
+  app = await buildServer({ logger: false });
+});
+afterAll(async () => {
+  await app.close();
+});
+afterEach(async () => {
+  await demoKickIdle();
+  config.demoMode = original.demoMode;
+  config.PAYMENT_PROVIDER = original.payments;
+  config.adminUserIds = original.admins;
+});
+
+const demoOn = () => {
+  config.demoMode = true;
+};
+
+/** Each test comes from its own address, so the per-address limit only bites where it is tested. */
+const nextAddress = () => `198.51.100.${++address}`;
+
+const start = (role: string, from = nextAddress()) =>
+  app.inject({ method: 'POST', url: '/api/demo/guest', payload: { role }, headers: { 'x-forwarded-for': from } });
+
+const call = (method: 'GET' | 'POST', url: string, token: string, payload?: unknown) =>
+  app.inject({ method, url, payload: payload as object | undefined, headers: { authorization: `Bearer ${token}` } });
+
+interface Session {
+  token: string;
+  role: string;
+  name: string;
+  expiresAt: number;
+}
+
+async function guest(role: 'buyer' | 'farmer' | 'driver'): Promise<Session> {
+  const res = await start(role);
+  expect(res.statusCode, res.body).toBe(201);
+  return res.json() as Session;
+}
+
+async function me(token: string) {
+  const res = await call('GET', '/api/account/me', token);
+  return { status: res.statusCode, account: res.statusCode === 200 ? (res.json() as { account: { role: string; id: string; phone: string; name: string } | null }).account : null };
+}
+
+const claimsOf = (token: string) => JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8')) as { sub: string; phone: string; role: string; iat: number; exp: number };
+
+describe('outside demo mode', () => {
+  it('there is no guest route', async () => {
+    config.demoMode = false;
+    const res = await start('buyer');
+    expect(res.statusCode).toBe(404);
+    expect(await db.select().from(schema.accounts).where(like(schema.accounts.authUserId, 'demo-guest-%'))).toHaveLength(0);
+  });
+
+  it('a guest token is refused outright, however well signed, and works again only in demo mode', async () => {
+    demoOn();
+    const { token } = await guest('buyer');
+    expect((await me(token)).status).toBe(200);
+
+    config.demoMode = false;
+    expect((await me(token)).status).toBe(401);
+    expect((await call('GET', '/api/market/lots', token)).statusCode).toBe(401);
+
+    // Demo mode with something real connected is not demo mode either.
+    config.demoMode = true;
+    config.PAYMENT_PROVIDER = 'manual';
+    expect((await me(token)).status).toBe(401);
+    expect((await start('farmer')).statusCode).toBe(404);
+
+    config.PAYMENT_PROVIDER = original.payments;
+    expect((await me(token)).status).toBe(200);
+  });
+});
+
+describe('a guest', () => {
+  it('is a made-up person on the demo number range, one of each kind', async () => {
+    demoOn();
+    const buyer = await guest('buyer');
+    const farmer = await guest('farmer');
+    const driver = await guest('driver');
+    for (const [session, role] of [[buyer, 'buyer'], [farmer, 'farmer'], [driver, 'driver']] as const) {
+      const { account } = await me(session.token);
+      expect(account?.role).toBe(role);
+      // +233 60 555 XXXX, in the guests' own block (4000 on), never the demo world's people (1001–3999).
+      expect(isDemoPhone(account!.phone)).toBe(true);
+      expect(account!.phone).toMatch(/^\+23360555[4-9]\d{3}$/);
+      expect(account!.name).toMatch(/^Guest (buyer|farmer|driver) \d{4}$/);
+    }
+    const phones = await Promise.all([buyer, farmer, driver].map(async (s) => (await me(s.token)).account!.phone));
+    expect(new Set(phones).size).toBe(3);
+
+    // The farmer has one open listing; the driver a van.
+    const dash = await call('GET', '/api/farmer/dashboard', farmer.token);
+    expect(dash.statusCode, dash.body).toBe(200);
+    const lots = (dash.json() as { lots: Array<{ status: string }> }).lots;
+    expect(lots).toHaveLength(1);
+    const profile = await call('GET', '/api/driver/profile', driver.token);
+    expect(profile.statusCode, profile.body).toBe(200);
+    expect(JSON.stringify(profile.json())).toContain('van');
+  });
+
+  it('has a session of at most two hours, and an expired or over-long token is refused', async () => {
+    demoOn();
+    const before = Date.now();
+    const session = await guest('buyer');
+    const claims = claimsOf(session.token);
+    expect(session.expiresAt - before).toBeLessThanOrEqual(GUEST_SESSION_MS + 1000);
+    expect(claims.exp - claims.iat).toBeLessThanOrEqual(GUEST_SESSION_MS);
+
+    // The same guest, signed with the server's own secret, but past its time: refused.
+    const past = Date.now() - GUEST_SESSION_MS - 1000;
+    const expired = await signGuestToken({ v: 1, sub: claims.sub, role: 'buyer', phone: claims.phone, iat: past, exp: past + GUEST_SESSION_MS });
+    expect((await me(expired)).status).toBe(401);
+    // Or longer than a guest lives: refused, even though it has not run out.
+    const long = await signGuestToken({ v: 1, sub: claims.sub, role: 'buyer', phone: claims.phone, iat: Date.now(), exp: Date.now() + GUEST_SESSION_MS + 60_000 });
+    expect((await me(long)).status).toBe(401);
+    // Or a number outside the guests' block.
+    const world = await signGuestToken({ v: 1, sub: claims.sub, role: 'buyer', phone: '+233605551001', iat: Date.now(), exp: Date.now() + 60_000 });
+    expect((await me(world)).status).toBe(401);
+  });
+
+  it('can only be itself: a changed token is refused, and normal logins still work', async () => {
+    demoOn();
+    const a = await guest('buyer');
+    const b = await guest('buyer');
+    const [, , sig] = a.token.split('.');
+    const bodyB = b.token.split('.')[1];
+    // B's claims under A's signature, and A's with one letter changed.
+    expect((await me(`f2mguest.${bodyB}.${sig}`)).status).toBe(401);
+    const claims = claimsOf(a.token);
+    const forged = Buffer.from(JSON.stringify({ ...claims, sub: `demo-guest-${randomUUID()}` })).toString('base64url');
+    expect((await me(`f2mguest.${forged}.${sig}`)).status).toBe(401);
+    expect((await me(`${a.token}x`)).status).toBe(401);
+    expect((await me(a.token)).account?.name).toBe(a.name);
+
+    // The ordinary login path is untouched while guests are about.
+    const buyer = await testBuyerToken();
+    expect((await me(buyer)).status).toBe(200);
+  });
+
+  it('never opens a staff desk or makes a second profile, even if its id were on the reviewer list', async () => {
+    demoOn();
+    const session = await guest('farmer');
+    config.adminUserIds = [claimsOf(session.token).sub];
+    expect((await call('GET', '/api/admin/summary', session.token)).statusCode).toBe(403);
+    expect((await call('GET', '/api/inspector/me', session.token)).statusCode).toBe(403);
+    const again = await call('POST', '/api/account/register', session.token, { role: 'buyer', name: 'Someone else', regionCode: 'ASHANTI' });
+    expect(again.statusCode).toBe(403);
+    // A farmer guest is not a buyer either.
+    expect((await call('GET', '/api/market/lots', session.token)).statusCode).toBe(401);
+  });
+});
+
+describe('limits', () => {
+  it(`makes at most ${GUESTS_PER_ADDRESS} guests per address in ten minutes`, async () => {
+    demoOn();
+    const from = nextAddress();
+    for (let i = 0; i < GUESTS_PER_ADDRESS; i += 1) expect((await start('buyer', from)).statusCode).toBe(201);
+    const refused = await start('buyer', from);
+    expect(refused.statusCode).toBe(429);
+    expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
+    expect(refused.json().error.code).toBe('RATE_LIMITED');
+    // Someone else is not held up.
+    expect((await start('buyer')).statusCode).toBe(201);
+  });
+
+  it(`stops at ${MAX_GUESTS} guests alive, whatever the addresses`, async () => {
+    demoOn();
+    const have = Number((await db.select().from(schema.accounts).where(like(schema.accounts.authUserId, 'demo-guest-%'))).length);
+    // Bare login rows to fill the places, on numbers (+233 60 559 XXXX) only they use.
+    const filler = Array.from({ length: Math.max(0, MAX_GUESTS - have) }, (_, i) => ({
+      authUserId: `demo-guest-${randomUUID()}`,
+      phone: `+23360559${1000 + i}`,
+      role: 'buyer' as const,
+    }));
+    await db.insert(schema.accounts).values(filler);
+    try {
+      const full = await start('driver');
+      expect(full.statusCode).toBe(503);
+      expect(full.json().error.code).toBe('DEMO_FULL');
+    } finally {
+      for (const row of filler) await db.delete(schema.accounts).where(eq(schema.accounts.authUserId, row.authUserId));
+    }
+    expect((await start('driver')).statusCode).toBe(201);
+  });
+});
+
+describe('cleaning up', () => {
+  it('knows every table that points at what it removes', async () => {
+    const rowsOf = <T,>(result: unknown): T[] => (Array.isArray(result) ? result : (result as { rows: T[] }).rows) as T[];
+    const keys = rowsOf<{ child: string; parent: string }>(
+      await db.execute(sql`
+        select tc.table_name as child, ccu.table_name as parent
+        from information_schema.table_constraints tc
+        join information_schema.constraint_column_usage ccu on ccu.constraint_name = tc.constraint_name and ccu.table_schema = tc.table_schema
+        where tc.constraint_type = 'FOREIGN KEY' and tc.table_schema = 'f2m'`),
+    );
+    expect(keys.length).toBeGreaterThan(20);
+    const handled = new Set<string>(GUEST_REMOVAL_TABLES);
+    const tables = new Set(rowsOf<{ t: string }>(await db.execute(sql`select table_name as t from information_schema.tables where table_schema = 'f2m'`)).map((r) => r.t));
+    for (const t of handled) expect(tables.has(t), `${t} is not a table`).toBe(true);
+    const missed = keys.filter((k) => handled.has(k.parent) && !handled.has(k.child)).map((k) => `${k.child} -> ${k.parent}`);
+    expect(missed).toEqual([]);
+  });
+
+  it('the sweep removes guests two hours old, and everything that was theirs', async () => {
+    demoOn();
+    const farmer = await guest('farmer');
+    const buyer = await guest('buyer');
+    const farmerAccount = (await me(farmer.token)).account!;
+    const buyerAccount = (await me(buyer.token)).account!;
+
+    // Not yet two hours old: kept.
+    await sweepGuests(Date.now());
+    expect((await me(farmer.token)).status).toBe(200);
+
+    // Two hours on, the sweep takes them: people, listing, account link, consent.
+    await sweepOnce(Date.now() + GUEST_SESSION_MS + 60_000);
+    expect(await db.select().from(schema.farmers).where(eq(schema.farmers.id, farmerAccount.id))).toHaveLength(0);
+    expect(await db.select().from(schema.buyers).where(eq(schema.buyers.id, buyerAccount.id))).toHaveLength(0);
+    expect(await db.select().from(schema.lots).where(eq(schema.lots.farmerId, farmerAccount.id))).toHaveLength(0);
+    expect(await db.select().from(schema.consents).where(eq(schema.consents.subjectId, farmerAccount.id))).toHaveLength(0);
+    expect(await db.select().from(schema.accounts).where(eq(schema.accounts.phone, farmerAccount.phone))).toHaveLength(0);
+    expect((await me(farmer.token)).status).toBe(401);
+
+    // Only guests: the shared test buyer, a real-style login, is still here.
+    expect((await me(await testBuyerToken())).status).toBe(200);
+  });
+});

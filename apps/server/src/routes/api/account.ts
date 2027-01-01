@@ -29,6 +29,8 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/account/register', { preHandler: [app.authLogin] }, async (req, reply) => {
+    // A demo guest already is someone (demo/guest.ts) and never makes a second profile.
+    if (req.guest) throw new DomainError('A guest visit already has its own made-up person', 'GUEST', 403);
     if (!req.login.phone) {
       throw new DomainError('Sign in with your phone number to create an F2M profile', 'PHONE_REQUIRED', 400);
     }
