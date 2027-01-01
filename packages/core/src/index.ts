@@ -1,4 +1,4 @@
-export { checkEnvironment, config, configWarnings, demoConflicts, demoModeSafe, REPO_ROOT, type Config } from './config';
+export { checkEnvironment, config, configWarnings, demoConflicts, demoModeSafe, PLACEHOLDER_USSD_SHORTCODE, REPO_ROOT, type Config } from './config';
 export { runInBackground, setBackgroundRunner } from './background';
 export { runDiagnostics, warmupChecks, type DiagnosticCheck, type DiagnosticReport } from './diagnostics';
 export { db, dbEngine, closeDb, type Db } from './db/client';

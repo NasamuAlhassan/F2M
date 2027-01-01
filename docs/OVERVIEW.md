@@ -398,7 +398,7 @@ Off by default. When switched on (an open model at Groq), it does four narrow th
 
 ## 11. The phone menu (USSD)
 
-USSD is the menu system behind codes like `*170#`. It works on every phone with no internet. The code `*384*7247#` is a placeholder; no real code has been applied for. The website shows it only on the demo phone's screen, labelled "(demo)"; the landing and sign-in pages say there is no dial code yet. Texts the server sends still name it (`USSD_SHORTCODE`).
+USSD is the menu system behind codes like `*170#`. It works on every phone with no internet. The code `*384*7247#` is a placeholder; no real code has been applied for. The website shows it only on the demo phone's screen, labelled "(demo)"; the landing and sign-in pages say there is no dial code yet. Texts the server sends name it (`USSD_SHORTCODE`) only while the simulator is on, where the demo phone shows them; with the simulator off and no real code set, the dial line is left out.
 
 The server speaks the format of Africa's Talking, a telecom gateway. Each screen must fit **182 characters**, and a test checks every screen in all six languages. Four machine-drafted screens are still too long (Hausa home, Kusaal claim, the group invitation in Dagbani and Hausa).
 

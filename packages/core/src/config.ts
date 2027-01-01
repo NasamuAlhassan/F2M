@@ -12,6 +12,12 @@ try {
   // No .env is fine — mock mode needs zero keys (D-013).
 }
 
+/**
+ * The USSD code texts name when none is set. A placeholder: no code has been applied for
+ * (docs/OVERVIEW.md, section 11), so a text sent with the simulator off leaves it out (domain/notifications.ts).
+ */
+export const PLACEHOLDER_USSD_SHORTCODE = '*384*7247#';
+
 /** A blank line in .env (`NAME=`) means "not set", not "set to nothing". */
 const blankIsUnset = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (v === '' ? undefined : v), schema);
 
@@ -110,7 +116,7 @@ const envSchema = z
     AT_SENDER_ID: blankIsUnset(z.string().max(11).optional()),
 
     NOTIFY_PROVIDER: z.enum(['mock', 'at']).default('mock'),
-    USSD_SHORTCODE: z.string().default('*384*7247#'),
+    USSD_SHORTCODE: z.string().default(PLACEHOLDER_USSD_SHORTCODE),
     DISPATCH_OFFER_TTL_MINUTES: z.coerce.number().default(10),
     // Hours after a job is funded (or the produce is ready, if later) before a driver who has not come is replaced.
     DRIVER_PICKUP_DUE_HOURS: z.coerce.number().positive().default(24),

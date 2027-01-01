@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { config } from '../config';
 import { db } from '../db/client';
 import { demands, lots } from '../db/schema';
 import { setGradingProvider } from '../providers/grading/index';
@@ -235,5 +236,65 @@ describe('SMS outbox (M11)', () => {
     expect(failed.status).toBe('failed');
     expect(failed.error).toContain('network down');
     setNotifyProvider(notifyMock);
+  });
+});
+
+describe('the dial code in texts', () => {
+  // *384*7247# is a placeholder: no USSD code has been applied for (docs/OVERVIEW.md, section 11).
+  const PLACEHOLDER = '*384*7247#';
+  const original = { simulator: config.simulatorEnabled, code: config.USSD_SHORTCODE };
+  const restore = () => {
+    config.simulatorEnabled = original.simulator;
+    config.USSD_SHORTCODE = original.code;
+  };
+  const graded = (code: string) => ({
+    commodity: 'Yam',
+    band: 'Grade B',
+    advance: 'GHS 600.00',
+    rest: 'GHS 1400.00',
+    code,
+  });
+
+  it('is the placeholder by default', () => {
+    expect(original.code).toBe(PLACEHOLDER);
+  });
+
+  it('leaves the placeholder out of every text sent with the simulator off, and keeps the rest of the message', async () => {
+    config.simulatorEnabled = false;
+    try {
+      const welcome = await queueSms({ phone: '+233292000555', locale: 'en', templateKey: 'sms.registered', params: { name: 'Ama', code: PLACEHOLDER } });
+      expect(welcome.message).toBe('Farm to Market: Welcome Ama! Your farmer account is ready.');
+      const grade = await queueSms({ phone: '+233292000555', locale: 'en', templateKey: 'sms.gradedStandin', params: graded(PLACEHOLDER) });
+      expect(grade.message).not.toContain(PLACEHOLDER);
+      expect(grade.message).not.toMatch(/dial/i);
+      expect(grade.message).toContain('GHS 600.00 is on its way to your MoMo now');
+      expect(grade.message).toMatch(/You can ask for an inspector to check it\.$/);
+      // A driver's job offer names it under another placeholder.
+      const job = await queueSms({ phone: '+233292000556', locale: 'en', templateKey: 'sms.jobOffer', params: { code: 'J-1', kg: 500, km: 12, fee: 'GHS 80.00', ussd: PLACEHOLDER } });
+      expect(job.message).toBe('Farm to Market: Delivery job J-1 - 500kg over 12km, pays GHS 80.00.');
+    } finally {
+      restore();
+    }
+  });
+
+  it('keeps it on the simulator, where only the demo phone shows the text', async () => {
+    config.simulatorEnabled = true;
+    try {
+      const welcome = await queueSms({ phone: '+233292000557', locale: 'en', templateKey: 'sms.registered', params: { name: 'Ama', code: PLACEHOLDER } });
+      expect(welcome.message).toBe(`Farm to Market: Welcome Ama! Your farmer account is ready. Dial ${PLACEHOLDER} to sell your produce.`);
+    } finally {
+      restore();
+    }
+  });
+
+  it('keeps a real code whatever the simulator', async () => {
+    config.simulatorEnabled = false;
+    config.USSD_SHORTCODE = '*920*55#';
+    try {
+      const grade = await queueSms({ phone: '+233292000558', locale: 'en', templateKey: 'sms.gradedStandin', params: graded('*920*55#') });
+      expect(grade.message).toContain('Dial *920*55#, My lots.');
+    } finally {
+      restore();
+    }
   });
 });

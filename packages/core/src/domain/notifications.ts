@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, lt, sql } from 'drizzle-orm';
+import { config, PLACEHOLDER_USSD_SHORTCODE } from '../config';
 import { db } from '../db/client';
 import { notifications, settings, type Notification } from '../db/schema';
 import { t } from '../i18n';
@@ -28,13 +29,39 @@ export async function queueSms(input: QueueSmsInput): Promise<Notification> {
           // A deleted account keeps a placeholder where its number was: nothing can be sent there.
           ...(input.phone.startsWith('deleted:') ? { status: 'failed' as const } : {}),
           templateKey: input.templateKey,
-          message: t(input.locale, input.templateKey, input.params),
+          message: smsText(input.locale, input.templateKey, input.params),
           contractId: input.contractId ?? null,
           lotId: input.lotId ?? null,
         })
         .returning())[0]!;
   publishLive({ topic: 'notifications', audience: [`phone:${input.phone}`] });
   return row;
+}
+
+/**
+ * Whether texts may name the USSD code. The default is a placeholder nobody can dial: it is named
+ * only while the simulator is on (the demo phone shows the text, and its menu answers the code), or
+ * once a real code is set.
+ */
+export function dialCodeLive(): boolean {
+  return config.simulatorEnabled || config.USSD_SHORTCODE !== PLACEHOLDER_USSD_SHORTCODE;
+}
+
+/** Leave out every sentence of a text that names `code`: "Dial *384*7247#, My lots." and the like. */
+export function withoutDialLine(text: string, code: string): string {
+  if (!code || !text.includes(code)) return text;
+  // A sentence ends at . ! or ? before a space; amounts (GHS 6.00) and the code hold no such break.
+  return text
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => !sentence.includes(code))
+    .join(' ')
+    .trim();
+}
+
+/** An SMS as it is sent: the template in the reader's language, without a dial line nobody can use. */
+function smsText(locale: string, templateKey: string, params?: Record<string, string | number>): string {
+  const text = t(locale, templateKey, params);
+  return dialCodeLive() ? text : withoutDialLine(text, config.USSD_SHORTCODE);
 }
 
 /** How many SMS one pass sends, how many at once, and how long it may take: a pass must end well inside its sweep lease. */
