@@ -19,6 +19,13 @@ const LEASE_WAIT_MS = 10_000;
 const MAX_SETTLE_WAIT_MS = 10_000;
 /** Passes after the first, for payments that settle a moment later and the texts they bring. */
 const MAX_FOLLOW_UPS = 3;
+/**
+ * The longest one run may last, follow-ups and requests that joined it included. Hosted, the run
+ * lives in the request's waitUntil, and the function is stopped at 60 seconds (vercel.json): one
+ * stopped while holding the sweep lease would hold up every sweep until the lease runs out. So no
+ * wait starts past this budget, and a pass begun at its end is a short one.
+ */
+const RUN_BUDGET_MS = 40_000;
 
 /** Whether this finished request changed something a pass could act on. */
 export function shouldKick(method: string, url: string, status: number): boolean {
@@ -45,12 +52,15 @@ export function kickFastLane(opts: { waitMs?: number } = {}): Promise<void> {
     return running;
   }
   running = (async () => {
+    const deadline = Date.now() + RUN_BUDGET_MS;
     try {
       do {
         again = false;
-        await onePass(lastOptions).catch(() => undefined);
-      } while (again);
+        await onePass(lastOptions, deadline).catch(() => undefined);
+      } while (again && Date.now() < deadline);
     } finally {
+      // Work asked for after the budget is left to the next request's run, or to the cron lane.
+      again = false;
       running = null;
     }
   })();
@@ -62,16 +72,16 @@ export async function demoKickIdle(): Promise<void> {
   while (running) await running;
 }
 
-async function onePass(opts: { waitMs?: number }): Promise<void> {
+async function onePass(opts: { waitMs?: number }, deadline: number): Promise<void> {
   const waitMs = opts.waitMs ?? LEASE_WAIT_MS;
   for (let pass = 0; pass <= MAX_FOLLOW_UPS; pass++) {
-    if (!demoModeSafe()) return;
+    if (!demoModeSafe() || Date.now() >= deadline) return;
     if (pass > 0) {
       const wait = await untilNextMockPayment();
-      if (wait === null) return;
+      if (wait === null || Date.now() + wait >= deadline) return;
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
-    const tick = await sweepTick('fast', { waitMs });
+    const tick = await sweepTick('fast', { waitMs: Math.min(waitMs, Math.max(0, deadline - Date.now())) });
     if (!tick.ran) return; // a sweep holds the lease: it does this work itself
   }
 }
