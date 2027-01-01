@@ -22,11 +22,29 @@ Any number works; nothing is texted to it. The two testers,
 `/ussd-tester.html` and `/ivr-tester.html`, show the raw carrier traffic if you
 want to explain what a real phone would see.
 
+## Demo mode and the presenter panel
+
+Turn on demo mode on the server first (`DEMO_MODE=true` and a `DEMO_PRESENTER_KEY`,
+docs/HOSTING.md). Every page then shows a green **Simulation** bar, payments and
+messages go out straight after each step, and trades stay out of the real price board.
+
+The presenter opens `/demo/panel` on their own laptop or phone and types the key once
+(kept for that tab only). It has:
+
+| Button | Does |
+|---|---|
+| **Warm up** | wakes the voice and language Space, the AI assist and photo grading, and shows a light for each: green ready, gold slow, red down, grey a stand-in. It runs once when the panel opens. |
+| **Run sweep now** | does all background work at once: offer expiry, payments, messages. |
+| **Skip ahead** (on an order) | moves that order's own clock to now (offer expiry, dispute window, 24-hour receipt window or claim answer time) and runs the sweep. Other orders are not touched. |
+| **Reset scene** | deletes every person, listing, order, payment and message and starts fresh. Crops, regions and published prices stay. **On the hosted site this removes real sign-ups too.** |
+
 ## Before you start (10 minutes ahead)
 
-1. **Wake the language Space.** Open `/phone?as=farmer`, tap **Call the voice
-   line**, and answer one question by speaking. The first call in each language loads
-   a model and can take a while; after that it answers in a second or two.
+1. **Wake the models.** Open `/demo/panel` and wait for three green lights (press
+   **Warm up** again if one is gold). Without the panel: open `/phone?as=farmer`, tap
+   **Call the voice line**, and answer one question by speaking. The first call in
+   each language loads a model and can take a while; after that it answers in a
+   second or two.
 2. **Use Chrome or Edge**, and allow the microphone when asked.
 3. Sign every web account in once, so nobody types passwords on camera.
 
@@ -46,13 +64,14 @@ want to explain what a real phone would see.
    deal page (the rest is paid), or files a claim.
 6. Follow it all on the **deal page** (`/deals/...`), which every party sees.
 
-Background work (offer expiry, messages, payment checks) runs every 20–60
-seconds, and pages refresh on their own, so allow a moment between steps.
+Outside demo mode, background work (offer expiry, messages, payment checks) runs
+every 20–60 seconds; in demo mode payments and messages go out within a few seconds
+of each step. Pages refresh on their own, so allow a moment between steps.
 
-**Shortcuts only the simulator has** (no button yet; ask Claude to run them):
-skipping ahead in time, for example past the 24-hour receipt window
-(`POST /api/dev/sweep` with a later `now`), and settling a claim, which is the
-reviewer's job (`POST /api/dev/claims/:id/resolve` here; `/api/admin/claims` for a real reviewer).
+**Skipping time:** use **Skip ahead** on the order in the presenter panel, for example
+past the 24-hour receipt window. Settling a claim stays the reviewer's job
+(`/api/admin/claims`); in the simulator `POST /api/dev/claims/:id/resolve` does it,
+with the presenter key in demo mode.
 
 ## What is real and what is simulated
 
