@@ -17,7 +17,7 @@ import { pillItemCls, SegmentedControl } from '../components/SlidingPill';
 import { useScrolled } from '../lib/useScrolled';
 
 /**
- * The handset simulator — one device that does USSD, voice and SMS, because
+ * The demo phone (the handset simulator) — one device that does USSD, voice and SMS, because
  * that is what one phone does.
  *
  * It speaks the real Africa's Talking wire formats against the real server:
@@ -307,7 +307,7 @@ export function PhonePage() {
   const i18n = useT();
   const { t, code } = i18n;
   useEffect(() => {
-    document.title = `${t('web.phone.tab', 'Handset simulator')} · Farm to Market`;
+    document.title = `${t('web.phone.tab', 'Demo phone')} · Farm to Market`;
   }, [t]);
   const [params, setParams] = useSearchParams();
   const persona: Persona = params.get('as') === 'driver' ? 'driver' : 'farmer';
@@ -1082,17 +1082,19 @@ export function PhonePage() {
 
   const portalLink = (
     <Link to="/login" className={pillCls}>
-      {t('web.phone.portal', 'Web portal')}
+      {t('web.phone.website', 'Website')}
     </Link>
   );
 
   const header = (
     // The page's bar (D-060): clear at the top, .bar-material once scrolled.
     // It stays put on phones (the handset comes first) and sticks from lg.
+    // Below sm: the way home, the title and the More menu on one row, the
+    // farmer/driver switch across the second.
     <header
       className={`bar-material bar-clear relative z-20 pt-[env(safe-area-inset-top)] lg:sticky lg:top-0 ${scrolled ? 'is-scrolled' : ''}`}
     >
-      <div className="mx-auto flex min-h-12 max-w-[1100px] items-center gap-3 px-gutter py-1 sm:flex-wrap sm:gap-x-4 lg:min-h-[52px]">
+      <div className="mx-auto flex min-h-12 max-w-[1100px] flex-wrap items-center gap-x-3 gap-y-2 px-gutter py-1 sm:gap-x-4 sm:gap-y-3 lg:min-h-[52px]">
         <Link
           to="/"
           // Green text on a bar is --tint-strong (6.10 opaque, 5.10 under glass).
@@ -1102,8 +1104,8 @@ export function PhonePage() {
           <Glyph name="chevronLeft" strokeWidth={2} className="h-[22px] w-[22px]" />
           <span className="max-sm:sr-only">{t('web.phone.homeShort', 'Home')}</span>
         </Link>
-        <div className="mr-auto min-w-0 max-sm:sr-only">
-          <h1 className="text-headline text-[var(--label)]">{t('web.phone.title', 'Handset simulator')}</h1>
+        <div className="mr-auto min-w-0">
+          <h1 className="text-headline text-[var(--label)]">{t('web.phone.title', 'Demo phone')}</h1>
           <p className="text-footnote text-[var(--label-secondary-strong)]">
             {persona === 'farmer'
               ? t('web.phone.subFarmer', 'A basic phone, as a farmer sees it')
@@ -1113,7 +1115,7 @@ export function PhonePage() {
         {!simOff && (
           <SegmentedControl
             watch={persona}
-            className="shrink-0 max-sm:ml-auto"
+            className="shrink-0 max-sm:order-last max-sm:mb-1 max-sm:w-full"
             role="group"
             aria-label={t('web.phone.who', 'Who is holding the phone')}
           >
@@ -1135,9 +1137,9 @@ export function PhonePage() {
           {!simOff && ringerBtn}
           {portalLink}
         </div>
-        {/* Below sm the header is one row: the rest sits behind this. */}
+        {/* Below sm the language, ringer and website sit behind this. */}
         <details
-          className={`relative shrink-0 sm:hidden ${simOff ? 'ml-auto' : ''}`}
+          className="relative shrink-0 sm:hidden"
           onKeyDown={(e) => {
             if (e.key !== 'Escape' || !e.currentTarget.open) return;
             e.preventDefault();
@@ -1374,6 +1376,26 @@ export function PhonePage() {
             </section>
           )}
 
+          {/* The voice listing first: it sits beside the handset on a desk and
+              straight under it on a phone, not below the fold. */}
+          <section aria-labelledby="speak-label" className="certificate p-4 sm:p-5">
+            <h2 id="speak-label" className={`${cardTitleCls} mb-3 flex items-center gap-2.5`}>
+              <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--tint-wash)] text-[var(--tint-strong)]">
+                <Glyph name="speak" strokeWidth={2} className="h-[18px] w-[18px]" />
+              </span>
+              {t('web.phone.speakHeading', 'Speak a listing')}
+            </h2>
+            <p className="mb-3 text-subhead leading-relaxed text-[var(--label-secondary)]">
+              {t(
+                'web.phone.speakInCall',
+                'Call the voice line, choose to sell, and answer after each beep. You can speak or type. It reads your listing back and asks you to confirm before buyers see it.',
+              )}
+            </p>
+            <button type="button" onClick={() => void openListingLine()} disabled={mode !== 'idle' || busy} className={`w-full ${btnGhostCls}`}>
+              {t('web.phone.callLine', 'Call the line and follow the menu')}
+            </button>
+          </section>
+
           <section aria-labelledby="try-label" className="certificate p-4 sm:p-5">
               <h2 id="try-label" className={`${cardTitleCls} mb-3`}>
                 {t('web.phone.tryTitle', 'Try this')}
@@ -1491,21 +1513,6 @@ export function PhonePage() {
                 <FieldError id={otherErrorId} message={otherError} />
               </form>
             </details>
-          </section>
-
-          <section aria-labelledby="speak-label" className="certificate p-4 sm:p-5">
-            <h2 id="speak-label" className={`${cardTitleCls} mb-3`}>
-              {t('web.phone.speakHeading', 'Speak a listing')}
-            </h2>
-            <p className="mb-3 text-subhead leading-relaxed text-[var(--label-secondary)]">
-              {t(
-                'web.phone.speakInCall',
-                'Call the voice line, choose to sell, and answer after each beep. You can speak or type. It reads your listing back and asks you to confirm before buyers see it.',
-              )}
-            </p>
-            <button type="button" onClick={() => void openListingLine()} disabled={mode !== 'idle' || busy} className={`w-full ${btnGhostCls}`}>
-              {t('web.phone.callLine', 'Call the line and follow the menu')}
-            </button>
           </section>
 
           <section aria-labelledby="messages-label" className="certificate p-4 sm:p-5">

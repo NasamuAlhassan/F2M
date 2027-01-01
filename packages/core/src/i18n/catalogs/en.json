@@ -784,12 +784,11 @@
   "web.orders.feedTitle": "Just listed",
   "web.orders.formTitle": "Post what you need",
   "web.orders.formHint": "We start looking for it as soon as you post.",
-  "web.phone.tab": "Handset simulator",
+  "web.phone.tab": "Demo phone",
   "web.phone.farmer": "Farmer",
   "web.phone.driver": "Driver",
-  "web.phone.title": "Handset simulator",
+  "web.phone.title": "Demo phone",
   "web.phone.who": "Who is holding the phone",
-  "web.phone.portal": "Web portal",
   "web.phone.sim": "The SIM",
   "web.phone.speakHeading": "Speak a listing",
   "web.phone.speakInCall": "Call the voice line, choose to sell, and answer after each beep. You can speak or type. It reads your listing back and asks you to confirm before buyers see it.",
@@ -2078,7 +2077,6 @@
   "web.farmer.summaryListings.other": "Your {count} listings are on the market. We will text and call you the moment a buyer makes an offer.",
   "web.landing.prices": "Market prices",
   "web.landing.join": "Join the pilot",
-  "web.landing.demoPhone": "Try the demo phone",
   "web.landing.ussd7": "7. Language",
   "web.landing.ussdShortenedReg": "A registered farmer's menu, shortened",
   "web.landing.heroTitleFull": "Sell your harvest from <em>any phone</em>, in your own language.",
@@ -3642,5 +3640,7 @@
   "web.login.phoneNoteNoCode": "Selling from a basic phone? The phone menu has no dial code yet.",
   "web.login.phoneTry": "Try it in the demo phone.",
   "web.phone.demoCode": "{code} (demo)",
-  "web.landing.tryNow": "Try it now"
+  "web.landing.tryNow": "Try it now",
+  "web.landing.demoPhoneLink": "Demo phone",
+  "web.phone.website": "Website"
 }

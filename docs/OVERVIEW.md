@@ -445,7 +445,7 @@ Files: `apps/server/src/ussd/machine.ts`, `apps/server/src/ussd/screens/`.
 
 ## 12. Voice calls
 
-For people who do not read. The server speaks Africa's Talking's voice format. No voice number has been bought, so all calls so far are simulated in the practice phone.
+For people who do not read. The server speaks Africa's Talking's voice format. No voice number has been bought, so all calls so far are simulated in the demo phone.
 
 **Universal keys:** 9 hears it again; 0 goes back. A call ends politely after two silences or three wrong answers.
 
@@ -482,7 +482,7 @@ Built for a 360-pixel-wide phone first. Each page loads separately so slow phone
 | `/` Landing | What F2M is, the real phone menu, "How a sale works" in five picture steps, who it is for |
 | `/prices` | The price board: one row per crop; tap a crop for its three price lines, chart, season outlook, advice, and markets |
 | `/t/<listing>` | The QR page: a product's journey, no names or amounts |
-| `/phone` | **The practice phone**: a drawn handset that runs the real phone menu, real voice calls and texts against the server. Only the telecom network is simulated. |
+| `/phone` | **The demo phone**: a drawn handset that runs the real phone menu, real voice calls and texts against the server. Only the telecom network is simulated. |
 | `/login` | One door for everyone: sign in or create an account |
 | `/privacy`, `/terms` | The notice (with agree, download, delete) and the draft terms |
 
@@ -694,7 +694,7 @@ Outside reviews of this document on 11 December all said the same thing: stop ad
 | What | Detail |
 | --- | --- |
 | **Payments** | No money has ever moved. The hosted site runs the stand-in. |
-| **Text messages** | Stored and shown in the practice phone; none sent. |
+| **Text messages** | Stored and shown in the demo phone; none sent. |
 | **Phone menu and calls on a real network** | No code or number has been applied for. |
 | **Drivers, inspectors, reporters** | Made-up people in the simulation only. |
 | **Photo grading** | The default grade does not come from the photo. |
@@ -869,7 +869,7 @@ Needs Node 24 or newer.
 | `npm test` | All tests. On Windows, run from PowerShell, not Git Bash. |
 | `npm run i18n:draft` | Redraft changed phrases in the five languages |
 
-The hosted demo: open <https://farm-2-market.vercel.app/phone?as=farmer> for the practice phone as a farmer, `/phone?as=driver` as a driver, and `/login` as a buyer.
+The hosted demo: open <https://farm-2-market.vercel.app/phone?as=farmer> for the demo phone as a farmer, `/phone?as=driver` as a driver, and `/login` as a buyer.
 
 ### Read more
 

@@ -240,7 +240,7 @@ function Header() {
           </Link>
           {phoneOn && (
             <Link to="/phone" className={menuRowCls}>
-              {t('web.landing.demoPhone', 'Try the demo phone')}
+              {t('web.landing.demoPhoneLink', 'Demo phone')}
             </Link>
           )}
           {role && (
@@ -613,7 +613,7 @@ function Footer() {
           {phoneOn && (
             <li>
               <Link to="/phone" className={footLinkCls}>
-                {t('web.landing.demoPhone', 'Try the demo phone')}
+                {t('web.landing.demoPhoneLink', 'Demo phone')}
               </Link>
             </li>
           )}
