@@ -1,5 +1,6 @@
 import {
   addInspector,
+  aiTrail,
   listDriverStrikes,
   pilotSummary,
   liveTrips,
@@ -88,6 +89,8 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
 
   // How the pilot is going, in a handful of numbers.
   app.get('/admin/summary', { preHandler: [app.authAdmin] }, async () => pilotSummary());
+  // A sale's "AI at work" trail in full, with what the speech model heard (the farmer's own words).
+  app.get('/admin/deals/:id/trail', { preHandler: [app.authAdmin] }, async (req) => aiTrail((req.params as { id: string }).id, 'staff'));
   // Deliveries on the road now, with the driver's last shared position.
   app.get('/admin/trips', { preHandler: [app.authAdmin] }, async () => ({ trips: await liveTrips() }));
 
