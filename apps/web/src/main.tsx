@@ -52,6 +52,7 @@ const pages = {
   orders: () => import('./pages/Orders').then((m) => ({ Component: m.OrdersPage })),
   contracts: () => import('./pages/Contracts').then((m) => ({ Component: m.ContractsPage })),
   prices: () => import('./pages/Prices').then((m) => ({ Component: m.PricesPage })),
+  impact: () => import('./pages/Impact').then((m) => ({ Component: m.ImpactPage })),
   driverJobs: () => import('./pages/DriverJobs').then((m) => ({ Component: m.DriverJobsPage })),
   farmerDashboard: () => import('./pages/FarmerDashboard').then((m) => ({ Component: m.FarmerDashboardPage })),
   group: () => import('./pages/Group').then((m) => ({ Component: m.GroupPage })),
@@ -271,6 +272,13 @@ const router = createBrowserRouter([
         element: <OpenToAll />,
         errorElement: <RouteError standalone />,
         children: [{ errorElement: <RouteError />, children: [{ index: true, lazy: pages.prices }] }],
+      },
+      // F2M's impact on one screen, for judges and visitors: aggregates only, no login.
+      {
+        path: '/impact',
+        element: <OpenToAll />,
+        errorElement: <RouteError standalone />,
+        children: [{ errorElement: <RouteError />, children: [{ index: true, lazy: pages.impact }] }],
       },
       {
         // One signed-in shell for every role, so moving between tabs keeps the
