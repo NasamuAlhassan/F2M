@@ -486,6 +486,82 @@ describe('the matching engine', () => {
     expect(next).toHaveLength(1);
     expect(next[0]!.units).toBe(4);
   });
+
+  it('refuses a request whose prices are not sane, so it cannot stop matching for every listing of the crop', async () => {
+    const request = (prices: { basePricePerKg?: number; priceTerms?: Record<string, number> }, minBand: 'A' | 'C' = 'C') => async () =>
+      createDemand({
+        buyerId: (await testBuyer()).id,
+        commodityCode: 'ONION',
+        quantityKg: 100,
+        minBand,
+        ...prices,
+        windowStart: Date.now(),
+        windowEnd: Date.now() + DAY,
+        regionCode: 'NORTHERN',
+      });
+    // Band A is base / 0.7 here: above the largest safe whole number once expanded.
+    expect(await failureCode(request({ basePricePerKg: 9e15 }))).toBe('INVALID_PRICE_TERMS');
+    // Above GHS 1,000 a kg, the same ceiling the price recorder uses.
+    expect(await failureCode(request({ basePricePerKg: 100_001 }, 'A'))).toBe('INVALID_PRICE_TERMS');
+    // Said in cedis, and why a price under the limit can still be refused.
+    expect((await failure(request({ basePricePerKg: 75_000 }))).message).toMatch(/GHS 1000\.00 a kg.*better grades/);
+    const own = await failure(request({ priceTerms: { A: 200_000, B: 900, C: 700, REJECT: 0 } }));
+    expect(own.code).toBe('INVALID_PRICE_TERMS');
+    expect(own.message).not.toMatch(/priced up/); // the buyer set each grade's price: nothing was scaled
+
+    const lot = await onionLot((await newFarmer()).id, 10);
+    expect(lot.status).toBe('registered');
+    expect(await db.select().from(demands).where(and(eq(demands.commodityId, lot.commodityId), eq(demands.status, 'open')))).toHaveLength(0);
+  });
+
+  it('a bid on a request cannot be accepted once the delivery window has closed', async () => {
+    const farmer = await newFarmer();
+    const lot = await onionLot(farmer.id, 10);
+    const request = await onionRequest(200);
+    const offer = (await db.select().from(offers).where(and(eq(offers.demandId, request.id), eq(offers.lotId, lot.id))))[0]!;
+    // The window ends while the bid's own clock still runs.
+    await db.update(demands).set({ windowEnd: Date.now() - 60_000 }).where(eq(demands.id, request.id));
+
+    expect(await failureCode(() => acceptProposal(offer.id, 'farmer', farmer.id))).toBe('REQUEST_CLOSED');
+    // Nor kept alive by countering: every counter would restart the bid's clock.
+    expect(await failureCode(() => counterOffer(offer.id, 'farmer', farmer.id, { pricePerUnit: offer.pricePerUnit + 1000 }))).toBe('REQUEST_CLOSED');
+    expect((await getOffer(offer.id)).status).toBe('open');
+  });
+
+  it("a bid on a request runs no longer than the request's window", async () => {
+    const farmer = await newFarmer();
+    const lot = await onionLot(farmer.id, 10);
+    const windowEnd = Date.now() + 60 * 60 * 1000; // an hour left; an onion bid's own clock is 12 hours
+    const request = await createDemand({
+      buyerId: (await testBuyer()).id,
+      commodityCode: 'ONION',
+      quantityKg: 200,
+      minBand: 'B',
+      basePricePerKg: 700,
+      windowStart: Date.now(),
+      windowEnd,
+      regionCode: 'NORTHERN',
+    });
+    const offer = (await db.select().from(offers).where(and(eq(offers.demandId, request.id), eq(offers.lotId, lot.id))))[0]!;
+    expect(offer.expiresAt).toBeLessThanOrEqual(windowEnd);
+
+    const countered = await counterOffer(offer.id, 'farmer', farmer.id, { pricePerUnit: offer.pricePerUnit + 1000 });
+    expect(countered.expiresAt).toBeLessThanOrEqual(windowEnd);
+  });
+
+  it('one unreadable stored request does not stop new listings from being matched to the others', async () => {
+    const broken = await onionRequest(100);
+    const good = await onionRequest(200);
+    // A row written before requests were checked, or by hand.
+    await db.update(demands).set({ priceTerms: JSON.stringify({ A: 1e17, B: 1e17, C: 1e17, REJECT: 0 }) }).where(eq(demands.id, broken.id));
+
+    const lot = await onionLot((await newFarmer()).id, 10);
+    expect(lot.status).toBe('registered');
+    expect(await db.select().from(offers).where(and(eq(offers.demandId, good.id), eq(offers.lotId, lot.id)))).toHaveLength(1);
+
+    // The sweep's full pass still matches the rest, then reports the failure.
+    await expect(runMatching()).rejects.toThrow(/1 request could not be matched/);
+  });
 });
 
 describe('expiry and reminders (sweepOffers)', () => {

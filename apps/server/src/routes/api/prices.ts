@@ -199,7 +199,10 @@ export async function priceRoutes(app: FastifyInstance): Promise<void> {
   app.post('/feeds/prices', async (req, reply) => {
     const token = config.PRICE_INGEST_TOKEN;
     const sent = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
-    const ok = token && sent.length === token.length && timingSafeEqual(Buffer.from(sent), Buffer.from(token));
+    // Compared as bytes: timingSafeEqual throws on buffers of different length, and a header
+    // the same length in characters can be longer in bytes.
+    const a = Buffer.from(sent);
+    const ok = token && a.length === Buffer.byteLength(token) && timingSafeEqual(a, Buffer.from(token));
     if (!ok) return reply.code(token ? 401 : 404).send({ error: { code: token ? 'UNAUTHORIZED' : 'NOT_FOUND', message: token ? 'Bad token' : 'Not found' } });
     const result = await ingestFeed(req.body);
     if (result.accepted === 0) throw new DomainError('No usable price rows: ' + JSON.stringify(result.rejected.slice(0, 3)), 'NO_VALID_ROWS', 422);

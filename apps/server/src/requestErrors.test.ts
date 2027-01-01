@@ -78,4 +78,18 @@ describe('settings warnings', () => {
       Object.assign(config, { simulatorEnabled: before.sim, PAYMENT_PROVIDER: before.pay });
     }
   });
+
+  it('warns when payments are real but only the stand-in grader is set, since it may not decide', () => {
+    const before = { pay: config.PAYMENT_PROVIDER, grading: config.GRADING_PROVIDER };
+    try {
+      Object.assign(config, { PAYMENT_PROVIDER: 'manual', GRADING_PROVIDER: 'mock' });
+      expect(configWarnings().some((w) => w.includes('GRADING_PROVIDER=mock'))).toBe(true);
+      Object.assign(config, { GRADING_PROVIDER: 'hf' });
+      expect(configWarnings().some((w) => w.includes('GRADING_PROVIDER'))).toBe(false);
+      Object.assign(config, { PAYMENT_PROVIDER: 'mock', GRADING_PROVIDER: 'mock' });
+      expect(configWarnings().some((w) => w.includes('GRADING_PROVIDER'))).toBe(false);
+    } finally {
+      Object.assign(config, { PAYMENT_PROVIDER: before.pay, GRADING_PROVIDER: before.grading });
+    }
+  });
 });

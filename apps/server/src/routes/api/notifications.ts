@@ -12,6 +12,7 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
       unread: await unreadNotificationCount(buyerId),
       notifications: (await listBuyerNotifications(buyerId)).map((n) => ({
         id: n.id,
+        templateKey: n.templateKey,
         message: n.message,
         contractId: n.contractId,
         lotId: n.lotId,

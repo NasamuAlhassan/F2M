@@ -100,6 +100,8 @@ describe('POST /api/feeds/prices', () => {
     try {
       expect((await post()).statusCode).toBe(401);
       expect((await post('a-long-enough-test-ingest-tokeX')).statusCode).toBe(401);
+      // Same length in characters, longer in bytes: refused, not a 500.
+      expect((await post('a-long-enough-test-ingest-tokeé')).statusCode).toBe(401);
       const ok = await post(token);
       expect(ok.statusCode).toBe(200);
       expect(ok.json().accepted).toBe(1);

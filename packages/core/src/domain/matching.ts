@@ -111,9 +111,21 @@ export async function runMatching(opts: { demandId?: string; lotId?: string } = 
               .where(and(inArray(demands.status, ['open', 'partially_matched']), gt(demands.remainingKg, 0))));
 
   const results: OfferResult[] = [];
+  let failed = 0;
   for (const demand of openDemands) {
     if (demand.remainingKg <= 0 || (demand.status !== 'open' && demand.status !== 'partially_matched')) continue;
-    results.push(...await matchDemand(demand, opts.lotId));
+    // One request that cannot be matched must not stop the pass for the others, or fail
+    // the farmer's listing or the buyer's request that started it.
+    try {
+      results.push(...await matchDemand(demand, opts.lotId));
+    } catch (err) {
+      failed++;
+      console.error(`[matching] request ${demand.id} skipped:`, err);
+    }
+  }
+  // The sweep's full pass reports it, once the rest are matched, so the run shows a failed step.
+  if (failed > 0 && !opts.demandId && !opts.lotId) {
+    throw new Error(`${failed} request${failed === 1 ? '' : 's'} could not be matched; see the [matching] log lines`);
   }
   return results;
 }
