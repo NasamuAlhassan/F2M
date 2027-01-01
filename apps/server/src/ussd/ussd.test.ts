@@ -207,13 +207,15 @@ describe('USSD flows (M2)', () => {
     await addPhoto({ contractId: contract.id, buffer, actor: { type: 'buyer', id: contract.buyerId } });
     // Graded C — below the B she declared. Phase 1 pays the agreed total
     // whatever the grade (only REJECT refunds), so the payout stays GHS 2200.00.
+    // A vision model's grade, so the screen gives its reason (a stand-in's never does: gradeStandin.test.ts).
     setGradingProvider({
-      name: 'mock',
+      name: 'hf',
       grade: async () => ({
         gradeBand: 'C',
         confidence: 0.88,
         reasons: [{ criterion: 'moisture', observation: 'some kernels still damp', bandForCriterion: 'C' }],
-        provider: 'mock',
+        provider: 'hf',
+        model: 'test/vision-model',
       }),
     });
     await runGrading(contract.id);

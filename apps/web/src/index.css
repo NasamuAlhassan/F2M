@@ -1620,6 +1620,14 @@ html[data-demo] {
 html[data-demo] .demo-bar {
   box-sizing: border-box;
   height: var(--demo-bar-h);
+  /* Above every modal, sheet and full-screen layer (z-40, z-50), so "Simulation" is never hidden
+     behind a dialog; under the 2px page-load line (z-60) and the skip link (z-100). */
+  z-index: 55;
+}
+/* Every full-screen layer ([data-overlay]: the modal and sheet host, the demo phone's countdown)
+   starts under the bar, so a dialog never slides beneath it. */
+html[data-demo] [data-overlay] {
+  top: var(--demo-bar-h);
 }
 html[data-demo] .bar-material {
   padding-top: 0;

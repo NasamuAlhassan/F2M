@@ -1,6 +1,6 @@
 import {
   attachVoiceNote,
-  config,
+  dialLine,
   findCommodity,
   getCommodityByCode,
   listCommodities,
@@ -132,7 +132,7 @@ const cropAgain: IvrNode = {
 
 const crop: IvrNode = {
   key: 'short_crop',
-  guard: async (ctx) => ((await farmerOf(ctx)) ? null : [{ key: 'voice.list.notRegistered', params: { code: config.USSD_SHORTCODE } }]),
+  guard: async (ctx) => ((await farmerOf(ctx)) ? null : [dialLine('voice.list.notRegistered')]),
   say: async (ctx) => {
     const all = await cropsFor(ctx);
     const page = st(ctx).cropPage ?? 0;

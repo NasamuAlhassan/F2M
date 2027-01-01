@@ -1,5 +1,5 @@
 import {
-  config,
+  dialLine,
   db,
   DomainError,
   getBuyerByPhone,
@@ -98,7 +98,7 @@ const region: IvrNode = {
 function missedName(ctx: IvrCtx): IvrResult {
   const tries = ((ctx.state.nameTries as number | undefined) ?? 0) + 1;
   ctx.state.nameTries = tries;
-  if (tries >= NAME_TRIES) return { end: [{ key: 'voice.join.noName', params: { code: config.USSD_SHORTCODE } }], outcome: { result: 'no_name' } };
+  if (tries >= NAME_TRIES) return { end: [dialLine('voice.join.noName')], outcome: { result: 'no_name' } };
   flash(ctx, 'voice.common.sorry');
   return { next: 'join_name' };
 }

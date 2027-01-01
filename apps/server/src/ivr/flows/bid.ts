@@ -1,6 +1,6 @@
 import {
   acceptOfferThread,
-  config,
+  dialLine,
   counterOffer,
   describeOffer,
   DomainError,
@@ -56,7 +56,8 @@ async function view(ctx: IvrCtx) {
 const told = (ctx: IvrCtx) => ({ toldCombined: ctx.state.toldCombined === offerIdOf(ctx) });
 
 function yesNoted(ctx: IvrCtx): IvrResult {
-  return finish(ctx, 'voice.bid.combinedAgreed', { code: config.USSD_SHORTCODE }, { result: 'agreed' });
+  const line = dialLine('voice.bid.combinedAgreed');
+  return finish(ctx, line.key, line.params ?? {}, { result: 'agreed' });
 }
 
 /** Done with this offer: on the listing line go back to the list, on an offer call say goodbye. */

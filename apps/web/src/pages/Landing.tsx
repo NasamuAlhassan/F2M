@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type LocaleInfo, type Role } from '../api';
-import { AiMark } from '../components/AiMark';
+import { AiMark, RulesMark } from '../components/AiMark';
 import { AppIcon, Glyph } from '../components/engrave';
 import { GuestButtons } from '../components/GuestButtons';
 import { ThemeToggle } from '../components/ThemeSwitch';
@@ -426,9 +426,12 @@ function HowASaleWorks() {
    Speech: providers/tts and providers/asr (the owner's language Space, five
    languages). The request box: AiRequestBox (it only fills the form). The
    grader: providers/grading (a vision model, a crop rubric, a reason per
-   criterion; domain/inspections for asking a person). The price guide:
-   domain/priceBacktest.ts, run on WFP's Ghana prices (docs/plans/summit.md).
-   The pictures are drawings, never results: no grade, no price, no score. */
+   criterion; domain/inspections for asking a person). The price guide is not
+   AI: a range worked out from recorded prices (F2M rules, as the deal page's
+   AI trail marks it). The forecasts tested on WFP's Ghana prices did not beat
+   "same as last month" (docs/research/price-forecast-evaluation.md), and the
+   tile says so. The pictures are drawings, never results: no grade, no price,
+   no score. */
 
 /** A chip inside a picture: drawn text, not a control. */
 const chipCls = 'rounded-full border border-[var(--separator)] bg-[var(--bg-cell)] px-2 py-0.5 text-caption1 font-semibold text-[var(--label)]';
@@ -508,30 +511,35 @@ function PricePicture({ t }: { t: T }) {
 function WhatTheAiDoes() {
   const { t } = useT();
   const phoneOn = useDemoPhone() !== 'off';
-  const tiles = [
+  // Which mark each tile carries: a model's work is AI, F2M's own arithmetic is F2M rules.
+  const tiles: Array<{ id: string; mark: 'ai' | 'rules'; picture: ReactNode; head: string; line: string }> = [
     {
       id: 'speak',
+      mark: 'ai',
       picture: <SpeakPicture />,
       head: t('web.landing.aiSpeak', 'Speaks your language'),
       line: t('web.landing.aiSpeakLine', 'Call prompts and listening in Twi, Ewe, Dagbani, Hausa and Kusaal. Machine-made voices, still improving.'),
     },
     {
       id: 'request',
+      mark: 'ai',
       picture: <RequestPicture t={t} />,
       head: t('web.landing.aiRequest', 'Reads a buyer’s request'),
       line: t('web.landing.aiRequestLine', 'Turns one sentence into a request. The buyer checks it before posting.'),
     },
     {
       id: 'photo',
+      mark: 'ai',
       picture: <PhotoPicture t={t} />,
       head: t('web.landing.aiPhoto', 'Grades a photo'),
       line: t('web.landing.aiPhotoLine', 'A vision model scores the produce against a crop checklist and gives its reasons. Buyer or farmer can ask for an inspector.'),
     },
     {
       id: 'price',
+      mark: 'rules',
       picture: <PricePicture t={t} />,
       head: t('web.landing.aiPrice', 'Checks prices'),
-      line: t('web.landing.aiPriceLine', 'A price guide tested on WFP’s Ghana market prices, 2006–2023. Shown as an estimate, never as the market price.'),
+      line: t('web.landing.aiPriceLine', 'A range from recorded prices, shown as an estimate, not the market price. Our forecasts did not beat last month’s price.'),
     },
   ];
   return (
@@ -551,7 +559,7 @@ function WhatTheAiDoes() {
                 {tile.picture}
               </div>
               <div className="flex flex-1 flex-col p-5">
-                <AiMark className="self-start" />
+                {tile.mark === 'rules' ? <RulesMark className="self-start" /> : <AiMark className="self-start" />}
                 <h3 className="mt-3 text-title2 text-[var(--label)]">{tile.head}</h3>
                 <p className="mt-1.5 text-subhead text-[var(--label-secondary)]">{tile.line}</p>
                 {tile.id === 'speak' && phoneOn && (

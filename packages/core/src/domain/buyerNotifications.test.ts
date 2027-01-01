@@ -19,17 +19,22 @@ import { getCommodityByCode } from './registries';
 
 const DAY = 24 * 60 * 60 * 1000;
 
-beforeAll(() => {
-  setPaymentProvider(new MockPaymentProvider(0));
+/** A vision model's grade: the notice quotes what it saw. (A stand-in's never does: see below.) */
+const visionModel = () =>
   setGradingProvider({
-    name: 'mock',
+    name: 'hf',
     grade: async () => ({
       gradeBand: 'B',
       confidence: 0.9,
       reasons: [{ criterion: 'rot', observation: 'clean tubers', bandForCriterion: 'B' }],
-      provider: 'mock',
+      provider: 'hf',
+      model: 'test/vision-model',
     }),
   });
+
+beforeAll(() => {
+  setPaymentProvider(new MockPaymentProvider(0));
+  visionModel();
 });
 afterAll(() => {
   setPaymentProvider(null);
@@ -126,5 +131,64 @@ describe('buyer notification center (M15)', () => {
     const cleared = await markNotificationsRead(buyer.id);
     expect(cleared).toBeGreaterThan(0);
     expect(await unreadNotificationCount(buyer.id)).toBe(0);
+  });
+});
+
+describe('a stand-in grade in the buyer’s notices', () => {
+  afterAll(() => visionModel());
+
+  /** A yam order picked up and photographed, graded by the stand-in with `band`: its reason is rubric text, not a look at the photo. */
+  async function standinGraded(phone: string, band: 'B' | 'REJECT') {
+    const yam = getCommodityByCode('YAM');
+    await db.update(demands).set({ status: 'cancelled' }).where(and(eq(demands.commodityId, yam.id), inArray(demands.status, ['open', 'partially_matched'])));
+    await db.update(lots).set({ status: 'withdrawn' }).where(and(eq(lots.commodityId, yam.id), eq(lots.status, 'registered')));
+    const buyer = await testBuyer();
+    const farmer = await registerFarmer({ phone, name: 'Notif Standin', regionCode: 'AHAFO' });
+    const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'YAM', unitCode: 'HUNDRED', unitQty: 2, declaredBand: 'B' });
+    await createDemand({
+      buyerId: buyer.id,
+      commodityCode: 'YAM',
+      quantityKg: 500,
+      minBand: 'B',
+      basePricePerKg: 400,
+      windowStart: Date.now(),
+      windowEnd: Date.now() + 7 * DAY,
+      regionCode: 'AHAFO',
+    });
+    const order = await acceptFor(farmer.id, lot.id);
+    await pollPaymentsOnce();
+    await confirmPickup(order.id, { type: 'farmer', id: farmer.id });
+    const photo = await sharp({ create: { width: 300, height: 200, channels: 3, background: { r: 110, g: 95, b: band === 'B' ? 40 : 45 } } })
+      .jpeg()
+      .toBuffer();
+    await addPhoto({ contractId: order.id, buffer: photo, actor: { type: 'buyer', id: buyer.id } });
+    setGradingProvider({
+      name: 'mock',
+      grade: async () => ({
+        gradeBand: band,
+        confidence: 0.6,
+        reasons: [{ criterion: 'rot', observation: 'rubric says no rot visible', bandForCriterion: band }],
+        provider: 'mock',
+      }),
+    });
+    await runGrading(order.id);
+    return (await listBuyerNotifications(buyer.id, 100)).find((n) => n.contractId === order.id && /^notif\.(graded|rejected)/.test(n.templateKey))!;
+  }
+
+  it('says it is a stand-in grade, not read from the photo, and quotes no reason', async () => {
+    const notice = await standinGraded('+233209334461', 'B');
+    expect(notice.templateKey).toBe('notif.gradedStandin');
+    expect(notice.message).toContain('Graded B');
+    expect(notice.message).toContain('stand-in grade, not read from the photo');
+    expect(notice.message).not.toContain('rubric says no rot visible');
+    expect(notice.message).not.toMatch(/reason/i);
+  });
+
+  it('says so on a rejection too, with the refund and no reason', async () => {
+    const notice = await standinGraded('+233209334462', 'REJECT');
+    expect(notice.templateKey).toBe('notif.rejectedStandin');
+    expect(notice.message).toContain('stand-in grade, not read from the photo');
+    expect(notice.message).toContain('Your hold was refunded in full.');
+    expect(notice.message).not.toContain('rubric says no rot visible');
   });
 });

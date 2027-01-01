@@ -1,6 +1,6 @@
-import { acceptOfferThread, allJournalsBalanced, config, db, getContract, MockPaymentProvider, placeBid, pollPaymentsOnce, schema, setPaymentProvider } from '@ftm/core';
+import { acceptOfferThread, allJournalsBalanced, config, db, getContract, getJob, jobEscrowBalance, MockPaymentProvider, placeBid, pollPaymentsOnce, requestTransport, schema, setPaymentProvider } from '@ftm/core';
 import { openOfferFor, testLoginToken } from '@ftm/core/testing';
-import { eq, inArray, like } from 'drizzle-orm';
+import { eq, inArray, like, or } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildServer } from './buildServer';
@@ -12,7 +12,8 @@ import { isDemoPhone, seedDemoWorld, type DemoWorldSummary } from './demo/world'
  * Guests trade with the demo world (demo/guest.ts, demo/world.ts): a guest buyer buys from a made-up
  * farmer and hires a guest driver; a made-up buyer buys from a guest farmer. Then the sweep takes
  * the guests, and the world is as a judge would find it again: its people, its listings' kilos,
- * its requests, a balanced ledger. This file's own throwaway database.
+ * its requests, a balanced ledger. A made-up order a guest driver took is handed back, not removed:
+ * unassigned again, at the stage it was at when the guest took it. This file's own throwaway database.
  */
 
 let app: FastifyInstance;
@@ -74,6 +75,42 @@ afterEach(async () => {
 const guests: Array<Session & { id: string; phone: string }> = [];
 const contractsMade: string[] = [];
 
+/**
+ * One order as the demo world has it: its state and times, its job's, and every row hanging off it
+ * (payments, ledger lines, trace events, texts, buyer notices), to compare before a guest driver
+ * took it and after the sweep handed it back.
+ */
+async function orderState(contractId: string, jobId: string) {
+  const ids = (rows: Array<{ id: string }>) => rows.map((r) => r.id).sort();
+  const c = await getContract(contractId);
+  const j = await getJob(jobId);
+  const events = (await db.select().from(schema.lotEvents).where(eq(schema.lotEvents.lotId, c.lotId))).filter((e) => {
+    const p = (typeof e.payload === 'string' ? JSON.parse(e.payload) : e.payload) as { contractId?: string; jobId?: string } | null;
+    return p?.contractId === contractId || p?.jobId === jobId;
+  });
+  return {
+    contract: {
+      state: c.state,
+      pickupConfirmedAt: c.pickupConfirmedAt,
+      gradedAt: c.gradedAt,
+      finalGrade: c.finalGrade,
+      advanceAmount: c.advanceAmount,
+      deliveredAt: c.deliveredAt,
+      closedAt: c.closedAt,
+    },
+    job: { state: j.state, driverId: j.driverId, assignedAt: j.assignedAt, fundedAt: j.fundedAt, pickedUpAt: j.pickedUpAt, closedAt: j.closedAt, fundingAttempts: j.fundingAttempts },
+    escrow: await jobEscrowBalance(jobId),
+    payments: ids(await db.select({ id: schema.payments.id }).from(schema.payments).where(or(eq(schema.payments.contractId, contractId), eq(schema.payments.jobId, jobId)))),
+    ledger: ids(await db.select({ id: schema.ledgerEntries.id }).from(schema.ledgerEntries).where(or(eq(schema.ledgerEntries.contractId, contractId), eq(schema.ledgerEntries.jobId, jobId)))),
+    events: ids(events),
+    texts: ids(await db.select({ id: schema.notifications.id }).from(schema.notifications).where(eq(schema.notifications.contractId, contractId))),
+    notices: ids(await db.select({ id: schema.buyerNotifications.id }).from(schema.buyerNotifications).where(eq(schema.buyerNotifications.contractId, contractId))),
+  };
+}
+
+/** The made-up order a guest driver took, as it was just before. */
+let takenOrder: { contractId: string; jobId: string; before: Awaited<ReturnType<typeof orderState>> } | null = null;
+
 describe('guests in the demo world', () => {
   it('a guest buyer buys from a made-up farmer and hires a guest driver, who picks up', async () => {
     config.demoMode = true;
@@ -134,12 +171,46 @@ describe('guests in the demo world', () => {
     await call('GET', `/api/deals/${accepted.contract!.id}`, testLoginToken(mill.authUserId, mill.phone));
   });
 
+  it('a guest driver takes a made-up buyer’s order from a made-up farmer, and loads it', async () => {
+    config.demoMode = true;
+    const driver = await guest('driver');
+    guests.push(driver);
+
+    // A made-up order with its produce paid for and no driver yet; its made-up buyer hires the guest.
+    const demoFarmers = new Set(world.people.filter((p) => p.role === 'farmer').map((p) => p.id));
+    const demoBuyers = new Set(world.people.filter((p) => p.role === 'buyer').map((p) => p.id));
+    const withJobs = new Set((await db.select({ id: schema.deliveryJobs.contractId }).from(schema.deliveryJobs)).map((r) => r.id));
+    const waiting = (await db.select().from(schema.contracts).where(eq(schema.contracts.state, 'FUNDS_HELD'))).filter(
+      (c) => demoFarmers.has(c.farmerId) && demoBuyers.has(c.buyerId) && !withJobs.has(c.id),
+    );
+    let job: Awaited<ReturnType<typeof requestTransport>> | undefined;
+    for (const order of waiting) {
+      job = await requestTransport(order.id, order.buyerId, undefined, driver.id).catch(() => undefined); // one the guest's van can carry
+      if (job) break;
+    }
+    expect(job, 'a made-up order waiting for a driver the guest can take').toBeDefined();
+    const before = await orderState(job!.contractId, job!.id);
+    expect(before.job).toMatchObject({ state: 'REQUESTED', driverId: null });
+
+    // The guest takes it, the fee is held, and the produce is loaded.
+    await call('POST', `/api/jobs/${job!.id}/accept`, driver.token);
+    await pollPaymentsOnce();
+    expect((await getJob(job!.id)).state).toBe('FUNDS_HELD');
+    await call('POST', `/api/jobs/${job!.id}/at-pickup`, driver.token);
+    await call('POST', `/api/jobs/${job!.id}/pickup`, driver.token);
+    await pollPaymentsOnce();
+    expect((await getContract(job!.contractId)).state).toBe('PICKUP_CONFIRMED');
+    expect(await orderState(job!.contractId, job!.id)).not.toEqual(before);
+    takenOrder = { contractId: job!.contractId, jobId: job!.id, before };
+    expect(await allJournalsBalanced()).toBe(true);
+  });
+
   it('the sweep takes the guests two hours on, and gives the world back as it was', async () => {
     config.demoMode = true;
-    expect(guests).toHaveLength(3);
+    expect(guests).toHaveLength(4);
     expect(await sweepGuests(Date.now())).toBe(0); // too young yet
 
-    expect(await sweepGuests(Date.now() + GUEST_SESSION_MS + 60_000)).toBe(3);
+    expect(await sweepGuests(Date.now() + GUEST_SESSION_MS + 60_000)).toBe(4);
 
     // No guest, and nothing of theirs, is left.
     expect(await db.select().from(schema.accounts).where(like(schema.accounts.authUserId, 'demo-guest-%'))).toHaveLength(0);
@@ -152,6 +223,11 @@ describe('guests in the demo world', () => {
     expect(await db.select().from(schema.offers).where(inArray(schema.offers.buyerId, guests.map((g) => g.id)))).toHaveLength(0);
     expect(await db.select().from(schema.deliveryJobs).where(inArray(schema.deliveryJobs.driverId, guests.map((g) => g.id)))).toHaveLength(0);
     for (const g of guests) expect((await app.inject({ method: 'GET', url: '/api/account/me', headers: { authorization: `Bearer ${g.token}` } })).statusCode).toBe(401);
+
+    // The made-up order the guest driver took is the world's again: unassigned, at the stage it was at
+    // when the guest took it, with nothing the guest did left on it.
+    expect(takenOrder).not.toBeNull();
+    expect(await orderState(takenOrder!.contractId, takenOrder!.jobId)).toEqual(takenOrder!.before);
 
     // The world is whole: its people, every listing's kilos and status, every request, its orders; the ledger balances.
     expect(await snapshot()).toEqual(before);

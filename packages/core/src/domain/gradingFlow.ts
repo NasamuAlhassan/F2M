@@ -303,30 +303,33 @@ export async function afterGrade(contract: Contract, grading: Grading): Promise<
     }
   }
 
+  // A stand-in's "reason" is rubric text, not something seen in the photo: no message quotes it.
+  // Each says it is a stand-in grade instead, and where there is a choice, that an inspector can be asked for.
+  const standin = graderOf(grading)?.kind === 'standin';
+  const reason = standin ? '' : (result.reasons[0]?.observation ?? '');
+
   // A REJECT after a disputed re-grade leaves the farmer the advance already sent (refundHold):
   // the buyer is told what they get back, not "in full".
   const kept = result.gradeBand === 'REJECT' ? await farmerPaid(contractId).then((p) => p.landed + p.pending) : 0;
+  const buyerKey = result.gradeBand === 'REJECT' ? (kept > 0 ? 'notif.rejectedAdvanceKept' : 'notif.rejected') : 'notif.graded';
   await queueBuyerNotification({
         buyerId: contract.buyerId,
-        templateKey: result.gradeBand === 'REJECT' ? (kept > 0 ? 'notif.rejectedAdvanceKept' : 'notif.rejected') : 'notif.graded',
+        templateKey: standin ? `${buyerKey}Standin` : buyerKey,
         params: {
           band: result.gradeBand,
           amount: formatGhs(finalAmount),
-          reason: result.reasons[0]?.observation ?? '',
+          reason,
           kept: formatGhs(kept),
         },
         contractId,
         lotId: contract.lotId,
       });
 
-  // The grade reaches her phone the moment it exists — with the reason a model or an inspector gave.
-  // A stand-in's "reason" is rubric text, not something seen in the photo: its text says it is a
-  // stand-in grade instead, and that she can ask for an inspector.
-  const standin = graderOf(grading)?.kind === 'standin';
+  // The grade reaches her phone the moment it exists — with the reason a model or an inspector gave,
+  // or, for a stand-in's, that it is one and that she can ask for an inspector.
   const farmer = await getFarmerById(contract.farmerId);
   if (farmer) {
     const commodityName = t(farmer.locale, commodity.nameKey);
-    const reason = standin ? '' : (result.reasons[0]?.observation ?? '');
     await queueSms(
             result.gradeBand === 'REJECT'
               ? {

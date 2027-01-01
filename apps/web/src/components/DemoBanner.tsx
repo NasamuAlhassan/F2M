@@ -11,7 +11,8 @@ import { usePublicConfig } from './publicConfig';
  *
  * Mounted once at the app's root. It sits in the page's flow at the top and stays there while
  * the page scrolls; `html[data-demo]` moves every page's own bar to just under it (index.css),
- * so it covers nothing. Shown only when the server says demo mode is on with nothing real
+ * so it covers nothing. It also stays above every modal and sheet: each full-screen layer is marked
+ * `data-overlay` and, in demo mode, opens below the bar and stacks under it (index.css). Shown only when the server says demo mode is on with nothing real
  * connected; while that is not known, nothing is shown.
  */
 export function DemoBanner() {

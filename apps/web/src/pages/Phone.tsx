@@ -433,6 +433,8 @@ function StillThere({ seconds, onStay }: { seconds: number; onStay: () => void }
       aria-labelledby={titleId}
       aria-describedby={bodyId}
       onClick={onStay}
+      // A full-screen layer: in demo mode it opens below the Simulation bar (index.css).
+      data-overlay
       className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-gutter"
     >
       <div className="certificate w-full max-w-sm p-6 text-center sm:p-8">
