@@ -5,6 +5,7 @@ import { createBrowserRouter, Navigate, Outlet, RouterProvider, ScrollRestoratio
 import { AUTH_LOST_EVENT, type Role } from './api';
 import { keepScreens, registerShell } from './lib/offline';
 import { startOutbox } from './lib/outbox';
+import { DemoBanner } from './components/DemoBanner';
 import { Layout } from './components/Layout';
 import { SharingBar } from './components/Tracking';
 import { PublicShell } from './components/PublicShell';
@@ -66,6 +67,7 @@ const pages = {
   helpCase: () => import('./pages/Help').then((m) => ({ Component: m.HelpCasePage })),
   privacy: () => import('./pages/Privacy').then((m) => ({ Component: m.PrivacyPage })),
   terms: () => import('./pages/Terms').then((m) => ({ Component: m.TermsPage })),
+  demoPanel: () => import('./pages/DemoPanel').then((m) => ({ Component: m.DemoPanelPage })),
 };
 
 // Once a signed-in person's account is known and the browser is idle, fetch
@@ -201,6 +203,8 @@ function Root() {
   return (
     <>
       <ScrollRestoration />
+      {/* Demo mode only (DEMO_MODE): "Simulation" on every page, above everything, never closed. */}
+      <DemoBanner />
       <Outlet />
       {/* On every page, so location is never shared without a Stop in sight. */}
       <SharingBar />
@@ -231,6 +235,8 @@ const router = createBrowserRouter([
       { path: '/admin', lazy: pages.admin, errorElement: <RouteError standalone /> },
       // The independent inspector's jobs. Same idea: no profile needed, the server decides.
       { path: '/inspector', lazy: pages.inspector, errorElement: <RouteError standalone /> },
+      // The presenter's controls (docs/DEMO.md): demo mode only, behind the presenter key; no login.
+      { path: '/demo/panel', lazy: pages.demoPanel, errorElement: <RouteError standalone /> },
       // A price reporter's page, same idea: no profile needed, the server decides who may report.
       { path: '/report-price', lazy: pages.reportPrice, errorElement: <RouteError standalone /> },
       // The privacy notice is readable before signing up.

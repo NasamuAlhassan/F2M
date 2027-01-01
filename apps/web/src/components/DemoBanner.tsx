@@ -1,0 +1,39 @@
+import { useEffect } from 'react';
+import { useT } from '../lib/i18n';
+import { usePublicConfig } from './publicConfig';
+
+/**
+ * Demo mode's standing line (DEMO_MODE, docs/DEMO.md): on every page, above everything, a slim
+ * forest-green bar that says this is a simulation. It cannot be closed: a judge or a stranger at
+ * the booth must never take a made-up farmer or a simulated payment for a real one.
+ *
+ * Mounted once at the app's root. It sits in the page's flow at the top and stays there while
+ * the page scrolls; `html[data-demo]` moves every page's own bar to just under it (index.css),
+ * so it covers nothing. Shown only when the server says demo mode is on with nothing real
+ * connected; while that is not known, nothing is shown.
+ */
+export function DemoBanner() {
+  const { t } = useT();
+  const demo = usePublicConfig()?.demo === true;
+  useEffect(() => {
+    const html = document.documentElement;
+    if (demo) html.dataset.demo = 'on';
+    else delete html.dataset.demo;
+    return () => {
+      delete html.dataset.demo;
+    };
+  }, [demo]);
+  if (!demo) return null;
+  const line = t('web.footer.sim', 'Simulation · made-up people, no real money');
+  return (
+    <div
+      role="note"
+      title={line}
+      className="demo-bar sticky top-0 z-30 flex items-center justify-center gap-2 bg-[var(--hud)] px-gutter pt-[env(safe-area-inset-top)] text-footnote font-semibold text-white"
+    >
+      {/* The journal's gold, as a mark only (never behind text). */}
+      <span aria-hidden className="inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" />
+      <span className="min-w-0 truncate">{line}</span>
+    </div>
+  );
+}
