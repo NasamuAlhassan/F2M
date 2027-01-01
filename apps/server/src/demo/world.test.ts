@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { allJournalsBalanced, buildBoard, config, db, REPO_ROOT, schema } from '@ftm/core';
+import { allJournalsBalanced, AVAILABLE_LOCALES, buildBoard, config, db, REPO_ROOT, schema } from '@ftm/core';
 import { testLoginToken } from '@ftm/core/testing';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildServer } from '../buildServer';
+import { FARMERS } from './people';
 import { DEMO_PHONE_PREFIX, demoWorldExists, isDemoPhone, seedDemoWorld, type DemoWorldSummary } from './world';
 
 const realDateNow = Date.now;
@@ -160,6 +161,48 @@ describe('the demo world (small)', () => {
     const exporter = person('buyer', 'Nii Armah Quaye');
     const { offers } = await get<{ offers: Array<{ turn: string | null }> }>('/api/offers?status=open', tokenFor(exporter));
     expect(offers.some((o) => o.turn === 'buyer')).toBe(true); // a farmer's counter waits on the buyer
+  });
+
+  it('gives its farmers the languages of their regions, and their calls use them', async () => {
+    const supported = AVAILABLE_LOCALES.map((l) => l.code as string);
+    for (const f of FARMERS) expect(supported, f.key).toContain(f.locale);
+    const spoken = (...regions: string[]) => FARMERS.filter((f) => regions.includes(f.regionCode)).map((f) => f.locale);
+    // Twi across the Akan regions, with some English.
+    const akan = spoken('ASHANTI', 'BONO', 'BONO_EAST', 'EASTERN', 'CENTRAL', 'AHAFO');
+    expect(akan.filter((l) => l === 'tw').length / akan.length).toBeGreaterThan(0.75);
+    expect(new Set(akan)).toEqual(new Set(['tw', 'en']));
+    // Ewe in Volta and Oti, Dagbani in Northern and North East, Kusaal around Bawku.
+    expect(new Set(spoken('VOLTA', 'OTI'))).toEqual(new Set(['ee']));
+    expect(new Set(spoken('NORTHERN', 'NORTH_EAST'))).toEqual(new Set(['dag']));
+    expect(FARMERS.filter((f) => f.locale === 'kus').map((f) => f.regionCode)).toEqual(['UPPER_EAST', 'UPPER_EAST']);
+    expect(spoken('UPPER_EAST')).toContain('kus');
+    // Hausa only in northern towns; English in several regions.
+    const north = ['NORTHERN', 'NORTH_EAST', 'SAVANNAH', 'UPPER_EAST', 'UPPER_WEST'];
+    const hausa = FARMERS.filter((f) => f.locale === 'ha');
+    expect(hausa.length).toBeGreaterThanOrEqual(2);
+    for (const f of hausa) expect(north, f.key).toContain(f.regionCode);
+    expect(new Set(FARMERS.filter((f) => f.locale === 'en').map((f) => f.regionCode)).size).toBeGreaterThanOrEqual(4);
+
+    // Stored as seeded: the small world alone speaks all six.
+    const stored = (await db.select().from(schema.farmers)).filter((f) => !farmersBefore.has(f.id));
+    expect(stored).toHaveLength(world.farmers);
+    for (const row of stored) expect(row.locale, String(row.name)).toBe(FARMERS.find((f) => f.name === row.name)!.locale);
+    expect(new Set(stored.map((f) => f.locale))).toEqual(new Set(supported));
+
+    // The impact page counts every one of them.
+    const impact = await get<{ languages: Array<{ code: string; farmers: number }> }>('/api/public/impact');
+    expect(new Set(impact.languages.map((l) => l.code))).toEqual(new Set(supported));
+
+    // A call to a farmer is in the farmer's language (the words fall back to English where no reviewed translation exists).
+    const localeOf = new Map(stored.map((f) => [f.phone, f.locale]));
+    const calls = (await db.select().from(schema.voiceCalls)).filter((c) => localeOf.has(c.phone));
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) expect(c.locale, c.phone).toBe(localeOf.get(c.phone));
+    expect(calls.some((c) => c.locale !== 'en')).toBe(true);
+
+    // Nothing was said in any language: no spoken listing, no transcript, no call answered.
+    expect(await db.select().from(schema.voiceListings)).toEqual([]);
+    for (const c of calls) expect(['pending', 'placing', 'failed'], c.status).toContain(c.status);
   });
 });
 

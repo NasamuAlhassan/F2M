@@ -10,6 +10,9 @@
  * - everything runs inside the practice scope (domain/practice.ts): every price the world records,
  *   its deals included, is practice data (dataset 'sim'), never evidence on the real board, and its
  *   produce is graded by the offline grader;
+ * - its farmers use the languages of their regions (people.ts), so their texts and calls are in
+ *   that language where a reviewed translation exists, English where not. Nothing is said in any
+ *   language on their behalf: no spoken listing, no transcript;
  * - trades go through the same domain steps a real trade takes (list, request or bid, accept, hold,
  *   hire a driver, pickup, grade, deliver, receive), so the ledger, the trace and every invariant hold.
  *   The past is made by running those steps on the world's own clock (clock.ts). The only direct
@@ -458,7 +461,7 @@ class World {
     for (const seed of farmerSeeds) {
       this.clock.set(joinFrom + i++ * 4 * HOUR);
       const phone = demoPhone(1, FARMERS.indexOf(seed) + 1);
-      const row = await registerFarmer({ phone, name: seed.name, regionCode: seed.regionCode, district: seed.town, gpsLat: seed.at.lat, gpsLng: seed.at.lng });
+      const row = await registerFarmer({ phone, name: seed.name, regionCode: seed.regionCode, district: seed.town, gpsLat: seed.at.lat, gpsLng: seed.at.lng, locale: seed.locale });
       this.farmers.push({ ...seed, row });
       await this.account('farmer', row.id, phone, seed.name, `demo-farmer-${seed.key}`);
       // Most farmers have had their identity and mobile-money name checked; some only their phone.
