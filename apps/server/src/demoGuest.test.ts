@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { acceptOfferThread, config, db, listNotificationsForPhone, registerFarmer, registerLot, schema } from '@ftm/core';
+import { acceptOfferThread, config, db, getCommodityByCode, listNotificationsForPhone, registerFarmer, registerLot, schema } from '@ftm/core';
 import { testBuyerToken } from '@ftm/core/testing';
 import { eq, like, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -7,7 +7,7 @@ import type { FastifyRequest } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildServer } from './buildServer';
 import { listOpenOrders } from './demo/fastForward';
-import { GUEST_REMOVAL_TABLES, GUEST_SESSION_MS, signGuestToken, sweepGuests } from './demo/guest';
+import { GUEST_REMOVAL_TABLES, GUEST_SESSION_MS, guestListing, signGuestToken, sweepGuests } from './demo/guest';
 import { demoKickIdle } from './demo/kick';
 import { isDemoPhone } from './demo/world';
 import { sweepOnce } from './jobs/sweep';
@@ -133,6 +133,36 @@ describe('a guest', () => {
     const profile = await call('GET', '/api/driver/profile', driver.token);
     expect(profile.statusCode, profile.body).toBe(200);
     expect(JSON.stringify(profile.json())).toContain('van');
+  });
+
+  it('a guest farmer lists their own crop and amount, not the same twenty bags of maize as every guest before', async () => {
+    // From the guest's own id: the same guest always gets the same listing.
+    expect(guestListing('demo-guest-a')).toEqual(guestListing('demo-guest-a'));
+    const seen = Array.from({ length: 300 }, (_, i) => guestListing(`demo-guest-${i}`));
+    // Crops a demo buyer has a standing request for, at the grade it asks (demo/world.ts openMarket),
+    // so an offer still comes at once; amounts within the demo world's own sizes for that crop.
+    const wants: Record<string, { band: string; unit: string; units: [number, number] }> = {
+      MAIZE: { band: 'B', unit: 'BAG_50KG', units: [20, 70] },
+      GROUNDNUT: { band: 'A', unit: 'BAG_50KG', units: [10, 36] },
+      COWPEA: { band: 'B', unit: 'BAG_100KG', units: [4, 14] },
+    };
+    expect(new Set(seen.map((l) => l.crop))).toEqual(new Set(Object.keys(wants)));
+    for (const l of seen) {
+      const w = wants[l.crop]!;
+      expect(l).toMatchObject({ band: w.band, unit: w.unit });
+      expect(l.units).toBeGreaterThanOrEqual(w.units[0]);
+      expect(l.units).toBeLessThanOrEqual(w.units[1]);
+    }
+    expect(new Set(seen.map((l) => `${l.crop} ${l.units}`)).size).toBeGreaterThan(30);
+
+    // A guest farmer's listing is exactly theirs.
+    demoOn();
+    const session = await guest('farmer');
+    const want = guestListing(claimsOf(session.token).sub);
+    const { account } = await me(session.token);
+    const [lot] = await db.select().from(schema.lots).where(eq(schema.lots.farmerId, account!.id));
+    expect(lot!.commodityId).toBe(getCommodityByCode(want.crop).id);
+    expect(lot).toMatchObject({ unitQty: want.units, declaredBand: want.band });
   });
 
   it('has a session of at most two hours, and an expired or over-long token is refused', async () => {

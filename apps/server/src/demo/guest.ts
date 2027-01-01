@@ -16,7 +16,7 @@
  * - the sweep removes each guest two hours after it was made, with everything only it owned and
  *   every order it took part in (removeGuests below); a presenter's reset removes them all.
  */
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   db,
   DomainError,
@@ -32,7 +32,7 @@ import {
   schema,
 } from '@ftm/core';
 import { and, eq, gte, inArray, like, lt, notInArray, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
-import { DEMO_PHONE_PREFIX } from './world';
+import { CROPS, DEMO_PHONE_PREFIX } from './world';
 
 export type GuestRole = 'buyer' | 'farmer' | 'driver';
 export const GUEST_ROLES: readonly GuestRole[] = ['buyer', 'farmer', 'driver'];
@@ -135,8 +135,37 @@ const PLACES = {
   driver: { regionCode: 'ASHANTI', town: 'Ejisu', lat: 6.72, lng: -1.47 },
 } as const;
 
-/** The guest farmer's one open listing: twenty bags of maize, ready now, at about the demo world's price. */
-const LISTING = { crop: 'MAIZE', unit: 'BAG_50KG', units: 20, band: 'B' as const, perKg: 420 };
+/**
+ * Crops a guest farmer may list: each one a demo buyer has a standing request for in the small world
+ * (world.ts openMarket), at the grade that request asks at least, so an offer still comes at once.
+ */
+const GUEST_CROPS = [
+  { crop: 'MAIZE', band: 'B' }, // Golden Hen Feeds, Kumasi
+  { crop: 'GROUNDNUT', band: 'A' }, // Tano Valley Exports, grade A
+  { crop: 'COWPEA', band: 'B' }, // Bright Future School Kitchen
+] as const;
+
+export interface GuestListing {
+  crop: string;
+  unit: string;
+  units: number;
+  band: 'A' | 'B';
+  /** Asking price, pesewas a kg: about the demo world's usual price for the crop. */
+  perKg: number;
+}
+
+/**
+ * The guest farmer's one open listing, ready now: their own crop and amount, worked out from their
+ * id, so a booth queue does not list the same twenty bags of maize again and again. Amounts are in
+ * the demo world's own range for the crop.
+ */
+export function guestListing(seed: string): GuestListing {
+  const h = createHash('sha256').update(seed).digest();
+  const { crop, band } = GUEST_CROPS[h[0]! % GUEST_CROPS.length]!;
+  const spec = CROPS[crop]!;
+  const [low, high] = spec.units;
+  return { crop, unit: spec.unit, units: low + (h.readUInt16BE(1) % (high - low + 1)), band, perKg: Math.round(spec.base * 1.05) };
+}
 
 async function phoneTaken(phone: string): Promise<boolean> {
   for (const table of [schema.accounts, schema.farmers, schema.buyers, schema.drivers]) {
@@ -203,14 +232,15 @@ export async function createGuest(role: GuestRole, now = Date.now()): Promise<Gu
     // The notice is agreed, so a short visit is not covered in reminders (as for the demo world's people).
     await recordConsent({ kind: role, id }, PRIVACY_VERSION, 'web');
     if (role === 'farmer') {
-      const kgPerUnit = getUnit(getCommodityByCode(LISTING.crop).id, LISTING.unit).kgPerUnit;
+      const listing = guestListing(authUserId);
+      const kgPerUnit = getUnit(getCommodityByCode(listing.crop).id, listing.unit).kgPerUnit;
       await registerLot({
         farmerId: id,
-        commodityCode: LISTING.crop,
-        unitCode: LISTING.unit,
-        unitQty: LISTING.units,
-        declaredBand: LISTING.band,
-        askingPricePerUnit: Math.round((LISTING.perKg * kgPerUnit) / 100) * 100,
+        commodityCode: listing.crop,
+        unitCode: listing.unit,
+        unitQty: listing.units,
+        declaredBand: listing.band,
+        askingPricePerUnit: Math.round((listing.perKg * kgPerUnit) / 100) * 100,
         harvestedAt: now - 2 * 24 * 60 * 60 * 1000,
         community: place.town,
         landmark: 'Near the lorry station',

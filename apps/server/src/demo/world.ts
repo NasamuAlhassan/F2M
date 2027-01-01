@@ -102,7 +102,7 @@ export const isDemoPhone = (phone: string | null | undefined): boolean => typeof
 
 // ── Crops ──────────────────────────────────────────────────────────────────
 
-interface CropSpec {
+export interface CropSpec {
   unit: string;
   /** Usual price, pesewas per kg (the seed's reference figures). */
   base: number;
@@ -112,7 +112,8 @@ interface CropSpec {
   drift: number;
 }
 
-const CROPS: Record<string, CropSpec> = {
+/** The demo world's crops: their unit, usual price and sale sizes (guests list from these too: demo/guest.ts). */
+export const CROPS: Record<string, CropSpec> = {
   MAIZE: { unit: 'BAG_50KG', base: 400, units: [20, 70], drift: 0.05 },
   TOMATO: { unit: 'CRATE', base: 620, units: [6, 20], drift: 0.18 },
   YAM: { unit: 'HUNDRED', base: 360, units: [2, 6], drift: -0.08 },
