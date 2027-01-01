@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type LocaleInfo, type Role } from '../api';
+import { AiMark } from '../components/AiMark';
 import { AppIcon, Glyph } from '../components/engrave';
 import { ThemeToggle } from '../components/ThemeSwitch';
 import { LangSwitch } from '../components/LangSwitch';
@@ -56,8 +57,10 @@ function withEm(text: string): ReactNode {
   );
 }
 
-const sections = (t: T) => [
+/** The page's sections. `bar: false` stays off the desk bar (the menu and footer still list it): five links there overflow 1280px in Dagbani. */
+const sections = (t: T): Array<{ id: string; label: string; bar?: false }> => [
   { id: 'how', label: t('web.landing.navHow', 'How a sale works') },
+  { id: 'ai', label: t('web.landing.navAi', 'What the AI does'), bar: false },
   { id: 'who', label: t('web.landing.navWho', 'Who it is for') },
   { id: 'languages', label: t('web.landing.navLanguages', 'Languages') },
 ];
@@ -185,7 +188,7 @@ function Header() {
           {/* Four links from xl up; below that they live in the menu, so the
               bar never wraps (Twi and Ewe labels run longer). The demo phone
               is in the hero, the menu and the footer. */}
-          {sections(t).map((s) => (
+          {sections(t).filter((s) => s.bar !== false).map((s) => (
             <a key={s.id} href={`#${s.id}`} className={navLinkCls}>
               {s.label}
             </a>
@@ -416,6 +419,153 @@ function HowASaleWorks() {
   );
 }
 
+/* ── What the AI does: four pictures, each of something the code does today ──
+   Speech: providers/tts and providers/asr (the owner's language Space, five
+   languages). The request box: AiRequestBox (it only fills the form). The
+   grader: providers/grading (a vision model, a crop rubric, a reason per
+   criterion; domain/inspections for asking a person). The price guide:
+   domain/priceBacktest.ts, run on WFP's Ghana prices (docs/plans/summit.md).
+   The pictures are drawings, never results: no grade, no price, no score. */
+
+/** A chip inside a picture: drawn text, not a control. */
+const chipCls = 'rounded-full border border-[var(--separator)] bg-[var(--bg-cell)] px-2 py-0.5 text-caption1 font-semibold text-[var(--label)]';
+
+function SpeakPicture() {
+  return (
+    <div className="flex flex-col items-center gap-2.5">
+      <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--tint-fill)] text-[var(--on-tint)]">
+        <Glyph name="speak" strokeWidth={2} className="h-6 w-6" />
+      </span>
+      {/* Language names, left as they are (docs/I18N.md). */}
+      <div className="flex max-w-[210px] flex-wrap justify-center gap-1.5">
+        {['Twi', 'Ewe', 'Dagbani', 'Hausa', 'Kusaal'].map((l) => (
+          <span key={l} className={chipCls}>
+            {l}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function RequestPicture({ t }: { t: T }) {
+  return (
+    <div className="flex w-full max-w-[220px] flex-col items-center">
+      <p className="w-full rounded-field border border-[var(--border-control)] bg-[var(--bg-cell)] px-3 py-2 text-footnote text-[var(--label)]">
+        {t('web.landing.aiReqSaid', '“20 bags of grade A maize”')}
+      </p>
+      <Glyph name="chevron" strokeWidth={2} className="my-1 h-4 w-4 text-[var(--label-tertiary)]" />
+      <div className="flex flex-wrap justify-center gap-1.5">
+        <span className={chipCls}>{t('web.landing.aiReqCrop', 'Maize')}</span>
+        <span className={chipCls}>{t('web.landing.aiReqQty', '20 bags')}</span>
+        <span className={chipCls}>{t('web.landing.aiReqGrade', 'Grade A')}</span>
+      </div>
+    </div>
+  );
+}
+
+function PhotoPicture({ t }: { t: T }) {
+  // The tomato checklist's own criteria (db/seed.ts): what the model looks at, not what it found.
+  const looksAt = [t('web.landing.aiCritRipe', 'Ripeness'), t('web.landing.aiCritBruise', 'Bruising'), t('web.landing.aiCritRot', 'Rot')];
+  return (
+    <div className="flex items-center gap-3">
+      <span className="relative h-[84px] w-[84px] shrink-0 overflow-hidden rounded-tile bg-[var(--fill-strong)]">
+        <img src="/images/crops/tomato.jpg" alt="" width={84} height={84} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+        <span className="absolute bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--bg-cell)] text-[var(--label)]">
+          <Glyph name="camera" strokeWidth={2} className="h-3.5 w-3.5" />
+        </span>
+      </span>
+      <ul className="flex flex-col gap-1.5">
+        {looksAt.map((c) => (
+          <li key={c} className="flex items-center gap-1.5 text-caption1 font-semibold text-[var(--label)]">
+            <Glyph name="search" strokeWidth={2} className="h-3.5 w-3.5 text-[var(--tint)]" />
+            {c}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PricePicture({ t }: { t: T }) {
+  // A drawn range and a line through it: the shape of the price guide, no real figures.
+  return (
+    <div className="relative w-full max-w-[210px]">
+      <svg viewBox="0 0 200 84" className="block h-auto w-full" aria-hidden="true">
+        <path d="M0 52 C30 44 50 30 80 34 S130 52 160 40 S190 26 200 28 L200 56 C190 54 175 66 160 64 S110 70 80 60 S30 66 0 72 Z" style={{ fill: 'var(--tint-wash)' }} />
+        <path d="M0 62 C30 56 50 44 80 47 S130 61 160 52 S190 40 200 42" style={{ fill: 'none', stroke: 'var(--tint)', strokeWidth: 2.25, strokeLinecap: 'round' }} />
+        <path d="M0 83 H200" style={{ stroke: 'var(--separator)', strokeWidth: 1 }} />
+        <circle cx="200" cy="42" r="4" style={{ fill: 'var(--tint)' }} transform="translate(-4 0)" />
+      </svg>
+      <span className={`absolute left-0 top-0 ${chipCls}`}>{t('web.board.tagEstimate', 'Estimate')}</span>
+    </div>
+  );
+}
+
+function WhatTheAiDoes() {
+  const { t } = useT();
+  const phoneOn = useDemoPhone() !== 'off';
+  const tiles = [
+    {
+      id: 'speak',
+      picture: <SpeakPicture />,
+      head: t('web.landing.aiSpeak', 'Speaks your language'),
+      line: t('web.landing.aiSpeakLine', 'Call prompts and listening in Twi, Ewe, Dagbani, Hausa and Kusaal. Machine-made voices, still improving.'),
+    },
+    {
+      id: 'request',
+      picture: <RequestPicture t={t} />,
+      head: t('web.landing.aiRequest', 'Reads a buyer’s request'),
+      line: t('web.landing.aiRequestLine', 'Turns one sentence into a request. The buyer checks it before posting.'),
+    },
+    {
+      id: 'photo',
+      picture: <PhotoPicture t={t} />,
+      head: t('web.landing.aiPhoto', 'Grades a photo'),
+      line: t('web.landing.aiPhotoLine', 'A vision model scores the produce against a crop checklist and gives its reasons. Buyer or farmer can ask for an inspector.'),
+    },
+    {
+      id: 'price',
+      picture: <PricePicture t={t} />,
+      head: t('web.landing.aiPrice', 'Checks prices'),
+      line: t('web.landing.aiPriceLine', 'A price guide tested on WFP’s Ghana market prices, 2006–2023. Shown as an estimate, never as the market price.'),
+    },
+  ];
+  return (
+    <Reveal id="ai" aria-labelledby="ai-title" className="scroll-mt-14 bg-[var(--bg)]">
+      <div className={sectionPad}>
+        <h2 id="ai-title" className={`${sectionTitleCls} text-[var(--label)]`}>
+          {t('web.landing.aiTitle', 'What the AI does')}
+        </h2>
+        <p className={`mt-4 flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 text-[var(--label-secondary)] ${introCls}`}>
+          <AiMark />
+          <span>{t('web.landing.aiIntro', 'It suggests. A person decides.')}</span>
+        </p>
+        <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {tiles.map((tile) => (
+            <li key={tile.id} className="certificate flex flex-col overflow-hidden">
+              <div aria-hidden="true" className="flex h-[150px] items-center justify-center bg-[var(--bg-cell-nested)] px-4">
+                {tile.picture}
+              </div>
+              <div className="flex flex-1 flex-col p-5">
+                <AiMark className="self-start" />
+                <h3 className="mt-3 text-title2 text-[var(--label)]">{tile.head}</h3>
+                <p className="mt-1.5 text-subhead text-[var(--label-secondary)]">{tile.line}</p>
+                {tile.id === 'speak' && phoneOn && (
+                  <Link to="/phone?as=farmer" className={`${textLinkCls} mt-auto inline-flex min-h-11 items-center gap-1 pt-2 text-body text-[var(--tint)]`}>
+                    {t('web.landing.aiSpeakTry', 'Try the Demo phone')}
+                    <Glyph name="chevronRight" strokeWidth={2} className="h-4 w-4" />
+                  </Link>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Reveal>
+  );
+}
+
 function WhoItIsFor() {
   const { t } = useT();
   const rows = [
@@ -442,14 +592,14 @@ function WhoItIsFor() {
     },
   ];
   return (
-    <Reveal id="who" className="scroll-mt-14 bg-[var(--bg)]">
+    <Reveal id="who" className="scroll-mt-14 bg-[var(--landing-alt)]">
       <div className={sectionPad}>
         <h2 className={`${sectionTitleCls} text-[var(--label)]`}>{t('web.landing.whoTitle', 'Who it is for')}</h2>
         <p className={`mt-4 max-w-xl text-[var(--label-secondary)] ${introCls}`}>
           {t('web.landing.whoJoin', 'Pick your role to join the pilot.')}
         </p>
-        {/* Grouped rows on a white section: the group takes the alternate grey. */}
-        <div className="certificate mt-10 overflow-hidden bg-[var(--landing-alt)]">
+        {/* Grouped rows on the deeper cream section: the group takes the page cream. */}
+        <div className="certificate mt-10 overflow-hidden bg-[var(--bg)]">
           {rows.map((r) => (
             <ListRow
               key={r.role}
@@ -672,6 +822,7 @@ export function LandingPage() {
       <main id="main" tabIndex={-1} className="outline-none">
         <Hero />
         <HowASaleWorks />
+        <WhatTheAiDoes />
         <WhoItIsFor />
         <Why />
         <Languages />
