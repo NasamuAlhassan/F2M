@@ -91,6 +91,38 @@ async function savedReading(hash: string): Promise<Grading | undefined> {
 }
 
 /**
+ * Who gave a grade, as every screen must say it: a real model (named, with when it read the
+ * photos and which ones), the stand-in (its band comes from the photo bytes, not from looking at
+ * them, so it is never called AI), or an independent inspector.
+ */
+export interface GraderView {
+  kind: 'ai' | 'standin' | 'inspector';
+  /** The vision model that read the photos ('ai' only). */
+  model: string | null;
+  /** When it read them; for a reused reading, the first reading's time ('ai' only). */
+  readAt: number | null;
+  /** The reading was reused from an earlier grade of the same photos. */
+  reused: boolean;
+  /** The photos the model read ('ai' only). */
+  photoIds: string[];
+}
+
+/** The grader behind a grading row; null while no grade was given (pending or failed). */
+export function graderOf(g: Grading): GraderView | null {
+  if (g.gradeBand === null) return null;
+  if (g.provider === 'inspector') return { kind: 'inspector', model: null, readAt: null, reused: false, photoIds: [] };
+  if (g.provider !== 'hf') return { kind: 'standin', model: null, readAt: null, reused: false, photoIds: [] };
+  let photoIds: string[] = [];
+  try {
+    const ids: unknown = JSON.parse(g.photoIds ?? '[]');
+    if (Array.isArray(ids)) photoIds = ids.filter((id): id is string => typeof id === 'string');
+  } catch {
+    // an unreadable list names no photo
+  }
+  return { kind: 'ai', model: g.model, readAt: g.readAt ?? g.createdAt, reused: g.reusedFrom !== null, photoIds };
+}
+
+/**
  * Photograph-and-grade: reads the contract's pickup photos, grades them
  * against the commodity's PINNED rubric version, freezes grade + final amount
  * onto the contract, and refunds outright on REJECT.

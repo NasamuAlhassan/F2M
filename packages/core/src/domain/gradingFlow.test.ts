@@ -3,14 +3,14 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { config } from '../config';
 import { db } from '../db/client';
-import { demands, lots } from '../db/schema';
+import { demands, lots, type Grading } from '../db/schema';
 import { MockPaymentProvider, setPaymentProvider } from '../providers/payment/index';
 import { setGradingProvider, type GradingResult } from '../providers/grading/index';
 import { acceptFor, testBuyer } from '../testing/fixtures';
 import { getContract } from './contracts';
 import { createDemand } from './demands';
 import { registerFarmer } from './farmers';
-import { agreeGrading, confirmPickup, disputeGrading, listGradingsForContract, photosHash, runGrading } from './gradingFlow';
+import { agreeGrading, confirmPickup, disputeGrading, graderOf, listGradingsForContract, photosHash, runGrading } from './gradingFlow';
 import { confirmReceipt } from './settlement';
 import { allJournalsBalanced, contractEscrowBalance } from './ledger';
 import { getLot, registerLot } from './lots';
@@ -339,5 +339,42 @@ describe('which photos are graded, and reusing a real grade', () => {
     expect(photosHash('rubric-1', [a, b])).toBe(photosHash('rubric-1', [b, a]));
     expect(photosHash('rubric-1', [a, b])).not.toBe(photosHash('rubric-2', [a, b]));
     expect(photosHash('rubric-1', [a])).not.toBe(photosHash('rubric-1', [a, b]));
+  });
+});
+
+describe('graderOf: who gave a grade, as the screens say it', () => {
+  const row = (over: Partial<Grading>): Grading => ({
+    id: 'g1',
+    contractId: 'c1',
+    lotId: 'l1',
+    rubricId: 'r1',
+    attempt: 1,
+    provider: 'hf',
+    model: 'qwen/qwen3.8-27b',
+    gradeBand: 'B',
+    confidence: 0.8,
+    reasons: '[]',
+    rawResponse: null,
+    status: 'completed',
+    photoIds: '["p1","p2"]',
+    photosHash: 'h',
+    readAt: 111,
+    reusedFrom: null,
+    createdAt: 222,
+    ...over,
+  });
+
+  it('names the model and when it read the photos; a reused reading keeps its first date', () => {
+    expect(graderOf(row({}))).toEqual({ kind: 'ai', model: 'qwen/qwen3.8-27b', readAt: 111, reused: false, photoIds: ['p1', 'p2'] });
+    expect(graderOf(row({ reusedFrom: 'g0', readAt: 50 }))).toMatchObject({ kind: 'ai', readAt: 50, reused: true });
+    // A grade from before readAt existed was read when it was made.
+    expect(graderOf(row({ readAt: null, photoIds: null }))).toMatchObject({ kind: 'ai', readAt: 222, photoIds: [] });
+  });
+
+  it('calls the stand-in a stand-in and an inspector an inspector, and a grade not given yet nothing', () => {
+    expect(graderOf(row({ provider: 'mock', model: null, readAt: null }))).toEqual({ kind: 'standin', model: null, readAt: null, reused: false, photoIds: [] });
+    expect(graderOf(row({ provider: 'inspector', model: null }))).toEqual({ kind: 'inspector', model: null, readAt: null, reused: false, photoIds: [] });
+    expect(graderOf(row({ status: 'pending', provider: 'mock', gradeBand: null }))).toBeNull();
+    expect(graderOf(row({ status: 'failed', gradeBand: null }))).toBeNull();
   });
 });

@@ -307,6 +307,8 @@ async function timeline(contract: Contract, job: DeliveryJob | undefined, viewer
       channel: null,
       data: {
         ...(p.grade || p.gradeBand ? { grade: p.grade ?? p.gradeBand } : {}),
+        // The stand-in grader's band comes from the photo bytes, not from looking: say so, never "checked from photos".
+        ...(kind === 'graded' && p.provider === 'mock' ? { standin: true } : {}),
         ...(p.reason ? { reason: p.reason } : {}),
         ...(p.deduction !== undefined ? { deduction: p.deduction } : {}),
         ...(p.finalAmount !== undefined ? { amount: p.finalAmount } : {}),
