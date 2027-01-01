@@ -57,13 +57,23 @@ reproducible evaluation is stream F below.
 | F | Price model evaluation on WFP Ghana data, pre-registered: no method beat "same as last month" on the held-out year; nothing adopted ([report](../research/price-forecast-evaluation.md)) | done |
 | G | Free-licence produce photos for the stage grading demo | 6 downloaded (below) |
 | H | Booth kiosk reset, public /demo page with QR, landing "What the AI does" | done |
-| H2 | Practice prices kept out of real estimates; outlook coverage look-ahead; honest grader wording before grading and in texts; no placeholder dial code in real texts | in progress |
-| H3 | Still to build: guest "look around as buyer / farmer / driver" on the hosted site, a stage split view, the AI-at-work trail on the deal page, a business dashboard on simulated data | queued |
-| I | Entry: abstract, A1 poster, pitch script and judge questions, stage rehearsal checklist (docs/summit/) | drafting |
-| J | Second measured result: speech recognition on a public Ghanaian speech dataset | researching datasets |
-| K | Drafted translations for the new English phrases (`npm run i18n:draft`, uses the language Space) | needs the owner's go-ahead |
+| H2 | Practice prices kept out of real estimates; outlook coverage look-ahead; honest grader wording before grading and in texts; no placeholder dial code in real texts | done |
+| H3 | Guest "look around as buyer / farmer / driver" (demo mode only), stage split view `/demo/stage`, "AI at work" strip on the deal page, public `/impact` page (labelled simulated) | done |
+| H4 | Leftovers: voice prompts naming the placeholder code, stand-in reasons on USSD and the buyer's notice, practice label on USSD prices, price guide marked "F2M rules" not AI, guest rate limit behind Vercel, guest-driver cleanup, banner above modals | in progress |
+| H5 | Demo world in Ghanaian languages by region; the Commons photos on demo lots with credits; "Use a sample photo" for live grading in demo mode | in progress |
+| I | Entry: abstract, A1 poster, pitch script and judge questions, stage rehearsal checklist (docs/summit/) | drafted; fact-check in progress |
+| J | Second measured result: speech recognition on the WaxalNLP test split (Dagbani held out; Akan and Ewe not confirmed) | notebook ready for Kaggle (`eval/asr/`); not yet run |
+| K | Drafted translations for the new English phrases (`npm run i18n:draft`, uses the language Space) | approved 2027-01-01; runs after the suite |
 
-Full test suite after merging A–H (2027-01-01): 120 files, 1,652 tests, all passing; `npm run check` clean.
+Full test suite after merging A–H (2027-01-01): 120 files, 1,652 tests, all passing; `npm run check` clean. After H2 and H3: 128 files, 1,711 tests, all passing.
+
+### Judges' likely attacks (from the entry drafts) and the answer we need
+
+| Weak point | What fixes it | Who |
+|---|---|---|
+| No users or measured outcome | Letters of intent from a farmer group and 2–3 buyers; the 24-farmer field study before 27 April | owner |
+| Only the price guide is measured, and its result is negative | Speech check (J); grading scored on ~100 photos a person has graded | team |
+| Judges cannot reproduce it | Push the work, choose a licence for the repository; a plan for the speech models' non-commercial licence | owner decides |
 
 ## Demo photos (Wikimedia Commons, downloaded with the owner's approval)
 
