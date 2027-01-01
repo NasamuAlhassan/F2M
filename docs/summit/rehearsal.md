@@ -21,9 +21,12 @@ For the live pitch in [pitch.md](pitch.md). Showcase on 27 April 2027 per the of
 - [ ] Copy the six Wikimedia photos from `data/photos-commons/` to the laptop's desktop, with their credits ([docs/plans/summit.md](../plans/summit.md)).
 - [ ] Print the poster ([poster.md](poster.md)) and scan both QR codes with two different phones.
 - [ ] Check that `npm run sim` starts on the laptop with the network off (local copy at `http://localhost:5273`, made-up people). [to confirm in rehearsal]
-- [ ] Run the whole sale once on `/demo/stage`: list on the phone, **Make an offer**, accept with 1, then on the buyer's full record **Confirm goods collected**, **Add a photo**, **Check quality with AI**, **I have received the goods**. [to confirm in rehearsal: the last button shows straight after the grade; if the farmer's 10-minute dispute window holds it, use **Skip ahead** on that order]
-- [ ] Check whether a new maize listing gets an offer from the demo feed mill's open request within seconds, and practise picking the guest buyer's offer on the menu if it does. [to confirm in rehearsal]
-- [ ] Find the SIM number of a seeded maize farmer in the small world (Kofi Boateng Asare, Techiman, or Ama Serwaa Boakye, Ejura; demo numbers are +233 60 555 1001 on). There is no northern maize farmer in the small world. [to confirm in rehearsal: which number]
+- [ ] Run the whole sale once on `/demo/stage`: list on the phone, **Make an offer**, accept with 1, then on the buyer's full record **Confirm goods collected**, **Add a photo**, **Check quality with AI**, **Skip ahead** on that order in the panel, **I have received the goods**.
+- [ ] **Skip ahead** is a required step when the buyer collects. The farmer has 10 minutes to question the grade, and **I have received the goods** waits for that.
+- [ ] A new maize listing gets the demo feed mill's offer within a second, every time (its standing request). Plan for it: practise picking the guest buyer's offer in **My offers** on the menu.
+- [ ] Each offer also calls the farmer. On stage the phone shows the call with the ringer off: practise pressing **Reject**, then opening the menu.
+- [ ] The stage farmer is Kofi Boateng Asare, Techiman, +233 60 555 1005. There is no northern maize farmer in the small world. Ama Serwaa Boakye, Ejura, +233 60 555 1001, is the spare; her phone speaks Twi.
+- [ ] Kofi's phone speaks English by default, so no unreviewed machine Twi shows by surprise. The other farmers keep their regions' languages. To show the switch live: dial, 7 (Language), 2 (Twi). Dial, 7, 1 goes back to English. A reset puts him back in English.
 
 ## The day before
 
@@ -42,7 +45,7 @@ For the live pitch in [pitch.md](pitch.md). Showcase on 27 April 2027 per the of
 - [ ] Join the venue Wi-Fi and the hotspot. Load the site on both. Pick the faster one; keep the other ready.
 - [ ] Open `/health`. Then open `/demo/panel` on the operator's phone, type the key, and press **Warm up**. Wait for three green lights: **Voice & languages**, **AI assist**, **Photo grading**. Gold means slow: press again. Red or grey: note which one and use its fallback on stage.
 - [ ] **Reset scene** about 30 minutes before the slot. It deletes every person, listing, order and grade on the hosted site, real sign-ups and guests too, then fills the small demo world (10 farmers, 4 drivers, orders at every stage).
-- [ ] Open `/demo/stage` on the laptop and type the key **before the projector is connected**. In the right half press **Look around as a buyer** (the guest lasts two hours, so do it after the reset). In the left half set the Demo phone's SIM to the maize farmer's number.
+- [ ] Open `/demo/stage` on the laptop and type the key **before the projector is connected**. In the right half press **Look around as a buyer** (the guest lasts two hours, so do it after the reset). In the left half set the Demo phone's SIM to Kofi's number. The caption follows only the sale between this phone's farmer and this guest buyer.
 - [ ] Run one practice sale on the stage with the stage maize photo. Its real reading is then stored and reused, named and dated, if the model is slow on stage. A reset deletes it, so do this after the last reset. Then press **Start over** on the stage.
 - [ ] The deal page opens only for that deal's buyer, farmer or driver, so the demo uses the guest buyer's own live order, not seeded ones.
 
@@ -51,6 +54,7 @@ For the live pitch in [pitch.md](pitch.md). Showcase on 27 April 2027 per the of
 - [ ] Press **Warm up** again. Three green lights.
 - [ ] On the laptop: `/demo/stage`, full screen, caption on "1 · Farmer lists by phone". On the operator's phone: the presenter panel.
 - [ ] The **Simulation** bar shows across the top of the stage.
+- [ ] The Demo phone's ringer is off: it starts off on stage, with the **Ringer** button at the top. Leave it off. Calls from the demo world's past never ring.
 - [ ] The stage maize photo is on the laptop's desktop, ready for **Add a photo**.
 - [ ] Laptop sound on and loud enough for the read-back. Do not disturb on. Other apps closed.
 - [ ] Clip player open on clip D, paused, one click away.
@@ -74,11 +78,12 @@ For the live pitch in [pitch.md](pitch.md). Showcase on 27 April 2027 per the of
 | Request parts slow | The rules fill their parts anyway; type the rest | "The rules read it without the AI. The AI only fills gaps." |
 | Match missing | Skip the **Why this farmer** card | None needed |
 | Offer SMS late | **Run sweep now** on the panel | "Texts go out every few seconds in demo mode." |
-| Feed mill's offer arrives too | Leave it; accept the guest buyer's offer (only the guest buyer's own deal opens on stage) | "A standing request matched her listing too." |
-| **I have received the goods** missing | **Skip ahead** on the order in the panel; else clip C | None needed |
+| The phone shows an incoming call | Press **Reject**; the offer waits in **My offers** and in Messages | None needed |
+| Feed mill's offer accepted by mistake | List again and repeat the offer; else clip D (only the guest buyer's own deal opens on stage) | "A standing request matched her listing too." |
+| **I have received the goods** still missing after **Skip ahead** | **Run sweep now**; else clip C | None needed |
 | Stage stuck or key refused | **Start over**; else separate tabs (Demo phone, buyer's Market); else clip D | None needed |
 | Grade slow | Wait for the reused real reading (named and dated) | "It read this photo earlier today; it says so." |
-| Button says **Check quality (stand-in grader)**, or the grade is amber | Show it | "This is the honest failure. It says it did not read the photo, and real money refuses it." |
+| Button says **Check quality (stand-in grader)**, or the grade is amber | Show it. The stand-in never rejects, so the sale goes on | "This is the honest failure. It says it did not read the photo, and real money refuses it." |
 | Voice line silent for 20 s | Hang up, list on the keypad | "After two misses it moves to keys anyway. That is the design." |
 | Projector fails | Turn the laptop to the judges; use the printed poster | "Let me show you on the laptop." |
 | Over time | Skip to slide 9 | "Let me go to what we need." |
