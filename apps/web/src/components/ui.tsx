@@ -266,16 +266,22 @@ export function GradeBadge({ grade, decorative = false }: { grade: string; decor
   );
 }
 
-/** A meter: a Footnote label, a 6px capsule track (--fill-strong) with a tint fill, and the value in Footnote 600 tabular. */
-export function Bar({ value, label }: { value: number; label: string }) {
+/**
+ * A meter: a Footnote label, a 6px capsule track (--fill-strong) with a tint fill, and the value in Footnote 600 tabular.
+ * `icon` leads the label; `note` replaces the 0.00 figure with words ("12 km", "80%").
+ */
+export function Bar({ value, label, icon, note }: { value: number; label: string; icon?: ReactNode; note?: string }) {
   const pct = Math.max(0, Math.min(100, Math.round(value * 100)));
   return (
     <div className="flex items-center gap-3 text-footnote">
-      <span className="w-24 shrink-0 text-[var(--label-secondary)]">{label}</span>
+      <span className={`${icon ? 'flex w-28 items-center gap-1.5' : 'w-24'} shrink-0 text-[var(--label-secondary)]`}>
+        {icon}
+        {label}
+      </span>
       <div className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-[var(--fill-strong)]">
         <div className="h-full rounded-full bg-[var(--tint-fill)]" style={{ width: `${pct}%` }} />
       </div>
-      <span className="serial text-[var(--label)]">{value.toFixed(2)}</span>
+      <span className="serial text-[var(--label)]">{note ?? value.toFixed(2)}</span>
     </div>
   );
 }

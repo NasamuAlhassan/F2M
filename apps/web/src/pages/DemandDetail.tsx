@@ -7,9 +7,10 @@ import { Advice } from '../components/Advice';
 import { CombinedOrder } from '../components/CombinedOrder';
 import { CropMark, cropAccent, Glyph } from '../components/engrave';
 import { ListRow, ListSection, ListValueRow, RowIcon } from '../components/list';
+import { MatchWhyCard, whyFromBreakdown } from '../components/MatchWhy';
 import { OfferThreadCard } from '../components/OfferThread';
 import { ConfirmSheet } from '../components/Sheets';
-import { Bar, EmptyState, errorText, LoadGate, PageHeader, StateBadge, destructiveTextCls, gradeWord, toast } from '../components/ui';
+import { EmptyState, errorText, LoadGate, PageHeader, StateBadge, destructiveTextCls, gradeWord, toast } from '../components/ui';
 import { useT } from '../lib/i18n';
 import { deadline, useNowClock } from '../lib/time';
 
@@ -265,9 +266,7 @@ export function DemandDetailPage() {
                             {g.sentence}
                           </p>
                         ))}
-                        <Bar label={t('web.demand.barDistance', 'Nearby')} value={m.breakdown.distance} />
-                        <Bar label={t('web.demand.barQuantity', 'Amount fit')} value={m.breakdown.quantityFit} />
-                        <Bar label={t('web.demand.barHistory', 'Track record')} value={m.breakdown.farmerHistory} />
+                        <MatchWhyCard why={whyFromBreakdown(m.breakdown)} showPrice={false} className="pt-1" />
                       </div>
                     </details>
                   </div>

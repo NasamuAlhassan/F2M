@@ -7,6 +7,7 @@ import { useT, type Translate } from '../lib/i18n';
 import { deadline, useNowClock } from '../lib/time';
 import { cropAccent, CropMark } from './engrave';
 import { FeeNote } from './FeeNote';
+import { OfferWhy } from './MatchWhy';
 import { parseCedis } from './LotBidForm';
 import { ConfirmSheet, SheetFrame, SuccessSheet, SummaryRows } from './Sheets';
 import {
@@ -384,6 +385,9 @@ export function OfferThreadCard({ offer, party, queryKey }: { offer: OfferThread
           })}
         </ol>
       )}
+
+      {/* Why the engine matched this listing to the buyer's request: F2M's rules, loaded when opened. */}
+      {party === 'farmer' && offer.requestId && <OfferWhy offerId={offer.id} party="farmer" />}
 
       {notice && <ErrorStamp className="mt-3" message={notice} onDismiss={() => setNotice(null)} />}
 

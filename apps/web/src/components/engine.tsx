@@ -5,6 +5,7 @@ import { api, cropWord, dateTime, ghs, sellerName, type Verification } from '../
 import { useT, type Translate } from '../lib/i18n';
 import { formatMsisdn } from '../lib/phone';
 import { Glyph } from './engrave';
+import { MatchWhyCard, type MatchWhyData } from './MatchWhy';
 import { MoneyState, type MoneyStateKind } from './MoneyState';
 import { SheetFrame } from './Sheets';
 import { btnGhostCls, btnTintedCls, BusyLabel, pillCls, pushNav, Skeleton, StateBadge } from './ui';
@@ -53,6 +54,8 @@ export interface FeedMatch {
   distanceKm: number | null;
   logisticsEstimate: number | null;
   createdAt: number;
+  /** The five factors the engine scored and the price gap. Older servers leave it out. */
+  why?: MatchWhyData | null;
 }
 export interface Feed {
   lots: FeedLot[];
@@ -214,6 +217,7 @@ export function MatchBanner({
           </div>
         </div>
       </div>
+      {match.why && <MatchWhyCard why={match.why} className="mt-4 rounded-notice bg-[var(--bg-cell-nested)] px-4 py-3" />}
       {match.state === 'OFFERED' && (
         <p className="mt-3 text-body leading-relaxed text-[var(--label)]">
           {simulateEnabled

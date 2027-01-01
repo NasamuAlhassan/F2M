@@ -3723,5 +3723,16 @@
   "web.ai.chipKg": "{kg} kg",
   "web.ai.chipPlace": "{region} ({town})",
   "web.ai.chipPrice": "{price}/kg",
-  "web.ai.chipGrade": "Grade {band}"
+  "web.ai.chipGrade": "Grade {band}",
+  "web.why.pct": "{pct}%",
+  "web.why.caption": "F2M matching rules",
+  "web.why.km": "{km} km",
+  "web.why.grade": "Grade",
+  "web.why.timing": "On time",
+  "web.why.price": "Price",
+  "web.why.priceOver": "{pct}% over the buyer’s price",
+  "web.why.priceWithin": "Within the buyer’s price",
+  "web.why.priceUnknown": "No asking price",
+  "web.why.toggle": "Why this match",
+  "web.why.failed": "Could not load this. Try again later."
 }
