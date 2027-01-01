@@ -49,15 +49,34 @@ reproducible evaluation is stream F below.
 
 | # | Stream | State |
 |---|---|---|
-| A | Landing honesty (no placeholder dial code), "Try it now", one name for the Demo phone, search and link-preview tags, robots and sitemap, small polish | in progress |
-| B | Demo mode: DEMO_MODE guard (mock money only), simulation banner, instant mock money, presenter key, per-order skip-ahead, run sweep, reset scene, model warm-up lights, presenter panel | in progress |
-| C | Seeded demo world: ~40 farmers in 10+ regions, buyers, drivers on routes, orders at every stage, 60 days of past trades, all prices practice | in progress |
-| D | Honest photo grading: grader named on every grade, stand-in shown in amber, at most 3 photos, strict JSON, second real model, reuse real results, HF token for the speech Space | in progress |
-| E | Request box that never fails (rules first, AI fills gaps, chips marked rules/AI) and a why-this-match card | in progress |
-| F | Price model evaluation on WFP Ghana data: rolling origin, held-out year, MASE, interval coverage, Diebold-Mariano; adopt a model only if it wins | in progress |
-| G | Free-licence produce photos for the stage grading demo | finding candidates |
-| H | Next: guest "look around as buyer / farmer / driver", booth kiosk reset, a public /demo page with QR, a stage split view, AI-at-work trail on the deal page, a business dashboard on simulated data, a landing section on what the AI does | queued |
-| I | Entry: 2-page abstract, A1 poster, pitch deck and script, demo rehearsal checklist replacing docs/DEMO.md | queued |
+| A | Landing honesty (no placeholder dial code), "Try it now", one name for the Demo phone, search and link-preview tags, robots and sitemap, small polish | done 2027-01-01 |
+| B | Demo mode: DEMO_MODE guard (mock money only), simulation banner, instant mock money, presenter key, per-order skip-ahead, run sweep, reset scene, model warm-up lights, presenter panel | done; reset fills the small demo world |
+| C | Seeded demo world: 40 farmers in 14 regions, 6 buyers, 8 drivers, orders at every stage, 63 past trades over 60 days, all prices practice | done |
+| D | Honest photo grading: grader named on every grade, stand-in shown in amber, at most 3 photos, strict JSON, second real model, reuse real results, HF token for the speech Space | done (migration 0022, D-068) |
+| E | Request box that never fails (rules first, AI fills gaps, chips marked rules/AI) and a why-this-match card | done |
+| F | Price model evaluation on WFP Ghana data, pre-registered: no method beat "same as last month" on the held-out year; nothing adopted ([report](../research/price-forecast-evaluation.md)) | done |
+| G | Free-licence produce photos for the stage grading demo | 6 downloaded (below) |
+| H | Booth kiosk reset, public /demo page with QR, landing "What the AI does" | done |
+| H2 | Practice prices kept out of real estimates; outlook coverage look-ahead; honest grader wording before grading and in texts; no placeholder dial code in real texts | in progress |
+| H3 | Still to build: guest "look around as buyer / farmer / driver" on the hosted site, a stage split view, the AI-at-work trail on the deal page, a business dashboard on simulated data | queued |
+| I | Entry: abstract, A1 poster, pitch script and judge questions, stage rehearsal checklist (docs/summit/) | drafting |
+| J | Second measured result: speech recognition on a public Ghanaian speech dataset | researching datasets |
+| K | Drafted translations for the new English phrases (`npm run i18n:draft`, uses the language Space) | needs the owner's go-ahead |
+
+Full test suite after merging A–H (2027-01-01): 120 files, 1,652 tests, all passing; `npm run check` clean.
+
+## Demo photos (Wikimedia Commons, downloaded with the owner's approval)
+
+Kept in `data/photos-commons/` (git-ignored). Each needs its credit wherever it is shown.
+
+| Crop | Likely grade | File | Credit and licence |
+|---|---|---|---|
+| Maize | good | Yellow_Corn.jpg | Photo: Rahimatu03, CC BY-SA 4.0, via Wikimedia Commons |
+| Tomato | good | Fresh_Tomatoes_for_sale.jpg | Photo: Tenaciuos Ntaawa, CC BY-SA 4.0, via Wikimedia Commons |
+| Yam | good | A_mini_yam_market_at_Funsi_in_the_Upper_West_Region_of_Ghana.jpg | Photo: Dnshitobu, CC BY-SA 4.0, via Wikimedia Commons |
+| Rice | good | Dry_Rice.jpg | Photo: Hajia Hijjah, CC BY-SA 4.0, via Wikimedia Commons |
+| Onion | mixed | A_basket_of_onions_in_Ghana.jpg | Photo: Edithobayaa1, CC BY-SA 4.0, via Wikimedia Commons |
+| Onion | poor | Red_onion_bulb_soft_and_sprouting_after_being_stored_in_light._Net_packaging._Norway,_September_2017.jpg | Photo: Wolfmann, CC BY-SA 4.0, via Wikimedia Commons |
 
 ## Known risks for the day
 
