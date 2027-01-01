@@ -103,8 +103,9 @@ export interface TrailGrade {
   decidedBy: 'farmer' | 'inspector' | null;
   /**
    * open: the farmer can still question it (until `openUntil`); accepted: they let it stand, by
-   * agreeing or by letting their time run out; questioned: they asked for a second look, which is
-   * under way; regraded: the second look, final; final: an inspector's finding; refunded: a REJECT
+   * agreeing or by letting their time run out; questioned: they disputed it, and the inspector it
+   * booked has not reported yet (D-070); regraded: a model's second look, final, on an order disputed
+   * before every dispute went to an inspector; final: an inspector's finding; refunded: a REJECT
    * not from a model (a stand-in's, from before it stopped rejecting), which refunded the buyer at
    * once, with nobody asked. A model's REJECT is open, then accepted or questioned; closedEarly: the goods were delivered
    * (the buyer's receipt, or the driver's arrival) before the farmer's time to question it ran out.

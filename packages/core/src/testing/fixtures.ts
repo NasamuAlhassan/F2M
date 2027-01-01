@@ -3,10 +3,13 @@
  * code. Tests cannot sign in to the real Supabase project, so they use a
  * stand-in token verifier and create the accounts they need directly.
  */
+import { randomInt, randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { TokenVerifier } from '../auth/tokens';
 import { db, pglite } from '../db/client';
-import { accounts, type Account, type Buyer, type Contract, type Offer } from '../db/schema';
+import { accounts, type Account, type Buyer, type Contract, type Inspection, type Offer } from '../db/schema';
+import { openInspection } from '../domain/inspectionHold';
+import { addInspector, assignInspection, submitInspection, type InspectionBand } from '../domain/inspections';
 import { listOffersForFarmer } from '../domain/offers';
 import { acceptOfferThread } from '../domain/paymentFlow';
 import { getBuyerByPhone, registerBuyer } from '../domain/buyers';
@@ -109,4 +112,24 @@ export async function countQueries<T>(fn: () => Promise<T>, statements?: string[
     engine.query = query;
     engine.transaction = transaction;
   }
+}
+
+/**
+ * F2M's desk sends a made-up independent inspector to the order's open inspection, and they report
+ * this grade: how a test stands in for the reviewer and the inspector. Each call appoints a new
+ * inspector, whose number (+23327…) is no party's on any test order.
+ */
+export async function inspectorGrades(contractId: string, gradeBand: InspectionBand, observations = 'Checked on site by the test inspector'): Promise<Inspection> {
+  const open = await openInspection(contractId);
+  if (!open) throw new Error(`no open inspection on order ${contractId}`);
+  const inspector = await addInspector({
+    authUserId: `test-inspector-${randomUUID()}`,
+    name: 'Test Inspector',
+    phone: `+23327${String(randomInt(0, 10_000_000)).padStart(7, '0')}`,
+    regionCode: 'NORTHERN',
+    credentials: 'Test grading course',
+    reviewer: 'test',
+  });
+  await assignInspection(open.id, inspector.id);
+  return submitInspection(open.id, inspector, { gradeBand, observations });
 }

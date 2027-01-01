@@ -6,7 +6,7 @@ import { db } from '../db/client';
 import { buyerNotifications, contracts, demands, drivers, orderClaims, payments } from '../db/schema';
 import { setGradingProvider, type GradingResult } from '../providers/grading/index';
 import { MockPaymentProvider, setPaymentProvider } from '../providers/payment/index';
-import { acceptFor, testBuyer } from '../testing/fixtures';
+import { acceptFor, inspectorGrades, testBuyer } from '../testing/fixtures';
 import { registerBuyer } from './buyers';
 import { getContract } from './contracts';
 import { registerDriver } from './drivers';
@@ -219,14 +219,15 @@ describe('the farmer’s advance at grading', () => {
     expect(await allJournalsBalanced()).toBe(true);
   });
 
-  it('a disputed re-grade that comes back REJECT refunds only what is still held: the advance stays with the farmer', async () => {
+  // A dispute is graded by an inspector (the owner's rule, 2027-01-01, D-070): this test used to
+  // have the AI re-grade REJECT; the money rule for the inspector's REJECT is the same.
+  it('a disputed grade the inspector rejects refunds only what is still held: the advance stays with the farmer', async () => {
     const { farmer, contractId } = await gradedOrder('C');
     expect(await farmerGot(farmer.id)).toBe(ADVANCE);
     const refundsBefore = await buyerRefunds();
 
     await disputeGrading(contractId, farmer.id, 'the grain was dry');
-    scriptVerdict('REJECT');
-    await runGrading(contractId);
+    await inspectorGrades(contractId, 'REJECT', 'Damp and mouldy through the sample');
     await pollPaymentsOnce();
 
     expect((await getContract(contractId)).state).toBe('CANCELLED_REFUNDED');
@@ -424,14 +425,14 @@ describe('with a transport job', () => {
     expect((await getContract(contractId)).advanceAmount).toBe(ADVANCE);
   });
 
-  it('a driver who arrives during a grade dispute: the final re-grade delivers the order', async () => {
+  // The final grade after a dispute is the inspector's (D-070); this test used to run an AI re-grade.
+  it('a driver who arrives during a grade dispute: the inspector’s final grade delivers the order', async () => {
     const { farmer, contractId, driver, job } = await transportOrder();
     await disputeGrading(contractId, farmer.id);
     await driverArrived(job.id, driver.id);
     expect((await getContract(contractId)).state).toBe('DISPUTED');
 
-    scriptVerdict('B');
-    await runGrading(contractId);
+    await inspectorGrades(contractId, 'B');
     await sweepSettlement();
     // The produce is at the buyer and graded: the 24 h receipt clock must be running.
     expect((await getContract(contractId)).state).toBe('DELIVERED');
@@ -553,11 +554,11 @@ describe('the driver’s pay', () => {
 });
 
 describe('what the buyer is told', () => {
-  it('a REJECT re-grade after the advance went out does not say the hold came back in full', async () => {
+  // The REJECT after a dispute is the inspector's (D-070); this test used to have the AI re-grade it.
+  it('an inspector’s REJECT after the advance went out does not say the hold came back in full', async () => {
     const { farmer, contractId } = await gradedOrder('C');
     await disputeGrading(contractId, farmer.id);
-    scriptVerdict('REJECT');
-    await runGrading(contractId);
+    await inspectorGrades(contractId, 'REJECT');
     const told = await db
       .select()
       .from(buyerNotifications)

@@ -2,14 +2,14 @@ import crypto from 'node:crypto';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
-import { gradings, type Contract, type Grading, type Photo } from '../db/schema';
+import { gradings, inspections, type Contract, type Grading, type Photo } from '../db/schema';
 import { gradeWithFallback, GRADING_MAX_IMAGES, type GradingImage, type GradingResult } from '../providers/grading/index';
 import { transitionContract } from '../state/contractMachine';
 import { queueBuyerNotification } from './buyerNotifications';
 import { contractPriceTerms, getContract } from './contracts';
 import { DomainError } from './errors';
 import { getFarmerById } from './farmers';
-import { assertNoInspectionAhead, openInspection, startAppeal } from './inspectionHold';
+import { assertNoInspectionAhead } from './inspectionHold';
 import { requestInspection } from './inspections';
 import { queueSms } from './notifications';
 import { getJobForContract } from './logistics';
@@ -22,7 +22,12 @@ import { formatGhs, rubricDocSchema, type GradeBand } from './types';
 import { queueVoiceCall } from './voiceCalls';
 import { t } from '../i18n';
 
-const MAX_GRADING_ATTEMPTS = 2; // initial + one re-grade after a dispute — the re-grade is final
+/**
+ * Finished grades an order can have: the first, and the inspector's after a dispute. A model grades
+ * an order once; a dispute is decided by an independent inspector whose grade is final (the owner's
+ * rule, 2027-01-01, D-070). Orders disputed before then may hold an older model re-grade instead.
+ */
+const MAX_GRADING_ATTEMPTS = 2;
 
 export async function confirmPickup(contractId: string, actor: { type: 'farmer' | 'buyer'; id: string }): Promise<Contract> {
   return transitionContract(contractId, 'PICKUP_CONFIRMED', actor);
@@ -125,8 +130,9 @@ export function graderOf(g: Grading): GraderView | null {
 
 /**
  * Photograph-and-grade: reads the contract's pickup photos, grades them
- * against the commodity's PINNED rubric version, freezes grade + final amount
- * onto the contract, and refunds outright on REJECT.
+ * against the commodity's PINNED rubric version and freezes grade + final amount
+ * onto the contract. A model's REJECT waits through the farmer's window (D-069).
+ * Never on a disputed order: an independent inspector grades that (D-070).
  */
 export async function runGrading(contractId: string): Promise<Grading> {
   const contract = await getContract(contractId);
@@ -134,6 +140,11 @@ export async function runGrading(contractId: string): Promise<Grading> {
     throw new DomainError(`Cannot grade a contract in ${contract.state}`, 'INVALID_STATE', 409);
   }
   await assertNoInspectionAhead(contract); // an independent inspector's finding comes first
+  // A contested grade is decided by a person (the owner's rule, 2027-01-01): the farmer's dispute
+  // booked an inspector, and no model grades the order again, even once that inspector is late.
+  if (contract.state === 'DISPUTED') {
+    throw new DomainError('The farmer disputed this grade, so an independent inspector grades it. The AI does not grade it again.', 'DISPUTE_FOR_INSPECTOR', 409);
+  }
   const photos = await listPhotosForContract(contractId);
   if (photos.length === 0) {
     throw new DomainError('Grading requires at least one pickup photo', 'NO_PHOTOS', 409);
@@ -144,7 +155,7 @@ export async function runGrading(contractId: string): Promise<Grading> {
     throw new DomainError('Re-grade already performed — the second grade is final', 'GRADING_EXHAUSTED', 409);
   }
 
-  // Disputes re-grade under the SAME rubric version the lot was first graded with.
+  // Under the rubric version the lot was first graded with, if it ever was.
   const commodity = getCommodityById(contract.commodityId);
   const { rubric, doc } =
     previous.length > 0 ? getRubricById(previous[previous.length - 1]!.rubricId) : getActiveRubric(commodity.id);
@@ -170,8 +181,7 @@ export async function runGrading(contractId: string): Promise<Grading> {
         .returning())[0]!;
 
   // A real model's reading of these same photos under this rubric answers again, dated and named:
-  // no second call, and no stand-in while it exists. Not for a re-grade: a farmer who questioned
-  // the grade gets a fresh look.
+  // no second call, and no stand-in while it exists. Only for a first grade.
   const saved = previous.length === 0 ? await savedReading(hash) : undefined;
   let result: GradingResult;
   let readAt: number | null = null;
@@ -266,7 +276,7 @@ export async function commitGrade(contract: Contract, grading: Grading, previous
       });
 
   if (previous.length > 0) {
-    // The disputed first attempt is now resolved by this final re-grade.
+    // The disputed first attempt is now resolved by this final grade: the inspector's (D-070).
     (await db.update(gradings).set({ status: 'resolved' }).where(eq(gradings.id, previous[previous.length - 1]!.id)));
     await appendLotEvent(db, {
             lotId: contract.lotId,
@@ -284,7 +294,7 @@ export async function commitGrade(contract: Contract, grading: Grading, previous
 
 /**
  * Whether a REJECT waits for the farmer: a real model's reading on the first grade, which the farmer
- * may still dispute. An inspector's is final and a re-grade after a dispute is final by the rules.
+ * may still dispute. An inspector's is final, and so is any grade after a dispute.
  */
 function rejectWaits(grading: Grading, previous: Grading[]): boolean {
   return grading.gradeBand === 'REJECT' && previous.length === 0 && graderOf(grading)?.kind === 'ai';
@@ -327,14 +337,14 @@ export async function afterGrade(contract: Contract, grading: Grading): Promise<
 
   if (result.gradeBand !== 'REJECT') {
     // Phase 3 (the owner's rule): the farmer's advance goes out at pickup.
-    // Idempotent, so a re-grade after a dispute never sends it twice.
+    // Idempotent, so the inspector's grade after a dispute never sends it twice.
     await payAdvance(contractId);
     // A job whose driver already said "arrived", or that the buyer already
     // confirmed, gets there now that the grade exists. With no transport job
     // the receipt clock waits out the farmer's grade-dispute window first
     // (sweepSettlement, or agreeGrading), so delivering never cuts it short.
-    // This runs on a re-grade too: a driver who arrived during a dispute
-    // could not deliver an order that was not GRADED, so the final grade does.
+    // This runs on the inspector's grade too: a driver who arrived during a
+    // dispute could not deliver an order that was not GRADED, so the final grade does.
     const job = await getJobForContract(contractId);
     if (job && ['ARRIVED', 'DELIVERED', 'PAID'].includes(job.state)) {
       await markDelivered(contractId, 'driver');
@@ -428,7 +438,7 @@ async function tellRejected(contract: Contract, grading: Grading): Promise<void>
   const result = parsed(grading);
   const standin = graderOf(grading)?.kind === 'standin';
   const reason = standin ? '' : (result.reasons[0]?.observation ?? '');
-  // A REJECT after a disputed re-grade leaves the farmer the advance already sent (refundHold):
+  // An inspector's REJECT after a dispute leaves the farmer the advance already sent (refundHold):
   // the buyer is told what they get back, not "in full".
   const kept = await farmerPaid(contract.id).then((p) => p.landed + p.pending);
   const buyerKey = kept > 0 ? 'notif.rejectedAdvanceKept' : 'notif.rejected';
@@ -451,39 +461,60 @@ async function tellRejected(contract: Contract, grading: Grading): Promise<void>
       });
 }
 
-/** Farmer contests the grade within the dispute window. The re-grade is final. */
-export async function disputeGrading(contractId: string, farmerId: string, note?: string, channel: 'web' | 'ussd' = 'ussd'): Promise<Contract> {
-  const contract = await getContract(contractId);
-  const waitingReject = (await rejectWaitsUntil(contract)) !== null;
+/**
+ * Why the farmer cannot dispute this grade now, or null when they can: the order is graded, the
+ * window is open, no inspector has graded it or reported on it, and it has not been disputed before.
+ */
+async function disputeRefusal(contract: Contract): Promise<DomainError | null> {
   if (contract.state !== 'GRADED') {
-    throw new DomainError(`Cannot dispute a contract in ${contract.state}`, 'INVALID_STATE', 409);
+    return new DomainError(`Cannot dispute a contract in ${contract.state}`, 'INVALID_STATE', 409);
   }
   const windowMs = config.DISPUTE_WINDOW_MINUTES * 60 * 1000;
   if (contract.gradedAt && Date.now() - contract.gradedAt > windowMs) {
-    throw new DomainError('The dispute window has closed', 'DISPUTE_WINDOW_CLOSED', 409);
+    return new DomainError('The dispute window has closed', 'DISPUTE_WINDOW_CLOSED', 409);
   }
-  if ((await finishedGradings(contractId))[0]?.provider === 'inspector') {
-    throw new DomainError('An independent inspector graded this, so the grade is final. Report a problem to F2M if you disagree.', 'INSPECTOR_FINAL', 409);
+  const done = await finishedGradings(contract.id);
+  if (done[0]?.provider === 'inspector') {
+    return new DomainError('An independent inspector graded this, so the grade is final. Report a problem to F2M if you disagree.', 'INSPECTOR_FINAL', 409);
   }
-  if ((await finishedGradings(contractId)).length >= MAX_GRADING_ATTEMPTS) {
-    throw new DomainError('The re-grade is final and cannot be disputed again', 'GRADING_EXHAUSTED', 409);
+  if (done.length >= MAX_GRADING_ATTEMPTS) {
+    return new DomainError('The re-grade is final and cannot be disputed again', 'GRADING_EXHAUSTED', 409);
   }
-  const updated = await transitionContract(contractId, 'DISPUTED', { type: 'farmer', id: farmerId }, { disputeNote: note });
-  const asked = await openInspection(contractId);
-  if (asked?.requestedByKind === 'farmer') await startAppeal(asked);
-  const latest = (await finishedGradings(contractId))[0];
-  if (latest) (await db.update(gradings).set({ status: 'disputed' }).where(eq(gradings.id, latest.id)));
-  // Disputing a model's REJECT is asking for an inspector (what the farmer was told they could do):
-  // the request counts as their appeal, so the model does not re-grade ahead of the inspector.
-  if (waitingReject) {
-    try {
-      await requestInspection({ contractId, by: { kind: 'farmer', id: farmerId }, channel, reason: note });
-    } catch (err) {
-      // Inspected already (as evidence): the dispute stands and the re-grade follows the usual way.
-      if ((err as { code?: string }).code !== 'ALREADY_INSPECTED') throw err;
-    }
+  // An inspector already reported on the graded order (kept as evidence, as the buyer was told when
+  // asking): no second inspector can be booked, and the report does not become the grade afterwards.
+  const reported = await db.select({ id: inspections.id }).from(inspections).where(and(eq(inspections.contractId, contract.id), eq(inspections.status, 'done')));
+  if (reported.length) {
+    return new DomainError('An independent inspector has already reported on this order. Report a problem to F2M if you disagree.', 'ALREADY_INSPECTED', 409);
   }
-  return updated;
+  return null;
+}
+
+/** Whether the farmer can dispute this grade now (disputeGrading would take it). */
+export async function canDispute(contract: Contract): Promise<boolean> {
+  return (await disputeRefusal(contract)) === null;
+}
+
+/**
+ * Farmer contests the grade within the dispute window. Whatever the grade, the dispute books an
+ * independent inspector as the farmer's appeal, and the inspector's grade is final: no model grades
+ * the order again (the owner's rule, 2027-01-01, D-070). An inspector's REJECT refunds the buyer
+ * (the farmer keeps any advance already sent); any other grade from them continues the sale.
+ */
+export async function disputeGrading(contractId: string, farmerId: string, note?: string, channel: 'web' | 'ussd' = 'ussd'): Promise<Contract> {
+  const contract = await getContract(contractId);
+  if (contract.farmerId !== farmerId) throw new DomainError('Not your contract', 'FORBIDDEN_ACTOR', 403);
+  const refusal = await disputeRefusal(contract);
+  if (refusal) throw refusal;
+  // All or nothing: a disputed order always has its inspector asked for.
+  return db.transaction(async () => {
+    const updated = await transitionContract(contractId, 'DISPUTED', { type: 'farmer', id: farmerId }, { disputeNote: note });
+    const latest = (await finishedGradings(contractId))[0];
+    if (latest) (await db.update(gradings).set({ status: 'disputed' }).where(eq(gradings.id, latest.id)));
+    // The dispute is the farmer asking for an inspector: their request, or the one the buyer had
+    // already made, becomes their appeal, and both sides are told one is being sent.
+    await requestInspection({ contractId, by: { kind: 'farmer', id: farmerId }, channel, reason: note });
+    return updated;
+  });
 }
 
 /**

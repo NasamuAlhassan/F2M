@@ -2,6 +2,8 @@ import {
   advanceFor,
   agreeGrading,
   answerClaim,
+  canAskForInspection,
+  canDispute,
   confirmPickup,
   farmerPaid,
   listClaimsForContract,
@@ -123,7 +125,8 @@ export const lotDetail: UssdScreen = {
     } else if (contract?.state === 'PICKUP_CONFIRMED') {
       lines.push({ key: 'ussd.lot.waitingGrade' });
     } else if (contract?.state === 'DISPUTED') {
-      lines.push({ key: 'ussd.lot.disputed' });
+      // Every dispute books an independent inspector, whose grade is final (the owner's rule, 2027-01-01).
+      lines.push({ key: 'ussd.lot.disputedInspector' });
     } else if (contract?.state === 'GRADED' && contract.finalGrade && (await rejectWaitsUntil(contract)) !== null) {
       // A model's REJECT waits for her (the owner's rule, 2027-01-01): nothing paid yet, and until when she can ask for an inspector.
       lines.push({ key: 'ussd.grade.rejectPending', params: { time: ghanaClock((await rejectWaitsUntil(contract))!) } });
@@ -152,7 +155,7 @@ export const lotDetail: UssdScreen = {
       if (grading && graderOf(grading)?.kind === 'standin') extra = { at: lines.length, line: { key: 'ussd.grade.standin' } };
       else if (reasons[0]) extra = { at: lines.length, line: { key: 'ussd.grade.reason', params: { observation: clip(reasons[0].observation, REASON_CHARS) } } };
       lines.push({ key: 'ussd.grade.agree' });
-      if (grading?.provider !== 'inspector') lines.push({ key: 'ussd.grade.dispute' });
+      if (await canDispute(contract)) lines.push({ key: 'ussd.grade.dispute' });
     } else if (contract?.state === 'DELIVERED') {
       lines.push({ key: 'ussd.lot.delivered' });
     } else if (contract?.state === 'RECEIVED') {
@@ -183,7 +186,10 @@ export const lotDetail: UssdScreen = {
       const mins = Math.max(1, Math.round((Date.now() - truck.at) / 60_000));
       lines.push({ key: truck.towards === 'pickup' ? 'ussd.lot.driverToYou' : 'ussd.lot.driverToBuyer', params: { km: Math.max(1, Math.round(truck.distanceKm)), mins } });
     }
-    if (contract && ASK_INSPECTOR_STATES.includes(contract.state)) lines.push({ key: 'ussd.lot.askInspector' });
+    // A disputed grade has its inspector asked for already: the choice comes back only if that request was cancelled.
+    if (contract && ASK_INSPECTOR_STATES.includes(contract.state) && (contract.state !== 'DISPUTED' || (await canAskForInspection(contract, 'farmer')))) {
+      lines.push({ key: 'ussd.lot.askInspector' });
+    }
     // A listing on the market can be changed, marked sold, or taken off (Phase 1).
     if (!contract && (lot.status === 'registered' || lot.status === 'matched')) {
       lines.push({ key: 'ussd.lot.withdraw' }, { key: 'ussd.lot.editPrice' }, { key: 'ussd.lot.editQty' }, { key: 'ussd.lot.sold' }, { key: 'ussd.lot.editReady' });
@@ -256,9 +262,10 @@ export const lotDetail: UssdScreen = {
         await agreeGrading(contractId, ctx.farmer.id);
         return { end: [{ key: 'ussd.grade.agreeDone', params: { amount: formatGhs(advanceFor(contract)) } }] };
       }
-      if (input === '2' && (await finishedGradings(contractId))[0]?.provider !== 'inspector') {
-        await disputeGrading(contractId, ctx.farmer.id);
-        return { end: [{ key: 'ussd.grade.disputeDone' }] };
+      // Her dispute books an independent inspector, whose grade is final (the owner's rule, 2027-01-01).
+      if (input === '2' && (await canDispute(contract))) {
+        await disputeGrading(contractId, ctx.farmer.id, undefined, 'ussd');
+        return { end: [{ key: 'ussd.grade.inspectorAsked' }] };
       }
     }
     return invalid();

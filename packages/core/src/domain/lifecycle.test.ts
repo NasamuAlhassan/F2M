@@ -5,7 +5,7 @@ import { db } from '../db/client';
 import { demands, lots } from '../db/schema';
 import { setGradingProvider } from '../providers/grading/index';
 import { MockPaymentProvider, setPaymentProvider } from '../providers/payment/index';
-import { acceptFor, testBuyer } from '../testing/fixtures';
+import { acceptFor, inspectorGrades, testBuyer } from '../testing/fixtures';
 import { getContract } from './contracts';
 import { createDemand, getDemand } from './demands';
 import { registerFarmer } from './farmers';
@@ -117,7 +117,7 @@ describe('lifecycle sweeps (M8)', () => {
       .toBuffer();
     await addPhoto({ contractId: order.id, buffer, actor: { type: 'buyer', id: buyer.id } });
 
-    const verdicts = ['C', 'B'];
+    const verdicts = ['C'];
     setGradingProvider({
       name: 'mock',
       grade: async () => ({
@@ -130,7 +130,8 @@ describe('lifecycle sweeps (M8)', () => {
 
     await runGrading(order.id); // C
     await disputeGrading(order.id, farmer.id, 'fresh this morning');
-    await runGrading(order.id); // re-grade → B, final
+    // The inspector's B is final (D-070); this test used to have the AI re-grade it B.
+    await inspectorGrades(order.id, 'B');
     await agreeGrading(order.id, farmer.id);
     await pollPaymentsOnce();
     // Phase 3: the advance is paid; the buyer's receipt settles the rest.

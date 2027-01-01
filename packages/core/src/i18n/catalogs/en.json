@@ -2791,6 +2791,7 @@
   "web.contract.endedOwed": "This sale was cancelled. F2M owes you {amount} and will send it to your mobile money.",
   "ussd.lot.waitingGrade": "Collected. Waiting for the grade.",
   "ussd.lot.disputed": "Grade disputed. Waiting for a second check.",
+  "ussd.lot.disputedInspector": "Grade disputed. An independent inspector will grade it. Their grade is final.",
   "web.contract.flowSubOwed": "cancelled, and your money is still to be sent back",
   "web.inspect.title": "Independent inspection",
   "web.inspect.footer": "F2M sends someone who is neither the buyer nor the farmer to look at the produce.",
