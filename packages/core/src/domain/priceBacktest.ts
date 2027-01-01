@@ -135,6 +135,8 @@ export function trailingMean(k = 3): ForecastMethod {
 export interface OriginResult {
   /** Index of the last value the method saw. */
   origin: number;
+  /** Steps from the origin to the value forecast: its outcome is known only at origin + horizon. Read as 1 when absent. */
+  horizon?: number;
   /** The value at the origin: where "up" and "down" are measured from. */
   last: number;
   forecast: number;
@@ -155,7 +157,7 @@ export function rollingOrigin(series: number[], method: ForecastMethod, opts: { 
     const past = series.slice(0, n);
     const forecast = method(past, horizon);
     if (forecast === null || !Number.isFinite(forecast)) continue;
-    out.push({ origin: n - 1, last: past[n - 1]!, forecast, actual: series[n - 1 + horizon]! });
+    out.push({ origin: n - 1, horizon, last: past[n - 1]!, forecast, actual: series[n - 1 + horizon]! });
   }
   return out;
 }

@@ -2,10 +2,12 @@ import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { db } from '../db/client';
 import { contracts, demands, farmers, forecastLog, lots, matches, buyers, priceObservations, cropCalendar, supplyIntentions } from '../db/schema';
-import { SKILL_GATE, scoreMethod } from './priceBacktest';
+import { intervalCoverage, rollingOrigin, SKILL_GATE, scoreMethod, type ForecastMethod } from './priceBacktest';
 import {
   BAND_MIN_FRACTION,
   CADENCE_MIN_ORDERS,
+  COVERAGE_PRIME,
+  INTERVAL_LEVEL,
   DEMAND_MIN_BUYERS,
   DEMAND_MIN_REQUESTS,
   DESCRIPTOR_MIN_YEARS,
@@ -22,6 +24,7 @@ import {
   cadenceGate,
   calendarFor,
   coverageOk,
+  cropSkill,
   demandGate,
   descriptorGate,
   intentionsGate,
@@ -32,6 +35,7 @@ import {
   quantile,
   resolveDueOutlooks,
   rollingCoverage,
+  rollingIntervals,
   seasonalRatioMethod,
   setOutlookSwitch,
   shrink,
@@ -271,6 +275,54 @@ describe('small arithmetic', () => {
     const s = monthlySeries(rows)!;
     expect(s.startMonth).toBe(4);
     expect(s.values).toHaveLength(6);
+  });
+});
+
+describe('the coverage check sees only what was known at each origin', () => {
+  const naive: ForecastMethod = (past) => past[past.length - 1]!;
+  const wobbly = (n: number) => {
+    const rand = lcg(7);
+    return Array.from({ length: n }, (_, i) => Math.round(400 * (1 + 0.004 * i) * (1 + 0.15 * (rand() * 2 - 1))));
+  };
+
+  it('two months ahead, changing prices after an origin moves no interval built at or before it', () => {
+    const values = wobbly(48);
+    const cut = 30;
+    const changed = values.map((v, i) => (i > cut ? v * 3 : v));
+    const upTo = (vs: number[]) =>
+      rollingIntervals(rollingOrigin(vs, naive, { horizon: 2, minTrain: 3 }), INTERVAL_LEVEL, 5)
+        .filter((x) => x.origin <= cut)
+        .map((x) => [x.origin, x.low, x.high]);
+    expect(upTo(values).length).toBeGreaterThanOrEqual(10);
+    expect(upTo(changed)).toEqual(upTo(values));
+  });
+
+  it("one month ahead, last month's error is already known and is used", () => {
+    const values = wobbly(30);
+    const results = rollingOrigin(values, naive, { horizon: 1, minTrain: 3 });
+    const intervals = rollingIntervals(results, INTERVAL_LEVEL, 5);
+    // Origins 2, 3, 4, ...: the first interval is at the sixth origin, built from the five before it.
+    expect(intervals[0]!.origin).toBe(results[5]!.origin);
+  });
+
+  it("the coverage a crop's forward range is gated on is counted the same way", async () => {
+    const rows = [
+      ...series({ from: 2014, to: 2022, amp: 0.2, peak: 7, noise: 0.06, seed: 21, market: 'Techiman', regionCode: 'BONO_EAST' }),
+      ...series({ from: 2014, to: 2022, amp: 0.2, peak: 7, noise: 0.06, seed: 22, market: 'Kumasi', regionCode: 'ASHANTI' }),
+    ];
+    await insertWfp('CASSAVA', rows);
+    const s = monthlySeries(rows)!;
+    const results = rollingOrigin(s.values, seasonalRatioMethod({ year: s.startYear, month: s.startMonth }), { horizon: 2, minTrain: DESCRIPTOR_MIN_YEARS * 12 });
+    // By hand: at origin k, only the errors of origins j whose target j + 2 had happened by k.
+    const items: Array<{ low: number; high: number; actual: number }> = [];
+    for (const r of results) {
+      const known = results.filter((x) => x.forecast > 0 && x.origin + 2 <= r.origin).map((x) => x.actual / x.forecast);
+      if (r.forecast > 0 && known.length >= COVERAGE_PRIME) {
+        items.push({ low: r.forecast * quantile(known, (1 - INTERVAL_LEVEL) / 2)!, high: r.forecast * quantile(known, (1 + INTERVAL_LEVEL) / 2)!, actual: r.actual });
+      }
+    }
+    expect(items.length).toBeGreaterThanOrEqual(10);
+    expect((await cropSkill('CASSAVA')).horizons[1]!.coverage).toEqual(intervalCoverage(items));
   });
 });
 

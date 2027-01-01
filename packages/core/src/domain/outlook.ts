@@ -260,21 +260,37 @@ export function quantile(values: number[], q: number): number | null {
 }
 
 /**
- * Out-of-sample coverage of an 80% interval built from past errors: for each origin after the first
- * `prime`, take the 10th and 90th percentile of the actual/forecast ratios seen so far, widen nothing,
+ * Out-of-sample coverage of an 80% interval built from past errors: at each origin with at least `prime`
+ * errors already known, take the 10th and 90th percentile of those actual/forecast ratios, widen nothing,
  * and ask whether the actual value fell inside. (An interval checked on the errors it was built from
- * would be right by construction.)
+ * would be right by construction.) An error is known at an origin only once its target month has
+ * happened: two months ahead, last month's forecast has not been settled yet and is left out.
  */
 export function rollingCoverage(results: OriginResult[], level = INTERVAL_LEVEL, prime = COVERAGE_PRIME): { n: number; covered: number; rate: number | null } {
+  return intervalCoverage(rollingIntervals(results, level, prime));
+}
+
+/**
+ * The interval rollingCoverage checks at each origin, with the origin it was built at. Each uses only the
+ * errors whose target (origin + horizon, rollingOrigin's results say both) is at or before that origin, the
+ * same rule as the evaluation harness (priceEval/evaluate.ts, addIntervals). `results` are in origin order.
+ */
+export function rollingIntervals(results: OriginResult[], level = INTERVAL_LEVEL, prime = COVERAGE_PRIME): Array<{ origin: number; low: number; high: number; actual: number }> {
   const ratios: number[] = [];
-  const items: Array<{ low: number; high: number; actual: number }> = [];
-  for (const r of results) {
-    if (r.forecast > 0 && ratios.length >= prime) {
-      items.push({ low: r.forecast * quantile(ratios, (1 - level) / 2)!, high: r.forecast * quantile(ratios, (1 + level) / 2)!, actual: r.actual });
+  const items: Array<{ origin: number; low: number; high: number; actual: number }> = [];
+  let settled = 0; // results before this index have been looked at for a known error
+  for (let k = 0; k < results.length; k += 1) {
+    const r = results[k]!;
+    while (settled < k && results[settled]!.origin + (results[settled]!.horizon ?? 1) <= r.origin) {
+      const done = results[settled]!;
+      if (done.forecast > 0) ratios.push(done.actual / done.forecast);
+      settled += 1;
     }
-    if (r.forecast > 0) ratios.push(r.actual / r.forecast);
+    if (r.forecast > 0 && ratios.length >= prime) {
+      items.push({ origin: r.origin, low: r.forecast * quantile(ratios, (1 - level) / 2)!, high: r.forecast * quantile(ratios, (1 + level) / 2)!, actual: r.actual });
+    }
   }
-  return intervalCoverage(items);
+  return items;
 }
 
 export const weekStart = (ms: number): number => {
