@@ -79,6 +79,7 @@ export * from './domain/gradingFlow';
 export * from './domain/marketPrices';
 export * from './domain/priceIntel';
 export * from './domain/priceFeeds';
+export * from './domain/practice';
 export {
   buildBoard,
   evaluateCrop,

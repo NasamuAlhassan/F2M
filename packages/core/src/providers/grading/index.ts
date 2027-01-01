@@ -1,4 +1,5 @@
 import { config } from '../../config';
+import { inPractice } from '../../domain/practice';
 import { HfGradingProvider } from './hfProvider';
 import { MockGradingProvider } from './mockProvider';
 import type { GradingProvider, GradingRequest, GradingResult } from './types';
@@ -23,7 +24,8 @@ export function setGradingProvider(p: GradingProvider | null): void {
  * confidence capped low and the failure recorded — the demo never dies (D-006).
  */
 export async function gradeWithFallback(req: GradingRequest): Promise<GradingResult> {
-  const primary = getGradingProvider();
+  // Made-up produce in the demo world (domain/practice.ts) is never sent to a model.
+  const primary = inPractice() ? new MockGradingProvider() : getGradingProvider();
   try {
     return await primary.grade(req);
   } catch (err) {

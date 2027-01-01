@@ -5,6 +5,7 @@ import { lots, demands, priceObservations, type PriceObservation, type PriceObse
 import { t } from '../i18n';
 import { publishLive } from './events';
 import { DomainError } from './errors';
+import { inPractice, PRACTICE_DATASET } from './practice';
 import { getCommodityByCode, getCommodityById, getUnit, listCommodities } from './registries';
 import { formatGhs } from './types';
 
@@ -83,7 +84,8 @@ export async function recordPrice(input: RecordPriceInput): Promise<PriceObserva
     market: input.market ?? null,
     pricePerKg: Math.round(input.pricePerKg),
     source: input.source,
-    dataset: practice ? SIM_DATASET : (input.dataset ?? null),
+    // Demo-mode trading and the made-up demo world (the practice scope) are both practice data, whatever the caller said.
+    dataset: practice || inPractice() ? PRACTICE_DATASET : (input.dataset ?? null),
     refId: input.refId ?? null,
     reporterKey: input.reporterKey ?? null,
     status: input.status ?? ('accepted' as const),
