@@ -120,7 +120,7 @@ separate it from a live one. `diagnostics` reports every one of them.
 |---|---|
 | `SIMULATOR_ENABLED=false` | While it is `true`, `/ussd` and `/voice` take anyone's word for which phone is calling, `CARRIER_WEBHOOK_TOKEN` is not checked, and `/api/dev` is open: anyone can move the test clock, decide a claim, or read any phone's SMS. |
 | `ADMIN_USER_IDS` | The only way to decide a refused claim once `/api/dev` is closed is `GET /api/admin/claims` and `POST /api/admin/claims/:id/resolve`, open to a signed-in login whose Supabase user id is on this list. Empty, a disputed order keeps its money held. |
-| `CARRIER_WEBHOOK_TOKEN` on every callback URL | Africa's Talking does not sign its requests. Give it `…/ussd?token=…`, `…/voice/answer?token=…` and `…/voice/events?token=…`. |
+| `CARRIER_WEBHOOK_TOKEN` on every callback URL | Africa's Talking does not sign its requests. Give it `…/ussd?token=…`, `…/voice/answer?token=…` and `…/voice/events?token=…`. Make a new value when you switch the simulator off: earlier versions put it in voice answers that anyone could get while the simulator was on. |
 | `PUBLIC_BASE_URL` = the web address | QR codes, voice callbacks and voice clip URLs are built from it. |
 | `NOTIFY_PROVIDER=at`, a live `AT_USERNAME`/`AT_API_KEY`, and `AT_SENDER_ID` | Ghana has no default sender ID. Without an approved one in `AT_SENDER_ID` a live account accepts the request and delivers nothing. |
 | `VOICE_PROVIDER=at` with a live username and `AT_VOICE_NUMBER` | Africa's Talking has no working voice sandbox. |

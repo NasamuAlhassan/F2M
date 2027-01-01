@@ -21,6 +21,7 @@ import {
   expireStaleVoiceCalls,
   finishVoiceCall,
   markCallInProgress,
+  ManualPaymentProvider,
   MockPaymentProvider,
   placePendingVoiceCalls,
   queueVoiceCall,
@@ -596,6 +597,17 @@ describe('the farmer is never paid more than the order is worth', () => {
     const advances = (await payouts(contract.id)).filter((p) => p.kind === 'advance');
     expect(advances).toHaveLength(1);
     expect(advances[0]!.amount).toBe(Math.round(contract.agreedTotal! * 0.3));
+  });
+
+  it('after a switch to manual payments, an order the mock rail funded gets no real payout', async () => {
+    const { contract } = await fundedOrder('+233207790499', 'GRADED'); // held by the mock rail
+    setPaymentProvider(new ManualPaymentProvider());
+    try {
+      expect(await payAdvance(contract.id)).toBeNull();
+    } finally {
+      setPaymentProvider(null);
+    }
+    expect(await payouts(contract.id)).toHaveLength(0);
   });
 });
 

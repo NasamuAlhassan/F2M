@@ -1,5 +1,5 @@
 import { and, desc, eq, gt, inArray, lt, or } from 'drizzle-orm';
-import type { PaymentClaim } from './payments';
+import { collectedOn, type PaymentClaim } from './payments';
 import { config } from '../config';
 import { db } from '../db/client';
 import {
@@ -595,12 +595,18 @@ async function notifyDriverCancelled(jobId: string): Promise<void> {
  * awaiting pickup confirmation, this confirms it too (D-025) — goods on a
  * truck means the pickup happened.
  */
+const DEAD_ORDER: Contract['state'][] = ['DECLINED', 'EXPIRED', 'CANCELLED', 'CANCELLED_REFUNDED'];
+
 export async function confirmJobPickup(jobId: string, driverId: string): Promise<DeliveryJob> {
   // Together: an order that refuses the pickup (a combined order not yet paid for) leaves the job as it was.
   const job = await db.transaction(async () => {
     const picked = await transitionJob(jobId, 'PICKED_UP', { type: 'driver', id: driverId });
     const contract = (await db.select().from(contracts).where(eq(contracts.id, picked.contractId)))[0];
-    if (contract?.state === 'FUNDS_HELD') {
+    // An order cancelled and refunded moments ago, before the sweep closed its job: nothing to load.
+    if (!contract || DEAD_ORDER.includes(contract.state)) {
+      throw new DomainError('This order was cancelled. Do not load the produce.', 'ORDER_CLOSED', 409);
+    }
+    if (contract.state === 'FUNDS_HELD') {
       await transitionContract(picked.contractId, 'PICKUP_CONFIRMED', { type: 'system' }, { payload: { via: 'driver', jobId } });
     }
     return picked;
@@ -706,7 +712,7 @@ export async function confirmJobDelivery(jobId: string, buyerId: string): Promis
 }
 
 /** Disburse the fee to the driver's MoMo. Idempotent like initiateRelease. */
-export async function initiateJobRelease(jobId: string): Promise<Payment> {
+export async function initiateJobRelease(jobId: string): Promise<Payment | null> {
   const job = await getJob(jobId);
   if (job.state !== 'DELIVERED') {
     throw new DomainError(`Cannot pay out a job in ${job.state}`, 'INVALID_STATE', 409);
@@ -722,6 +728,7 @@ export async function initiateJobRelease(jobId: string): Promise<Payment> {
   if (!driver) throw notFound('driver');
 
   const provider = getPaymentProvider();
+  if (!(await collectedOn(provider.name, job.contractId, job.id))) return null;
   const referenceId = crypto.randomUUID();
   const payment = (await db
         .insert(payments)
@@ -773,8 +780,7 @@ export async function retryDriverPayouts(): Promise<number> {
     await items.run(async () => {
       const payouts = await db.select({ status: payments.status }).from(payments).where(and(eq(payments.jobId, job.id), eq(payments.direction, 'disbursement')));
       if (payouts.length === 0 || payouts.some((p) => p.status !== 'failed')) return;
-      await initiateJobRelease(job.id);
-      sent += 1;
+      if (await initiateJobRelease(job.id)) sent += 1;
     }, { stillDue: async () => (await getJob(job.id)).state === 'DELIVERED' });
   }
   items.done();

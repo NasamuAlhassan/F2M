@@ -86,6 +86,35 @@ describe('security headers on the web', () => {
     expect(directive('connect-src')).toContain(style);
   });
 
+  it('only the server paths themselves go without the page headers, not look-alikes', () => {
+    for (const exempt of ['/ussd', '/health', '/ussd-tester.html', '/ivr-tester.html', '/api/x', '/voice/answer']) {
+      expect(headerFor(exempt, 'Content-Security-Policy'), exempt).toBeUndefined();
+    }
+    for (const page of ['/ussdx', '/ussd-anything', '/healthy', '/health/x', '/ivr-tester', '/ivr-tester-copy.html']) {
+      expect(headerFor(page, 'Content-Security-Policy'), page).toBe(policy);
+      expect(headerFor(page, 'X-Frame-Options'), page).toBe('SAMEORIGIN');
+    }
+  });
+
+  it('every HTML file the web ships carries the policy', () => {
+    const pages = fs.readdirSync(path.join(WEB, 'public')).filter((f) => f.endsWith('.html'));
+    for (const page of pages) expect(headerFor(`/${page}`, 'Content-Security-Policy'), page).toBe(policy);
+  });
+
+  it('the layout probe frames only a path on this site', () => {
+    const script = /<script>([\s\S]*?)<\/script>/.exec(read('public/probe.html'))?.[1] ?? '';
+    const framed = (search: string) => {
+      const frame = { src: '', style: {} as Record<string, string> };
+      new Function('location', 'document', script)({ search }, { getElementById: () => frame });
+      return frame.src;
+    };
+    expect(framed('?path=/prices')).toBe('/prices');
+    expect(framed('')).toBe('/market');
+    for (const bad of ['javascript:alert(origin)', ' javascript:alert(1)', 'https://elsewhere.example', '//elsewhere.example', '/\\elsewhere.example', 'data:text/html,x', '/\t/elsewhere.example', '/\n/elsewhere.example', '/\r/elsewhere.example']) {
+      expect(framed(`?path=${encodeURIComponent(bad)}`), bad).toBe('/market');
+    }
+  });
+
   it('nothing may frame the web but the web, and no plug-in content loads', () => {
     expect(directive('frame-ancestors')).toEqual(["'self'"]);
     expect(directive('object-src')).toEqual(["'none'"]);

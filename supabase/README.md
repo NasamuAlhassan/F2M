@@ -96,8 +96,11 @@ VITE_SUPABASE_URL=https://<project-ref>.supabase.co
 VITE_SUPABASE_ANON_KEY=<publishable or anon key>
 ```
 
-Never put the `service_role` / secret key in this project. Nothing in F2M
-needs it, and it bypasses every protection above.
+The `service_role` / secret key bypasses every protection above. F2M's server
+needs it for one thing: uploading photos and recordings to Storage
+(`STORAGE_PROVIDER=supabase`, `SUPABASE_SERVICE_ROLE_KEY`). Set it only on the
+server project, never in the web project, and never under a `VITE_` name: those
+are built into the pages anyone can download.
 
 ## Later, when SMS works
 
