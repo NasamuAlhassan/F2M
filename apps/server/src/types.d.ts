@@ -20,6 +20,8 @@ declare module 'fastify' {
     authReporter: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
     /** A valid web login, with or without an F2M profile yet (signup's second step). */
     authLogin: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
+    /** Drop every remembered login-to-profile lookup (after the demo scene is reset). */
+    forgetAccounts: () => void;
   }
   interface FastifyRequest {
     /** Set by the role guards: `sub` is the farmer/buyer/driver row id the request acts as. */

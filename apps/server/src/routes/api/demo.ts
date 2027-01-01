@@ -1,0 +1,60 @@
+import { config } from '@ftm/core';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { fastForwardOrder, listOpenOrders } from '../../demo/fastForward';
+import { presenterOnly } from '../../demo/presenter';
+import { resetDemoScene } from '../../demo/reset';
+import { warmUp } from '../../demo/warmup';
+import { sweepTick } from '../../jobs/sweep';
+
+/**
+ * The presenter panel's server side (/demo/panel, docs/DEMO.md). Registered with the simulator's
+ * routes; every one asks for the presenter key (demo/presenter.ts), and everything that moves a
+ * clock works on simulated money only.
+ */
+
+/**
+ * What fills the demo scene after a reset. Nothing yet: the demo world (apps/server/src/demo/world.ts,
+ * seedDemoWorld) is being written separately and is wired in here once it lands.
+ */
+const seedScene = async (): Promise<void> => {};
+
+export async function demoRoutes(app: FastifyInstance, opts: { seed?: () => Promise<void> } = {}): Promise<void> {
+  const seed = opts.seed ?? seedScene;
+  const mockMoneyOnly = async (_req: FastifyRequest, reply: FastifyReply) => {
+    if (config.PAYMENT_PROVIDER !== 'mock') return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Not found' } });
+    return undefined;
+  };
+  const guarded = { preHandler: [mockMoneyOnly, presenterOnly] };
+
+  // The orders still in motion, each with the clock it waits on.
+  app.get('/demo/orders', guarded, async () => ({ orders: await listOpenOrders() }));
+
+  // One order's running clock moved to now, then one sweep through the lease, which acts on it
+  // exactly as it would have when the clock ran out by itself.
+  app.post('/demo/orders/:id/skip', guarded, async (req) => {
+    const { id } = req.params as { id: string };
+    const { moved } = await fastForwardOrder(id);
+    const tick = await sweepTick('slow');
+    const after = (await listOpenOrders(200)).find((o) => o.id === id);
+    req.log.info({ contractId: id, moved, ran: tick.ran }, 'demo: order skipped ahead');
+    return { id, moved, state: after?.state ?? null, tick: { ran: tick.ran } };
+  });
+
+  // One full sweep now, through the same lease as the timers and pg_cron.
+  app.post('/demo/sweep', guarded, async (req) => {
+    const tick = await sweepTick('slow');
+    req.log.info({ ran: tick.ran }, 'demo: sweep run by the presenter');
+    return { ok: true, ...tick, lane: 'slow' as const };
+  });
+
+  // Start the scene again. Demo mode only (resetDemoScene refuses otherwise).
+  app.post('/demo/reset', { preHandler: [mockMoneyOnly, presenterOnly] }, async (req) => {
+    const result = await resetDemoScene(seed);
+    app.forgetAccounts(); // a login remembered from before the reset must be looked up again
+    req.log.warn({ removed: result.removed }, 'demo: scene reset by the presenter');
+    return { ok: true, ...result };
+  });
+
+  // Status lights for the model hosts, and the nudge that wakes a sleeping Space.
+  app.post('/demo/warmup', { preHandler: [presenterOnly] }, async () => warmUp());
+}

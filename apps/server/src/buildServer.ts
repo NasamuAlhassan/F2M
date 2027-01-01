@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import formbody from '@fastify/formbody';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
-import { accountRoleId, config, DomainError, getAccountByAuthUser, verifyAccessToken,
+import { accountRoleId, config, demoModeSafe, DomainError, getAccountByAuthUser, runInBackground, verifyAccessToken,
   getMediaStore,
   type Account,
   inspectorForLogin,
@@ -26,6 +26,8 @@ import { adminFlagRoutes } from './routes/api/adminFlags';
 import { adminPriceRoutes } from './routes/api/adminPrices';
 import { caseRoutes } from './routes/api/cases';
 import { devRoutes } from './routes/api/dev';
+import { demoRoutes } from './routes/api/demo';
+import { kickFastLane, shouldKick } from './demo/kick';
 import { privacyRoutes } from './routes/api/privacy';
 import { inspectionRoutes } from './routes/api/inspections';
 import { engineRoutes } from './routes/api/engine';
@@ -180,6 +182,8 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
     }
     return account;
   }
+  // After the demo scene is reset (routes/api/demo.ts), every remembered profile is gone or replaced.
+  app.decorate('forgetAccounts', () => accountCache.clear());
   const roleGuard = (roles: Role[], message: string) => async (req: FastifyRequest, reply: FastifyReply) => {
     if (!(await readLogin(req, reply))) return unauthorized(reply, message);
     const account = await accountFor(req.login.authUserId);
@@ -265,6 +269,13 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
     return payload;
   });
 
+  // Demo mode (DEMO_MODE, demo/kick.ts): once a request that changed something has been answered,
+  // payments, texts and calls go out at once instead of at the next sweep. Never otherwise.
+  app.addHook('onResponse', async (req, reply) => {
+    if (!demoModeSafe() || !shouldKick(req.method, req.url, reply.statusCode)) return;
+    runInBackground(kickFastLane());
+  });
+
   app.get('/health', async () => ({ ok: true }));
 
   await app.register(ussdRoutes);
@@ -300,6 +311,8 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
   await app.register(cronRoutes, { prefix: '/api' }); // pg_cron's sweep (docs/HOSTING.md); closed without CRON_SECRET
   // Simulator surfaces (D-047): the handset's SMS/call inboxes and the test clock.
   if (config.simulatorEnabled) await app.register(devRoutes, { prefix: '/api' });
+  // The presenter panel's routes (/demo/panel, docs/DEMO.md), also simulator-only, and behind the presenter key.
+  if (config.simulatorEnabled) await app.register(demoRoutes, { prefix: '/api' });
 
   // In production the built portal ships inside public/ (see Dockerfile), so
   // client-side routes must survive a hard refresh — a buyer scanning a QR

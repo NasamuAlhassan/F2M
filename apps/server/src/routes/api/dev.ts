@@ -1,7 +1,8 @@
-import { config, listClaimsForReview, listNotificationsForPhone, listVoiceCallsForPhone, normalizePhone, resolveClaim } from '@ftm/core';
+import { config, demoModeSafe, DomainError, listClaimsForReview, listNotificationsForPhone, listVoiceCallsForPhone, normalizePhone, resolveClaim } from '@ftm/core';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { sweepOnce } from '../../jobs/sweep';
+import { presenterOnly } from '../../demo/presenter';
+import { sweepOnce, withSweepLease } from '../../jobs/sweep';
 import { endUssdSession } from '../../ussd/machine';
 
 const sweepSchema = z.object({ now: z.number().optional() }).default({});
@@ -11,13 +12,15 @@ export async function devRoutes(app: FastifyInstance): Promise<void> {
   // Deciding a claim and moving the clock touch money: with real payments (manual or MoMo) they
   // are F2M's reviewer's and the scheduler's alone, even while the simulator is on.
   const mockMoneyOnly = async (_req: FastifyRequest, reply: FastifyReply) => {
-    if (config.PAYMENT_PROVIDER !== 'mock') await reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Not found' } });
+    if (config.PAYMENT_PROVIDER !== 'mock') return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Not found' } });
+    return undefined;
   };
 
   // Phase 3: F2M's decision on a claim (a deduction from 0 to what the buyer
   // asked), standing in for the Phase 4 reviewer screen. Simulator only, like
   // every /api/dev route, and mock payments only.
-  app.post('/dev/claims/:id/resolve', { preHandler: mockMoneyOnly }, async (req) => {
+  // In demo mode, and whenever DEMO_PRESENTER_KEY is set, the presenter's alone (demo/presenter.ts).
+  app.post('/dev/claims/:id/resolve', { preHandler: [mockMoneyOnly, presenterOnly] }, async (req) => {
     const { id } = req.params as { id: string };
     const body = (req.body ?? {}) as { deduction?: number; note?: string };
     return { claim: await resolveClaim(id, { deduction: body.deduction, note: body.note, reviewer: 'simulator' }) };
@@ -25,9 +28,14 @@ export async function devRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/dev/claims', { preHandler: mockMoneyOnly }, async () => ({ claims: await listClaimsForReview() }));
 
-  app.post('/dev/sweep', { preHandler: mockMoneyOnly }, async (req) => {
+  // A later `now` moves the clock for every order at once; the presenter's per-order skip is /api/demo/orders/:id/skip.
+  app.post('/dev/sweep', { preHandler: [mockMoneyOnly, presenterOnly] }, async (req) => {
     const { now } = sweepSchema.parse(req.body ?? {});
-    return sweepOnce(now ?? Date.now());
+    if (!demoModeSafe()) return sweepOnce(now ?? Date.now());
+    // On a demo the timers and pg_cron run too: through their lease, so texts never go out twice.
+    const held = await withSweepLease(() => sweepOnce(now ?? Date.now()));
+    if (!held.ran) throw new DomainError('A sweep is running. Try again in a few seconds.', 'SWEEP_BUSY', 409);
+    return held.value;
   });
 
   // The handset's End key. A real carrier reports the abandoned dial itself;
