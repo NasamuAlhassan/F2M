@@ -5,7 +5,7 @@ import { CropMark, Glyph } from '../components/engrave';
 import { LoadGate, PageHeader } from '../components/ui';
 import { LANGUAGE_NAME } from '../lib/deal';
 import { useT } from '../lib/i18n';
-import { channelShares, durationParts, onAxis, priceAxis, wholeCedis, wholePct, type ImpactData } from '../lib/impact';
+import { channelShares, durationParts, onAxis, priceAxis, priceComparison, wholeCedis, wholePct, type ImpactData } from '../lib/impact';
 
 type T = ReturnType<typeof useT>['t'];
 
@@ -14,7 +14,8 @@ type T = ReturnType<typeof useT>['t'];
  * Aggregates only (GET /api/public/impact). "Simulated data" leads the page while every person
  * behind the numbers is made up. Small charts carry the numbers; each one also prints its figures,
  * and "All the numbers" lists every value as rows. It claims no income against a middleman's price
- * and no losses avoided: F2M holds no farm-gate prices (docs/OVERVIEW.md).
+ * and no losses avoided: F2M holds no farm-gate prices (docs/OVERVIEW.md). Made-up trades are never
+ * set beside real published prices (priceComparison): that would read as farmers earning more.
  */
 
 /**
@@ -137,8 +138,10 @@ export function ImpactPage() {
   const channelColour = (k: 'ussd' | 'voice' | 'web') => (k === 'ussd' ? 'bg-[var(--viz-1)] text-white' : k === 'voice' ? 'bg-[var(--viz-2)] text-[var(--viz-ink-2)]' : 'bg-[var(--label-tertiary)] text-white');
   const langTotal = data.languages.reduce((s, l) => s + l.farmers, 0);
   const payoutMax = Math.max(1, data.payout.advance.medianMs ?? 0, data.payout.full.medianMs ?? 0);
-  const axis = priceAxis(data.prices);
-  const credits = [...new Set(data.prices.map((p) => p.credit).filter((c): c is string => Boolean(c)))];
+  const comparison = priceComparison(data);
+  const compared = comparison === 'rows' ? data.prices : [];
+  const axis = priceAxis(compared);
+  const credits = [...new Set(compared.map((p) => p.credit).filter((c): c is string => Boolean(c)))];
   const basicPct = data.listings.basicPhoneShare === null ? null : wholePct(data.listings.basicPhoneShare);
 
   // Every value on the page, as rows: the table view the charts stand on.
@@ -152,7 +155,7 @@ export function ImpactPage() {
     ...data.languages.map((l): [string, string] => [LANGUAGE_NAME[l.code] ?? l.code, tn('web.impact.farmersN', l.farmers, { one: '{count} farmer', other: '{count} farmers' })]),
     [t('web.impact.toAdvance', 'To the first money'), duration(t, data.payout.advance.medianMs)],
     [t('web.impact.toFull', 'To paid in full'), duration(t, data.payout.full.medianMs)],
-    ...data.prices.map((p): [string, string] => [
+    ...compared.map((p): [string, string] => [
       cropName(p.commodityCode),
       t('web.impact.priceRow', 'Agreed {agreed} a kg, {source} {published} a kg ({day})', {
         agreed: ghs(p.agreedPerKg, code),
@@ -295,7 +298,7 @@ export function ImpactPage() {
           {axis ? (
             <>
               <ul className="mt-3 grid gap-3">
-                {data.prices.map((p) => {
+                {compared.map((p) => {
                   const a = onAxis(p.agreedPerKg, axis);
                   const m = onAxis(p.publishedPerKg, axis);
                   return (
@@ -351,7 +354,11 @@ export function ImpactPage() {
               ))}
             </>
           ) : (
-            <p className="mt-3 text-subhead text-[var(--label-secondary)]">{t('web.impact.priceNone', 'No published market price to compare with yet.')}</p>
+            <p className="mt-3 text-subhead text-[var(--label-secondary)]">
+              {comparison === 'simulated'
+                ? t('web.impact.priceSimulated', 'Not compared while the trades are made up: a made-up price is never set beside a real market price.')
+                : t('web.impact.priceNone', 'No published market price to compare with yet.')}
+            </p>
           )}
         </section>
       </div>

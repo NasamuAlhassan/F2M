@@ -47,7 +47,11 @@ export interface ImpactSummary {
   languages: Array<{ code: string; farmers: number }>;
   /** From the deal to the farmer's first money (the advance at pickup) and to being paid in full. Milliseconds. */
   payout: { advance: { medianMs: number | null; trades: number }; full: { medianMs: number | null; trades: number } };
-  /** Completed trades' agreed price per kg against the newest published market price (MoFA, WFP) for the crop. */
+  /**
+   * Completed trades' agreed price per kg against the newest published market price (MoFA, WFP) for the crop.
+   * While `simulated`, the page draws none of it: a made-up price beside a real one would read as
+   * farmers earning more (apps/web/src/lib/impact.ts, priceComparison).
+   */
   prices: Array<{
     commodityCode: string;
     trades: number;

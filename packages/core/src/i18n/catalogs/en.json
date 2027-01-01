@@ -3870,5 +3870,6 @@
   "web.samples.rice": "Rice",
   "web.samples.onions": "Onions, some damaged",
   "web.samples.sprouting": "Sprouting onion (Norway)",
-  "web.lot.commonsPhotoAlt": "A photo of {crop} from Wikimedia Commons"
+  "web.lot.commonsPhotoAlt": "A photo of {crop} from Wikimedia Commons",
+  "web.impact.priceSimulated": "Not compared while the trades are made up: a made-up price is never set beside a real market price."
 }
