@@ -19,7 +19,7 @@ F2M is a marketplace where a farmer on any phone can do what a buyer on the web 
 
 **Primary, Ghanaian:** World Food Programme, "Ghana - Food Prices", Humanitarian Data Exchange (https://data.humdata.org/dataset/wfp-food-prices-for-ghana), CC BY-IGO, collected by the Ministry of Food and Agriculture via WFP/FAO. File `wfp_food_prices_gha.csv`: 39,038 rows, 2006-01 to 2023-07, SHA-256 `74921b441ccba825...`, retrieved 2027-01-01. We use 12 of F2M's 13 crops (all but groundnut), wholesale as primary and retail as a robustness check. Cleaning rules and row counts: the data card in [docs/research/price-forecast-evaluation.md](../research/price-forecast-evaluation.md).
 
-**Planned, not yet run:** Google's WaxalNLP test split (Ghanaian speakers describing pictures, CC BY 4.0 / CC BY-SA 4.0), for a speech check ([eval/asr/README.md](../../eval/asr/README.md)).
+**Second, Ghanaian speech:** Google's WaxalNLP test split (Ghanaian speakers describing pictures, CC BY 4.0 / CC BY-SA 4.0), dataset commit `bc7b22e6`, 200 clips per language chosen by a fixed seed ([eval/asr/README.md](../../eval/asr/README.md), [results](../research/speech-recognition-evaluation.md)).
 
 ## Method
 
@@ -50,10 +50,22 @@ If F2M works, a farmer with a basic phone finds a buyer, knows the money is ther
 
 Business: a proposed buyer-paid fee of 3 to 5%, untested with buyers ([research notes](../research/summit-business-and-pitch.md) section 4), against about 2.1 to 2.3% running cost per sale for payments and telecom, our arithmetic from published prices ([docs/OVERVIEW.md](../OVERVIEW.md) section 19). F2M owns no trucks or stock.
 
+## Speech recognition, measured
+
+On WaxalNLP's test recordings (greedy decoding, 95% bootstrap intervals; [results](../research/speech-recognition-evaluation.md)):
+
+| Language | Held out? | Word error rate | Character error rate |
+|---|---|---|---|
+| Dagbani | yes (model trained on the train split only) | 33.9% (31.7–36.2) | 11.0% (10.0–12.2) |
+| Akan (Twi) | not confirmed | 33.9% (32.0–35.9) | 11.1% (10.1–12.2) |
+| Ewe | not confirmed | 32.4% (30.2–34.6) | 9.8% (8.6–11.1) |
+
+For Akan and Ewe the training split was not recorded, so those clips may have been seen in training. These are picture descriptions, not farm calls, and not phone-quality audio. Hausa and Kusaal have no WaxalNLP speech.
+
 ## Not yet measured
 
 - **Any AI part.** Grading accuracy: no labelled Ghanaian photo set yet; two spot checks in [D-059](../DECISIONS.md) are not a measurement. The request reader.
-- **Speech.** Nothing measured yet. A check on the WaxalNLP test split is ready to run, not yet run: Dagbani is held out (its model was trained on the train split only); for Akan and Ewe the training split was not recorded, so those scores may include clips the models have seen. Picture descriptions are not farm calls.
+- **Speech on real farm calls.** Whether crop, quantity and unit are heard right on phone audio needs our own recordings, made with consent (50 sentences per language from 10+ speakers). Hausa and Kusaal speech.
 - Matching weights and thresholds. The five machine-drafted translations. Any real user outcome.
 - **Licence.** The Space is labelled CC BY-NC 4.0, and its translation and Hausa speech models are non-commercial. They must be replaced before F2M charges a fee.
 

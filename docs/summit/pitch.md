@@ -108,7 +108,7 @@ Footer: "Why now: at the launch of Ghana's National AI Strategy (April 2026), th
 |---|---|---|
 | Grades a photo (AI) | A vision model scores up to 3 photos against a crop checklist and gives reasons | Every grade names its model. No model: the button says "stand-in grader" and the grade shows amber, "not read from the photo". Farmer can dispute once, or ask for an inspector |
 | Reads a buyer's request (AI) | Rules first, AI fills gaps | Each part says "F2M rules" or "AI suggestion"; the buyer posts |
-| Speaks your language (AI) | Twi, Ewe, Dagbani, Hausa, Kusaal through our open-model speech Space | Read back; live only on the farmer's 1; keypad after two misses. Not yet measured |
+| Speaks your language (AI) | Twi, Ewe, Dagbani, Hausa, Kusaal through our open-model speech Space | Read back; live only on the farmer's 1; keypad after two misses. Measured on WaxalNLP: Dagbani 34% word errors (held out) |
 | Price guide (F2M rules) | A range worked out from recorded prices, tested on WFP Ghana prices | Labelled an estimate; no forecast unless one passes a skill test |
 
 Small type: "The price guide, matching, alerts and advice are fixed rules, not AI."
@@ -259,7 +259,7 @@ Sources (small type): [docs/OVERVIEW.md](../OVERVIEW.md) section 19; [research n
 None. Nobody outside the project has used F2M. The demo runs on made-up people: 40 farmers, 6 buyers and 8 drivers in the full demo world, and a smaller set after a reset ([docs/plans/summit.md](../plans/summit.md)). The public `/impact` page shows that world's numbers under "Simulated data". Our next step is the pilot, and success there means settled sales, not sign-ups.
 
 **2. How accurate is the AI?**
-Not measured yet. What we did measure is the price guide, which is rules, not AI: no forecast beat "same as last month" on WFP's Ghana prices, so we show none, and our range held next month's price in 77% of national months and 47% of market months. Next is speech: a check on Google's WaxalNLP test recordings is ready to run. Dagbani there is a clean test; for Akan and Ewe we cannot rule out that the models heard those clips in training, and we will say so. Grading needs a labelled Ghanaian photo set, which we do not have yet.
+Speech is measured; grading is not. On Google's WaxalNLP test recordings the Dagbani model, which never heard them, gets about one word in three wrong and one letter in nine: 33.9% word error rate, 11.0% character error rate. Akan and Ewe score 33.9% and 32.4%, but their training split was not recorded, so we do not claim those as clean tests. The price guide is rules, not AI: no forecast beat "same as last month" on WFP's Ghana prices, so we show none, and our range held next month's price in 77% of national months and 47% of market months. Next is farm calls on real phones, recorded with consent. Grading needs a labelled Ghanaian photo set, which we do not have yet.
 
 **3. How will you make money?**
 A buyer-paid fee of about 3 to 5% on top of the agreed price, and a small margin on transport jobs. Today the fee is zero. We have not tested any fee with a buyer ([research notes](../research/summit-business-and-pitch.md) section 4).

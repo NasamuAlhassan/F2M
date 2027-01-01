@@ -9,10 +9,11 @@ Anyone can repeat it: same code, same dataset commit, same seed, same clips.
 |---|---|---|---|---|---|---|---|
 | Dagbani | tekyerema-asr-dag (`51258184`) | **yes** | 200 of 1,838 | 174 | 1.09 h | **33.9%** (31.7–36.2) | **11.0%** (10.0–12.2) |
 | Akan (Twi) | tekyerema-asr-ctc-twi-v2 (`520f26da`) | not confirmed | 200 of 1,522 | 33 | 1.12 h | 33.9% (32.0–35.9) | 11.1% (10.1–12.2) |
-| Ewe | tekyerema-asr-ctc-ewe-v3 | not confirmed | running | | | | |
+| Ewe | tekyerema-asr-ctc-ewe-v3 (`e2b706a8`) | not confirmed | 200 of 1,891 | 122 | 1.06 h | 32.4% (30.2–34.6) | 9.8% (8.6–11.1) |
 
 Clean-up A (upper case, punctuation removed). Clean-up B (lower case, apostrophes kept) moves
-each figure by under one point: Dagbani 34.7% / 11.2%, Akan 34.2% / 11.2%.
+each figure by under one point: Dagbani 34.7% / 11.2%, Akan 34.2% / 11.2%, Ewe unchanged at
+32.4% / 9.8%. No clip came back empty.
 
 **In plain words:** on speech from Ghanaian speakers it has never heard, the Dagbani model gets
 about one word in three wrong (a word missed, added or changed), and about one letter in nine.
@@ -29,14 +30,14 @@ about one word in three wrong (a word missed, added or changed), and about one l
   interval over clips (1,000 resamples).
 - **Runs:** Dagbani and Akan in run 1 (Kaggle, CPU, torch 2.11, transformers 4.57.6). Ewe failed
   there because one of its test files has an extra pandas index column that the `datasets` loader
-  refused. The notebook now reads the files directly, and Ewe is running in run 2 with that change
-  only. Clip selection and decoding are deterministic, so the loader change does not alter which
+  refused. The notebook now reads the files directly, and Ewe ran in run 2 (58 minutes, CPU) with
+  that change only. Clip selection and decoding are deterministic, so the loader change does not alter which
   clips are scored or what the model hears.
 
 ## Compared with
 
-- The Dagbani model's own card: 35.8% WER / 12.2% CER on 150 WaxalNLP test clips. Our 200-clip
-  result agrees within its interval.
+- The models' own cards: Dagbani 35.8% WER / 12.2% CER on 150 WaxalNLP test clips; Ewe 34.4% WER
+  on WaxalNLP. Our 200-clip results are close to both (Dagbani 33.9%, Ewe 32.4%).
 - Other published Ghanaian results are on other test sets, so they are only a rough guide:
   KASA-42 reports Dagbani 24.5%, Asante Twi 29.5%, Ewe 33.1% WER; Akan and Ewe models trained on
   50–100 hours report about 28–30% and 32% (arXiv 2512.10968). Clean-up rules alone can move

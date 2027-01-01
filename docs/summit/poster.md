@@ -60,7 +60,7 @@ Four tiles in a row. Three carry the AI mark from the landing page; the fourth, 
 |---|---|---|---|
 | **Grades a photo** | The maize photo with a camera badge (credit below) | A vision model scores it and gives reasons. | Names its model. No model: amber "not read from the photo". |
 | **Reads a request** | "2 tonnes of maize near Tamale by Friday" turning into chips | Rules first. AI fills gaps. | Each chip says "F2M rules" or "AI suggestion". The buyer posts. |
-| **Speaks your language** | Chips: Twi · Ewe · Dagbani · Hausa · Kusaal | Hears and speaks, through our open-model Space. | Read back. Live only when the farmer presses 1. Not yet measured. |
+| **Speaks your language** | Chips: Twi · Ewe · Dagbani · Hausa · Kusaal | Hears and speaks, through our open-model Space. | Read back. Live only when the farmer presses 1. Dagbani: 34% word errors on unseen Ghanaian speech. |
 | **Price guide** (F2M rules) | A line with a shaded range, tagged "Estimate" | A range from recorded prices, tested on WFP's Ghana prices. | No forecast unless one beats "same as last month". |
 
 Strip under the tiles, 24 pt: "Prices, matching, alerts and advice are fixed rules, not AI."
@@ -114,7 +114,7 @@ Print the codes from the same addresses the site's `/demo` page uses (`apps/web/
 
 One printed line under the codes (24 pt, no QR): **Look around as a buyer, farmer or driver** at farm-2-market.vercel.app · **Simulated numbers** at farm-2-market.vercel.app/impact. The buttons show only while demo mode is on. [to confirm: demo mode on through the showcase]
 
-**Honesty line (28 pt, across the panel):** No real users yet. Payments, texts and calls are simulated. Photo grading and speech accuracy are not yet measured.
+**Honesty line (28 pt, across the panel):** No real users yet. Payments, texts and calls are simulated. Photo grading is not yet measured; speech is measured on recordings, not yet on farm calls.
 
 **Credits (18 pt):**
 
