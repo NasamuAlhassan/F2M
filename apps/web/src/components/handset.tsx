@@ -82,7 +82,7 @@ interface HandsetProps {
 
 export function Handset({
   statusRight,
-  network = 'MTN GH',
+  network = 'Demo SIM',
   children,
   ringing = false,
   powered = true,
