@@ -543,7 +543,7 @@ describe('what the buyer is told', () => {
     const told = await db
       .select()
       .from(buyerNotifications)
-      .where(and(eq(buyerNotifications.contractId, contractId), inArray(buyerNotifications.templateKey, ['notif.rejected', 'notif.rejectedAdvanceKept'])));
+      .where(and(eq(buyerNotifications.contractId, contractId), inArray(buyerNotifications.templateKey, ['notif.rejected', 'notif.rejectedAdvanceKept', 'notif.rejectedStandin', 'notif.rejectedAdvanceKeptStandin'])));
     expect(told).toHaveLength(1);
     expect(told[0]!.message).not.toContain('in full');
     expect(told[0]!.message).toContain(formatGhs(ADVANCE));

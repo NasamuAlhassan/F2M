@@ -18,6 +18,7 @@ import {
   getLot,
   listContractsForLot,
   finishedGradings,
+  graderOf,
   listLotsByFarmer,
   t,
   withdrawLot,
@@ -138,7 +139,10 @@ export const lotDetail: UssdScreen = {
       });
       const grading = (await finishedGradings(contract.id))[0];
       const reasons = grading?.reasons ? (JSON.parse(grading.reasons) as Array<{ observation: string }>) : [];
-      if (reasons[0]) extra = { at: lines.length, line: { key: 'ussd.grade.reason', params: { observation: clip(reasons[0].observation, REASON_CHARS) } } };
+      // A stand-in's "reason" is rubric text, not something seen in the photo: the screen says it is a
+      // stand-in grade instead, as her text and her grade call do.
+      if (grading && graderOf(grading)?.kind === 'standin') extra = { at: lines.length, line: { key: 'ussd.grade.standin' } };
+      else if (reasons[0]) extra = { at: lines.length, line: { key: 'ussd.grade.reason', params: { observation: clip(reasons[0].observation, REASON_CHARS) } } };
       lines.push({ key: 'ussd.grade.agree' });
       if (grading?.provider !== 'inspector') lines.push({ key: 'ussd.grade.dispute' });
     } else if (contract?.state === 'DELIVERED') {
