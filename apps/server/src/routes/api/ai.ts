@@ -1,4 +1,4 @@
-import { adviseOffer, aiAssistEnabled, checkListingPhoto, DomainError, getLot, getOffer, understandRequest } from '@ftm/core';
+import { adviseOffer, aiAssistEnabled, checkListingPhoto, DomainError, getLot, getOffer, readRequest, understandRequest } from '@ftm/core';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -15,6 +15,14 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
     if (!aiAssistEnabled()) throw new DomainError('The writing assistant is not switched on', 'AI_OFF', 503);
     const { text } = z.object({ text: z.string().trim().min(3).max(600) }).parse(req.body);
     return { fields: await understandRequest(text) };
+  });
+
+  // The request box: rules first (instant, no model), then — only when `ai` is not false and a model
+  // is switched on — the model for the parts the rules left empty. Never 503: with the model off the
+  // rules answer alone. Each part says which reader filled it. Nothing is posted here.
+  app.post('/ai/read-request', { preHandler: [app.authBuyer] }, async (req) => {
+    const { text, ai } = z.object({ text: z.string().trim().min(1).max(600), ai: z.boolean().optional() }).parse(req.body);
+    return readRequest(text, { ai });
   });
 
   // Whether to accept or counter, from the price data alone — works with the assist off.
