@@ -12,7 +12,7 @@ A1 portrait, 594 × 841 mm. Light background in the site's Harvest Journal look.
 ├──────────────────────────────────────────────┤
 │ 3  HOW IT WORKS: three pictures      (140 mm)│
 ├──────────────────────────────────────────────┤
-│ 4  THE AI: four tiles                (150 mm)│
+│ 4  AI AND RULES: four tiles          (150 mm)│
 ├────────────────────────────┬─────────────────┤
 │ 5  THE PRICE TEST          │ 6  IMPACT AND   │
 │    chart and three facts   │    BUSINESS     │
@@ -39,8 +39,8 @@ Three big numbers side by side. One short line under each.
 | Big number | Line under it | Source (18 pt) |
 |---|---|---|
 | **37.1%** | of Ghana's workers are in agriculture | [GSS via BusinessGhana, 2026](https://www.businessghana.com/site/news/business/360580/Agriculture-remains-Ghana-s-largest-employer-despite-lower-GDP-share) |
-| **37.5%** | of tomatoes lost after harvest (yam 31.4%) | [IFPRI, 2018](https://cgspace.cgiar.org/server/api/core/bitstreams/72abb4ee-5b89-40c8-bb6f-99565ddb3068/content), older underlying data |
-| **57.3%** | of adults in Savannah own no smartphone | [2021 census, GSS via MyJoy](https://www.myjoyonline.com/almost-5-million-persons-above-15-years-do-not-own-smartphone-in-ghana/) |
+| **37.5%** | of tomatoes lost after harvest (yam 31.4%), one estimate | [IFPRI, 2018](https://cgspace.cgiar.org/server/api/core/bitstreams/72abb4ee-5b89-40c8-bb6f-99565ddb3068/content), older underlying data; other estimates are lower |
+| **57.3%** | of people 15+ in Savannah own no smartphone | [GSS via MyJoy, 2023](https://www.myjoyonline.com/almost-5-million-persons-above-15-years-do-not-own-smartphone-in-ghana/) |
 
 ## Panel 3 · How it works
 
@@ -52,18 +52,18 @@ Three drawings in a row, joined by arrows. Reuse the "One sale, three steps" dra
 | Text message: "New offer for your maize" | **Agree.** The buyer's money is held first. |
 | Phone with "Paid" | **Get paid.** 30% at grading, the rest on receipt. |
 
-## Panel 4 · The AI
+## Panel 4 · The AI, and what is rules
 
-Four tiles in a row, the same as the landing page's "What the AI does". Each tile: a drawing, a two-word head, one line, and its guard in smaller type.
+Four tiles in a row. Three carry the AI mark from the landing page; the fourth, the price guide, is marked **F2M rules** (it is not AI). Each tile: a drawing, a two-word head, one line, and its guard in smaller type.
 
 | Tile | Drawing | One line | Guard |
 |---|---|---|---|
 | **Grades a photo** | The maize photo with a camera badge (credit below) | A vision model scores it and gives reasons. | Names its model. No model: amber "not read from the photo". |
 | **Reads a request** | "2 tonnes of maize near Tamale by Friday" turning into chips | Rules first. AI fills gaps. | Each chip says "F2M rules" or "AI suggestion". The buyer posts. |
-| **Speaks your language** | Chips: Twi · Ewe · Dagbani · Hausa · Kusaal | Hears and speaks, through our open-model Space. | Read back. Live only when the farmer presses 1. |
-| **Checks prices** | A line with a shaded range, tagged "Estimate" | Tested on WFP's Ghana prices. | No forecast unless it beats "same as last month". |
+| **Speaks your language** | Chips: Twi · Ewe · Dagbani · Hausa · Kusaal | Hears and speaks, through our open-model Space. | Read back. Live only when the farmer presses 1. Not yet measured. |
+| **Price guide** (F2M rules) | A line with a shaded range, tagged "Estimate" | A range from recorded prices, tested on WFP's Ghana prices. | No forecast unless one beats "same as last month". |
 
-Strip under the tiles, 24 pt: "Matching, alerts and advice are fixed rules, not AI."
+Strip under the tiles, 24 pt: "Prices, matching, alerts and advice are fixed rules, not AI."
 
 ## Panel 5 · The price test
 
@@ -84,8 +84,8 @@ Heading: **Can any forecast beat "same as last month"?**
 **Three facts beside the chart:**
 
 - **0 of 18** pre-registered tests passed
-- F2M's range held next month's price in **77%** of national months and **47%** of market months
-- Rules committed before scoring · one command reproduces it
+- F2M's range held next month's price in **77%** of national months and **47%** of market months (a range from recorded prices, not a forecast)
+- Rules committed before scoring · one command reproduces it on the public WFP file
 
 **Dataset line (24 pt):** WFP "Ghana - Food Prices" · HDX · CC BY-IGO · from MoFA via WFP/FAO · 39,038 rows · 2006-01 to 2023-07
 
@@ -111,6 +111,8 @@ Sources (18 pt): [docs/OVERVIEW.md](../OVERVIEW.md) section 19; [research notes]
 | Big, right | https://github.com/NasamuAlhassan/F2M | **Read the code** · github.com/NasamuAlhassan/F2M |
 
 Print the codes from the same addresses the site's `/demo` page uses (`apps/web/src/lib/booth.ts`). Scan both with two different phones before printing.
+
+One printed line under the codes (24 pt, no QR): **Look around as a buyer, farmer or driver** at farm-2-market.vercel.app · **Simulated numbers** at farm-2-market.vercel.app/impact. The buttons show only while demo mode is on. [to confirm: demo mode on through the showcase]
 
 **Honesty line (28 pt, across the panel):** No real users yet. Payments, texts and calls are simulated. Photo grading and speech accuracy are not yet measured.
 
