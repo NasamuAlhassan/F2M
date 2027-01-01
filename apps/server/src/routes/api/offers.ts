@@ -22,6 +22,7 @@ import {
   resolvePoint,
   schema,
   t,
+  whyForOffer,
   withdrawOffer,
   type GradeBand,
   type Offer,
@@ -82,6 +83,11 @@ function moveRoutes(app: FastifyInstance, prefix: string, party: Party, guard: t
   app.get(`${prefix}/offers/:id`, { preHandler: [guard] }, async (req) => {
     const { id } = req.params as { id: string };
     return { offer: await offerView(await ownedOffer(req, party, id)) };
+  });
+  // Why the engine matched this thread's lot to the request: F2M's matching rules, not a model. Null for a direct bid.
+  app.get(`${prefix}/offers/:id/why`, { preHandler: [guard] }, async (req) => {
+    const { id } = req.params as { id: string };
+    return { why: await whyForOffer((await ownedOffer(req, party, id)).id) };
   });
   app.post(`${prefix}/offers/:id/counter`, { preHandler: [guard] }, async (req) => {
     const { id } = req.params as { id: string };

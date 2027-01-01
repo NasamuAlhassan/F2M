@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { api, ghs, intlLocale, shortDate, type PriceTerms, type Registries } from '../api';
 import { useT } from '../lib/i18n';
 import { useOptionalAccount } from '../lib/session';
-import { AiRequestBox, type RequestFields } from './AiRequestBox';
+import { AiRequestBox, REQUEST_PARTS, type PartSource, type RequestChip, type RequestFields, type RequestPart, type RequestRead } from './AiRequestBox';
 import { QuantityField, Switch } from './list';
 import { PriceHint, usePriceCheck } from './PriceHint';
 import { FeeNote } from './FeeNote';
@@ -48,6 +48,13 @@ export interface DemandPrefill {
 }
 
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** What the request box read, kept while the buyer checks it: who read each part, and the town behind the region. */
+interface ReadState {
+  sources: Partial<Record<RequestPart, PartSource>>;
+  missing: RequestPart[];
+  town?: { name: string; regionCode: string };
+}
 
 type DemandField = 'qty' | 'min' | 'price' | 'termA' | 'termB' | 'termC' | 'start' | 'end';
 
@@ -129,6 +136,24 @@ export function NewDemandForm({
   const [reviewing, setReviewing] = useState(false);
   // A ref as well as isPending: two taps inside one frame both see isPending=false.
   const sending = useRef(false);
+  // The request box: what it read, and which parts the buyer has changed since. Refs too,
+  // because the model's answer lands after the render that asked for it.
+  const [read, setRead] = useState<ReadState | null>(null);
+  const readRef = useRef<ReadState | null>(null);
+  const [edited, setEdited] = useState<ReadonlySet<RequestPart>>(() => new Set());
+  const editedRef = useRef<ReadonlySet<RequestPart>>(edited);
+  // The crop and unit as they are now, for an answer that lands after the render that asked for it.
+  const latest = useRef({ commodityCode, unitCode });
+  useEffect(() => {
+    latest.current = { commodityCode, unitCode };
+  }, [commodityCode, unitCode]);
+  /** The buyer changed this part by hand: its chip loses the rules/AI mark, and a late AI answer leaves it alone. */
+  const touch = (part: RequestPart) => {
+    if (!readRef.current || editedRef.current.has(part)) return;
+    const next = new Set(editedRef.current).add(part);
+    editedRef.current = next;
+    setEdited(next);
+  };
 
   const units = commodity?.units ?? [];
   const activeUnit = units.find((u) => u.code === unitCode) ?? units[0];
@@ -310,29 +335,132 @@ export function NewDemandForm({
     });
   }
 
-  /** Take what the assist read from the buyer's words into the form. The buyer still reviews and posts it. */
-  function applyFields(f: RequestFields) {
-    const crop = f.commodityCode ? registries.commodities.find((c) => c.code === f.commodityCode) : commodity;
-    if (f.commodityCode && crop) {
+  /**
+   * Take what the request box read into the form, only for the parts named. The buyer still
+   * reviews every field and posts it themselves.
+   */
+  function applyFields(f: RequestFields, parts: ReadonlySet<RequestPart>) {
+    const cur = latest.current;
+    const cropCode = parts.has('crop') && f.commodityCode ? f.commodityCode : cur.commodityCode;
+    const crop = registries.commodities.find((c) => c.code === cropCode) ?? registries.commodities.find((c) => c.code === cur.commodityCode);
+    if (parts.has('crop') && crop) {
       setCommodityCode(crop.code);
-      setUnitCode(f.unitCode ?? '');
+      if (!parts.has('quantity')) setUnitCode('');
     }
     const cropUnits = crop?.units ?? [];
-    if (f.unitQty !== undefined) setUnitQty(String(f.unitQty));
-    else if (f.quantityKg !== undefined && cropUnits.length > 0) {
-      // A weight becomes a count of the crop's usual unit (its biggest formal one), rounded — shown for the buyer to adjust.
-      const unit = [...cropUnits].filter((u) => !u.isInformal).sort((a, b) => b.kgPerUnit - a.kgPerUnit)[0] ?? cropUnits[0]!;
-      setUnitCode(unit.code);
-      setUnitQty(String(Math.max(1, Math.round(f.quantityKg / unit.kgPerUnit))));
+    if (parts.has('quantity')) {
+      if (f.unitQty !== undefined) {
+        setUnitCode(f.unitCode && cropUnits.some((u) => u.code === f.unitCode) ? f.unitCode : parts.has('crop') ? '' : cur.unitCode);
+        setUnitQty(String(f.unitQty));
+      } else if (f.quantityKg !== undefined && cropUnits.length > 0) {
+        // A weight becomes a count of the crop's usual unit (its biggest formal one), rounded — shown for the buyer to adjust.
+        const unit = [...cropUnits].filter((u) => !u.isInformal).sort((a, b) => b.kgPerUnit - a.kgPerUnit)[0] ?? cropUnits[0]!;
+        setUnitCode(unit.code);
+        setUnitQty(String(Math.max(1, Math.round(f.quantityKg / unit.kgPerUnit))));
+      }
     }
-    if (f.pricePerKgGhs !== undefined) setBasePrice(String(f.pricePerKgGhs));
-    if (f.minBand) setMinBand(f.minBand);
-    if (f.regionCode) {
+    if (parts.has('price') && f.pricePerKgGhs !== undefined) setBasePrice(String(f.pricePerKgGhs));
+    if (parts.has('grade') && f.minBand) setMinBand(f.minBand);
+    if (parts.has('place') && f.regionCode) {
       regionTouched.current = true;
       setRegionCode(f.regionCode);
     }
-    if (f.windowDays !== undefined) setWindowEnd(new Date(Date.now() + f.windowDays * 86400000).toISOString().slice(0, 10));
+    if (parts.has('date')) {
+      const todayIso = isoDay(Date.now());
+      const end = f.deliverBy ?? (f.windowDays !== undefined ? isoDay(Date.now() + f.windowDays * DAY) : undefined);
+      if (end && end >= todayIso) {
+        setWindowEnd(end);
+        // The window ends on the day asked for and is no longer than the crop allows; the clamp above does the rest.
+        const span = ((crop?.clock.maxWindowDays ?? 2) - 1) * DAY;
+        const start = isoDay(Math.max(Date.parse(todayIso), Date.parse(end) - span));
+        setWindowStart((was) => (was > end || Date.parse(end) - Date.parse(was) > span ? start : was));
+      }
+    }
     setErrors({});
+  }
+
+  /** The request box answered: rules first (everything they read), then perhaps the model (only what is still empty and untouched). */
+  function takeRead(r: RequestRead, phase: 'rules' | 'ai') {
+    if (phase === 'rules') {
+      editedRef.current = new Set();
+      setEdited(editedRef.current);
+      applyFields(r.fields, new Set(Object.keys(r.sources) as RequestPart[]));
+      const next: ReadState = {
+        sources: { ...r.sources },
+        missing: r.missing,
+        town: r.fields.town && r.fields.regionCode ? { name: r.fields.town, regionCode: r.fields.regionCode } : undefined,
+      };
+      readRef.current = next;
+      setRead(next);
+      return;
+    }
+    const prev = readRef.current;
+    if (!prev) return;
+    const fresh = (Object.entries(r.sources) as Array<[RequestPart, PartSource]>)
+      .filter(([part, source]) => source === 'ai' && !prev.sources[part] && !editedRef.current.has(part))
+      .map(([part]) => part);
+    if (fresh.length === 0) return;
+    const parts = new Set(fresh);
+    // A crop the model named changes what a unit weighs: fit the rules' quantity to it again.
+    if (parts.has('crop') && prev.sources.quantity && !editedRef.current.has('quantity')) parts.add('quantity');
+    applyFields(r.fields, parts);
+    const sources = { ...prev.sources };
+    for (const part of fresh) sources[part] = 'ai';
+    const next: ReadState = { ...prev, sources, missing: prev.missing.filter((p) => !fresh.includes(p)) };
+    readRef.current = next;
+    setRead(next);
+  }
+
+  /** "Fri 8 Jan": the delivery day as the chip shows it. */
+  const dayLabel = (iso: string) =>
+    new Date(`${iso}T12:00:00Z`)
+      .toLocaleDateString(intlLocale(code), { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Africa/Accra' })
+      .replace(',', '');
+
+  /** The chips show the form as it is now, so they always match what will be posted. */
+  function chipLabel(part: RequestPart): string | null {
+    switch (part) {
+      case 'quantity':
+        return Number.isFinite(kg) && kg > 0 ? t('web.ai.chipKg', '{kg} kg', { kg: kg.toLocaleString(intlLocale(code)) }) : null;
+      case 'crop':
+        return commodity?.name ?? null;
+      case 'place': {
+        const town = read?.town && read.town.regionCode === regionCode && !edited.has('place') ? read.town.name : null;
+        return town ? t('web.ai.chipPlace', '{region} ({town})', { region: regionName, town }) : regionName;
+      }
+      case 'date':
+        return windowEnd ? dayLabel(windowEnd) : null;
+      case 'price':
+        return basePesewas !== null ? t('web.ai.chipPrice', '{price}/kg', { price: ghs(basePesewas, code) }) : null;
+      case 'grade':
+        return t('web.ai.chipGrade', 'Grade {band}', { band: minBand });
+    }
+  }
+
+  const chips: RequestChip[] | null = read
+    ? REQUEST_PARTS.filter((p) => read.sources[p] || read.missing.includes(p)).map((p) => {
+        const filled = Boolean(read.sources[p]) || edited.has(p);
+        return {
+          part: p,
+          label: filled ? chipLabel(p) : null,
+          source: edited.has(p) ? null : (read.sources[p] ?? null),
+          crop: p === 'crop' ? commodityCode : undefined,
+        };
+      })
+    : null;
+
+  /** A tapped chip takes the buyer to the field it filled. */
+  function focusPart(part: RequestPart) {
+    const target =
+      part === 'grade'
+        ? document.querySelector<HTMLElement>(`input[name="${CSS.escape(`${uid}-minBand`)}"]:checked`)
+        : document.getElementById(
+            { quantity: ids.qty, crop: ids.crop, place: ids.region, date: ids.end, price: ids.price }[part],
+          );
+    if (!target) return;
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
+    target.focus({ preventScroll: true });
   }
 
   // Static keys, so i18n:extract finds every one.
@@ -353,7 +481,7 @@ export function NewDemandForm({
   const body = (
     <>
       <form id={formId} noValidate onSubmit={submit} aria-busy={create.isPending || undefined} className="flex flex-col gap-6">
-        <AiRequestBox onFields={applyFields} />
+        <AiRequestBox onRead={takeRead} chips={chips} onChip={focusPart} />
 
         <div className="grid gap-5 sm:grid-cols-2">
           <FormField id={ids.crop} label={t('web.demandForm.cropLabel', 'Crop')}>
@@ -363,6 +491,7 @@ export function NewDemandForm({
               className={fieldCls}
               value={commodityCode}
               onChange={(e) => {
+                touch('crop');
                 setCommodityCode(e.target.value);
                 setUnitCode('');
               }}
@@ -382,7 +511,10 @@ export function NewDemandForm({
               name="unit"
               className={fieldCls}
               value={activeUnit?.code ?? ''}
-              onChange={(e) => setUnitCode(e.target.value)}
+              onChange={(e) => {
+                touch('quantity');
+                setUnitCode(e.target.value);
+              }}
             >
               {units.map((u) => (
                 <option key={u.code} value={u.code}>
@@ -404,6 +536,7 @@ export function NewDemandForm({
             hint={Number.isFinite(kg) && kg > 0 ? t('web.demandForm.kgTotal', '= {kg} kg in total', { kg: kg.toLocaleString(intlLocale(code)) }) : undefined}
             onChange={(raw) => {
               const v = raw.replace(/\s+/g, '');
+              touch('quantity');
               setUnitQty(v);
               clearFixed({ ...values, unitQty: v });
             }}
@@ -455,7 +588,10 @@ export function NewDemandForm({
                   name={`${uid}-minBand`}
                   value={g}
                   checked={minBand === g}
-                  onChange={() => setMinBand(g)}
+                  onChange={() => {
+                    touch('grade');
+                    setMinBand(g);
+                  }}
                   icon={<GradeBadge grade={g} />}
                   title={minText[g].title}
                   detail={minText[g].detail}
@@ -487,6 +623,7 @@ export function NewDemandForm({
                 value={basePrice}
                 onChange={(e) => {
                   const v = e.target.value.replace(/\s+/g, '');
+                  touch('price');
                   setBasePrice(v);
                   clearFixed({ ...values, basePrice: v });
                 }}
@@ -512,6 +649,7 @@ export function NewDemandForm({
               value={regionCode}
               onChange={(e) => {
                 regionTouched.current = true;
+                touch('place');
                 setRegionCode(e.target.value);
               }}
             >
@@ -533,6 +671,7 @@ export function NewDemandForm({
               max={lastStartDay}
               value={windowStart}
               onChange={(e) => {
+                touch('date');
                 setWindowStart(e.target.value);
                 clearFixed({ ...values, windowStart: e.target.value });
               }}
@@ -561,6 +700,7 @@ export function NewDemandForm({
               max={lastAllowedDay}
               value={windowEnd}
               onChange={(e) => {
+                touch('date');
                 setWindowEnd(e.target.value);
                 clearFixed({ ...values, windowEnd: e.target.value });
               }}

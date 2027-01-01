@@ -97,7 +97,9 @@ export function scanNumbers(tokens: string[]): NumberMention[] {
     }
     let value: number | null = null;
     let end = i;
-    if (/^\d+$/.test(tokens[i]!)) {
+    // A decimal ("4.50") only reaches here from a reader that keeps the point (the typed
+    // request box); words() splits at it, so spoken sentences never carry one.
+    if (/^\d+(?:\.\d+)?$/.test(tokens[i]!)) {
       value = Number(tokens[i]);
     } else if (NUMBER_WORDS[tokens[i]!] !== undefined) {
       // Compose the whole run — "twenty five" is 25, "two hundred" is 200 and

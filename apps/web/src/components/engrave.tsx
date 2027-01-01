@@ -404,6 +404,46 @@ const GLYPH_PATHS: Record<string, ReactNode> = {
       <rect x="13.8" y="5.5" width="3.2" height="13" rx="1.2" />
     </>
   ),
+  // Read by a language model: a four-point star with a small one beside it. Only ever beside AI output.
+  sparkle: (
+    <>
+      <path d="M11 3.5 12.9 9l5.6 2-5.6 2L11 18.5 9.1 13l-5.6-2 5.6-2Z" />
+      <path d="M18.5 15.5v5M16 18h5" />
+    </>
+  ),
+  // Read by F2M's fixed rules: a ruler.
+  ruler: (
+    <>
+      <rect x="2.5" y="8" width="19" height="8" rx="1.5" />
+      <path d="M6.5 8v3M10.5 8v4M14.5 8v3M18.5 8v4" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M12 20.5s-6-5.4-6-10.2a6 6 0 0 1 12 0c0 4.8-6 10.2-6 10.2Z" />
+      <circle cx="12" cy="10.3" r="2.2" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="4" y="5.5" width="16" height="14.5" rx="1.5" />
+      <path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M3.5 12V4.5a1 1 0 0 1 1-1H12l8.3 8.3a1 1 0 0 1 0 1.4l-7.6 7.6a1 1 0 0 1-1.4 0Z" />
+      <circle cx="8" cy="8" r="1.4" />
+    </>
+  ),
+  star: <path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.4L12 16l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6Z" />,
+  // A grade rosette: a medal on its ribbon.
+  grade: (
+    <>
+      <circle cx="12" cy="9" r="5" />
+      <path d="m9.2 13.2-1.7 7.3 4.5-2.4 4.5 2.4-1.7-7.3" />
+    </>
+  ),
 };
 
 /**
