@@ -6,6 +6,7 @@ import {
   getOffer,
   listOffersForBuyer,
   AVAILABLE_LOCALES,
+  assessLotForDemand,
   bestBand,
   config,
   contractPriceTerms,
@@ -22,6 +23,7 @@ import {
   listNotificationsForPhone,
   listVoiceCallsForPhone,
   listVehicleClasses,
+  matchWhy,
   transportQuoteFor,
   schema,
   scoreBreakdownSchema,
@@ -144,6 +146,10 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
       const terms = contractPriceTerms(c);
       // Exact or partial, the gaps, what is missing, and the one-line reason (added; the fields below are as before).
       const fit = fitForContractFrom(c, lot, demand);
+      // The five factors the engine scored, and the price gap, for the "F2M matching rules" card.
+      const why = breakdown
+        ? matchWhy(breakdown, lot && demand ? assessLotForDemand(lot, demand, { supplyKg: c.quantityKg, wantedKg: demand.quantityKg }) : null)
+        : null;
       return {
         contractId: c.id,
         state: c.state,
@@ -162,6 +168,7 @@ export async function engineRoutes(app: FastifyInstance): Promise<void> {
         gaps: fit?.gaps ?? [],
         missing: fit?.missing ?? [],
         explain: fit?.explain ?? null,
+        why,
       };
     });
 

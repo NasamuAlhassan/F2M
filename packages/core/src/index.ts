@@ -61,6 +61,7 @@ export * from './domain/contracts';
 export * from './domain/payments';
 export * from './domain/matching';
 export * from './domain/matchFit';
+export * from './domain/matchWhy';
 export * from './domain/geo';
 export * from './domain/ledger';
 export * from './domain/paymentFlow';
