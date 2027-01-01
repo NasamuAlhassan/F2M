@@ -142,7 +142,7 @@ This is the central flow. In the code a listing is a `lot`, a buyer's request is
 | 5 | (Optional) Buyer asks for a driver; the nearest suitable driver is offered the job | Buyer, driver | Order unchanged; a transport job runs beside it |
 | 6 | Pickup is confirmed | Farmer, buyer or driver | `PICKUP_CONFIRMED` |
 | 7 | Produce is graded from pickup photos (or by an inspector). A grade below the listed one does not change the price; only "reject" does, by refunding the buyer (an AI's reject first waits through the farmer's window). | Buyer triggers; a grader or inspector decides | `GRADED`. **Farmer is sent 30%.** |
-| 8 | Farmer may dispute the grade within 10 minutes; one re-grade, which is final | Farmer | `DISPUTED`, then back to `GRADED` |
+| 8 | Farmer may dispute the grade within 10 minutes. An independent inspector then grades it, and their grade is final (D-070) | Farmer, then an inspector | `DISPUTED`, then back to `GRADED` |
 | 9 | Goods are delivered | Driver or buyer | `DELIVERED` |
 | 10 | Buyer confirms receipt, or says nothing for 24 hours (then it confirms itself) | Buyer | `RECEIVED` |
 | 11 | The rest of the money goes to the farmer; the driver's fee is released; books close at zero | F2M | `SETTLED` |
@@ -160,7 +160,7 @@ This is the central flow. In the code a listing is a `lot`, a buyer's request is
 ### Why it is shaped this way
 
 - **Money is held before the produce moves** so the farmer knows the buyer can pay.
-- **30% at grading** so the farmer has cash before delivery finishes. An advance already sent is never pulled back. The cost of that rule: if a disputed re-grade then rejects the produce, or the goods never arrive, the buyer's refund is short by the 30% already sent, and nothing in the code or the documents says who covers it (section 18, weak point 14).
+- **30% at grading** so the farmer has cash before delivery finishes. An advance already sent is never pulled back. The cost of that rule: if the inspector then rejects the produce after a dispute, or the goods never arrive, the buyer's refund is short by the 30% already sent, and nothing in the code or the documents says who covers it (section 18, weak point 14).
 - **Receipt confirms itself after 24 hours** so a silent buyer cannot strand a farmer's money.
 - **Each step is one database transaction** that changes the state, moves the money and writes the record together, or does none of them.
 - **Every step is appended to the listing's record** (about 40 kinds of event). The record is never edited. The public QR page (`/t/<listing>`) shows the journey without names, phone numbers or amounts. It is called an "append-only record", never "blockchain".
@@ -314,7 +314,7 @@ Drivers in the hosted site are simulated; no real driver has used it.
 
 | Feature | How it works | Limits |
 | --- | --- | --- |
-| **Grades** | A, B, C or reject. The buyer uploads pickup photos and a grader reads them. One re-grade allowed. | The default grader is a stand-in that does not read the photo. A real vision model (Qwen on Groq) can be switched on; its accuracy has not been measured. |
+| **Grades** | A, B, C or reject. The buyer uploads pickup photos and a grader reads them. A dispute goes to an inspector, whose grade is final. | The default grader is a stand-in that does not read the photo. A real vision model (Qwen on Groq) can be switched on; its accuracy has not been measured. |
 | **Inspectors** | Either party can ask for an independent inspector. The report separates "judged by eye" from "measured" (scale, moisture meter). If asked before grading, the inspector's finding is the grade. | No real inspector has been appointed. |
 | **Claims** | See section 4. `not delivered` and `damaged` also hold the driver's fee for review. | |
 | **Help cases** | Anyone can report a problem in six categories and gets a reference such as `F2M-C-7KQ4M`. A case never moves money by itself. Overdue after 48 hours. Farmers can ask for a person to call them back. | There is nobody staffing this yet. |
@@ -726,7 +726,7 @@ Outside reviews of this document on 11 December all said the same thing: stop ad
 | 11 | A farmer confirming pickup alone can leave a buyer's money held with nothing to move it on. | Overnight server log | Owner's decision (section 20). |
 | 12 | The website has no automated tests of its pages. | `apps/web` | Bugs there are found by hand. |
 | 13 | Advice rule for "prices low at harvest" covers maize only, though the plan says maize and yam. | `advice/catalog` | Low. |
-| 14 | **Nobody is named to cover the 30% advance when a sale fails after grading.** The advance is never pulled back, and a refund is what was held less what the farmer was paid. On a re-grade to reject, or goods that never arrive, the buyer is 30% short. | `gradingFlow.ts`, `paymentFlow.ts` | High before real money. Needs a rule: F2M covers it, the advance waits, or the buyer accepts the risk in the terms. |
+| 14 | **Nobody is named to cover the 30% advance when a sale fails after grading.** The advance is never pulled back, and a refund is what was held less what the farmer was paid. On an inspector's reject after a dispute, or goods that never arrive, the buyer is 30% short. | `gradingFlow.ts`, `paymentFlow.ts` | High before real money. Needs a rule: F2M covers it, the advance waits, or the buyer accepts the risk in the terms. |
 | 15 | The farmer has 10 minutes to dispute a grade; the buyer has 24 hours to report a problem. | `DISPUTE_WINDOW_MINUTES`, `RECEIPT_WINDOW_HOURS` | Medium. Ten minutes is short for someone who learns the grade from a text or a call. |
 | 16 | A listing made up to 180 days ahead lapsed after 30 days unless edited. | `lots.ts` | Fixed on 11 December (the 30 days now run from the ready date), with tests. Not yet committed or deployed, so the live site still has the old rule. |
 | 17 | Price reporters and inspectors are unpaid, yet "today's price" depends on reporters. | Section 3 | Medium. Nothing says why they would keep reporting. |

@@ -71,8 +71,10 @@ the order's farmer, buyer or driver is refused.
 
 The inspector records a grade, what they saw, and only what they actually measured (weight,
 moisture). While the order has no final grade, that finding **is** the grade and cannot be disputed.
-Later it is evidence the claim reviewer sees. The AI grade waits when F2M has sent someone, or when
-the farmer asked for an inspector to settle a disputed grade, for `INSPECTION_DUE_HOURS` (24).
+Later it is evidence the claim reviewer sees. Before a grade, the AI grade waits when F2M has sent
+someone, for `INSPECTION_DUE_HOURS` (24). A disputed grade is never graded by the AI again: every
+dispute books an inspector, whose grade is final (D-070). A farmer who asks for an inspector inside
+their grade window is disputing the grade.
 
 The app charges nothing for an inspection and pays the inspector nothing: who pays, and how much,
 is yours to decide and settle outside it.
