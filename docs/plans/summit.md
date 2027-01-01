@@ -62,11 +62,12 @@ reproducible evaluation is stream F below.
 | H4 | Leftovers: voice prompts naming the placeholder code, stand-in reasons on USSD and the buyer's notice, practice label on USSD prices, price guide marked "F2M rules" not AI, guest rate limit behind Vercel, guest-driver cleanup, banner above modals | done |
 | H5 | Demo world in Ghanaian languages by region; the Commons photos on demo lots with credits; "Use a sample photo" for live grading in demo mode | done |
 | H6 | Stage rehearsal fixes: stand-in never rejects, guest buyer named, honest trail wording, practice label on the trail, stage phone starts muted, caption follows only the stage sale, varied guest listings, stage farmer in English, nearer stage buyer; an AI reject waits for the farmer's window (D-069, the owner's rule) | done |
+| H7 | Every farmer dispute goes to a human inspector, never an AI re-grade (D-070); presenter panel grades as a made-up inspector in demo mode; the muted stage phone holds calls silently with a "missed call" note | done |
 | I | Entry: abstract, A1 poster, pitch script and judge questions, stage rehearsal checklist (docs/summit/) | drafted and fact-checked; [to confirm] items are the owner's |
 | J | Second measured result: speech recognition on the WaxalNLP test split ([results](../research/speech-recognition-evaluation.md)) | Dagbani (held out) 33.9% WER / 11.0% CER; Akan 33.9% / 11.1% and Ewe 32.4% / 9.8% (both not confirmed held out) | done |
 | K | Drafted translations for the new English phrases (`npm run i18n:draft`, uses the language Space) | done 2027-01-01: about 240 phrases per language drafted, 17 left in English; behind the review gate |
 
-Full test suite after merging A–H (2027-01-01): 120 files, 1,652 tests, all passing; `npm run check` clean. After H2 and H3: 128 files, 1,711 tests, all passing. After H4 and H5: 135 files, 1,760 tests, all passing. After H6: 137 files, 1,781 tests, all passing.
+Full test suite after merging A–H (2027-01-01): 120 files, 1,652 tests, all passing; `npm run check` clean. After H2 and H3: 128 files, 1,711 tests, all passing. After H4 and H5: 135 files, 1,760 tests, all passing. After H6: 137 files, 1,781 tests, all passing. After H7: 137 files, 1,797 tests, all passing.
 
 ### Judges' likely attacks (from the entry drafts) and the answer we need
 
