@@ -142,6 +142,11 @@ export function NewDemandForm({
   const readRef = useRef<ReadState | null>(null);
   const [edited, setEdited] = useState<ReadonlySet<RequestPart>>(() => new Set());
   const editedRef = useRef<ReadonlySet<RequestPart>>(edited);
+  // The crop and unit as they are now, for an answer that lands after the render that asked for it.
+  const latest = useRef({ commodityCode, unitCode });
+  useEffect(() => {
+    latest.current = { commodityCode, unitCode };
+  }, [commodityCode, unitCode]);
   /** The buyer changed this part by hand: its chip loses the rules/AI mark, and a late AI answer leaves it alone. */
   const touch = (part: RequestPart) => {
     if (!readRef.current || editedRef.current.has(part)) return;
@@ -335,7 +340,9 @@ export function NewDemandForm({
    * reviews every field and posts it themselves.
    */
   function applyFields(f: RequestFields, parts: ReadonlySet<RequestPart>) {
-    const crop = parts.has('crop') && f.commodityCode ? (registries.commodities.find((c) => c.code === f.commodityCode) ?? commodity) : commodity;
+    const cur = latest.current;
+    const cropCode = parts.has('crop') && f.commodityCode ? f.commodityCode : cur.commodityCode;
+    const crop = registries.commodities.find((c) => c.code === cropCode) ?? registries.commodities.find((c) => c.code === cur.commodityCode);
     if (parts.has('crop') && crop) {
       setCommodityCode(crop.code);
       if (!parts.has('quantity')) setUnitCode('');
@@ -343,7 +350,7 @@ export function NewDemandForm({
     const cropUnits = crop?.units ?? [];
     if (parts.has('quantity')) {
       if (f.unitQty !== undefined) {
-        setUnitCode(f.unitCode && cropUnits.some((u) => u.code === f.unitCode) ? f.unitCode : parts.has('crop') ? '' : unitCode);
+        setUnitCode(f.unitCode && cropUnits.some((u) => u.code === f.unitCode) ? f.unitCode : parts.has('crop') ? '' : cur.unitCode);
         setUnitQty(String(f.unitQty));
       } else if (f.quantityKg !== undefined && cropUnits.length > 0) {
         // A weight becomes a count of the crop's usual unit (its biggest formal one), rounded — shown for the buyer to adjust.
@@ -366,7 +373,7 @@ export function NewDemandForm({
         // The window ends on the day asked for and is no longer than the crop allows; the clamp above does the rest.
         const span = ((crop?.clock.maxWindowDays ?? 2) - 1) * DAY;
         const start = isoDay(Math.max(Date.parse(todayIso), Date.parse(end) - span));
-        setWindowStart((cur) => (cur > end || Date.parse(end) - Date.parse(cur) > span ? start : cur));
+        setWindowStart((was) => (was > end || Date.parse(end) - Date.parse(was) > span ? start : was));
       }
     }
     setErrors({});
