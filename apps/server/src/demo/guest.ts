@@ -31,7 +31,7 @@ import {
   registerLot,
   schema,
 } from '@ftm/core';
-import { and, eq, inArray, like, lt, notInArray, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { and, eq, gte, inArray, like, lt, notInArray, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { DEMO_PHONE_PREFIX } from './world';
 
 export type GuestRole = 'buyer' | 'farmer' | 'driver';
@@ -311,7 +311,10 @@ export async function sweepGuests(now = Date.now()): Promise<number> {
  *   claims and ratings, whoever the other side was. Each journal goes whole, so the ledger stays
  *   balanced;
  * - what those orders took from the demo world is given back: the kilos on a demo farmer's
- *   listing and on a demo buyer's request, so the market a judge finds next is as full as before.
+ *   listing and on a demo buyer's request, so the market a judge finds next is as full as before;
+ * - an order between a demo farmer and a demo buyer that a guest driver took is not theirs, so it
+ *   is handed back rather than removed (handBack): unassigned, at the stage it was at when the
+ *   guest took it, with only what followed from the guest's taking it gone.
  * The database's own foreign keys refuse the whole transaction if anything still points at a row
  * going, so a table added later and missed here fails loudly instead of leaving half a guest.
  */
@@ -332,11 +335,25 @@ export async function removeGuests(who: { authUserIds?: string[]; farmers?: stri
     const L = await idsOf(tx.select({ id: S.lots.id }).from(S.lots).where(within(S.lots.farmerId, F)));
     const requests = await idsOf(tx.select({ id: S.demands.id }).from(S.demands).where(within(S.demands.buyerId, B)));
     const Org = await idsOf(tx.select({ id: S.organisations.id }).from(S.organisations).where(within(S.organisations.representativeFarmerId, F)));
-    const drivenContracts = (await tx.select({ id: S.deliveryJobs.contractId }).from(S.deliveryJobs).where(within(S.deliveryJobs.driverId, D))).map((r) => r.id);
-    const contracts = await tx
+    const drivenJobs = await tx.select().from(S.deliveryJobs).where(within(S.deliveryJobs.driverId, D));
+    const touched = await tx
       .select()
       .from(S.contracts)
-      .where(anyOf(within(S.contracts.farmerId, F), within(S.contracts.buyerId, B), within(S.contracts.lotId, L), within(S.contracts.demandId, requests), within(S.contracts.id, drivenContracts)));
+      .where(
+        anyOf(
+          within(S.contracts.farmerId, F),
+          within(S.contracts.buyerId, B),
+          within(S.contracts.lotId, L),
+          within(S.contracts.demandId, requests),
+          within(S.contracts.id, drivenJobs.map((j) => j.contractId)),
+        ),
+      );
+    // A guest's own order goes. One the demo world made, which a guest only drove, is handed back.
+    const guestsOwn = (c: (typeof touched)[number]) => F.includes(c.farmerId) || B.includes(c.buyerId) || L.includes(c.lotId) || requests.includes(c.demandId);
+    const contracts = touched.filter(guestsOwn);
+    const handedBack = touched
+      .filter((c) => !guestsOwn(c))
+      .flatMap((contract) => drivenJobs.filter((j) => j.contractId === contract.id).map((job) => ({ contract, job })));
     const C = contracts.map((c) => c.id);
     // A bid's order rides a request made for it alone (origin 'deal'): it goes with the order,
     // where a buyer's own request made by a demo buyer gets its kilos back instead.
@@ -351,7 +368,8 @@ export async function removeGuests(who: { authUserIds?: string[]; farmers?: stri
       tx
         .select({ id: S.deliveryJobs.id })
         .from(S.deliveryJobs)
-        .where(anyOf(within(S.deliveryJobs.contractId, C), within(S.deliveryJobs.driverId, D), within(S.deliveryJobs.lotId, L), within(S.deliveryJobs.buyerId, B), within(S.deliveryJobs.farmerId, F))),
+        // Not every job a guest drove: a handed-back order keeps its job.
+        .where(anyOf(within(S.deliveryJobs.contractId, C), within(S.deliveryJobs.lotId, L), within(S.deliveryJobs.buyerId, B), within(S.deliveryJobs.farmerId, F))),
     );
     const offers = await tx
       .select()
@@ -398,6 +416,9 @@ export async function removeGuests(who: { authUserIds?: string[]; farmers?: stri
       }
     }
     const touchedLots = [...new Set(contracts.map((c) => c.lotId).filter((id) => !L.includes(id)))];
+
+    // The demo world's orders a guest drove, back to where they were (before the guest driver goes).
+    for (const { contract, job } of handedBack) await handBack(tx, contract, job);
 
     // Children before parents.
     const gone = (t: Parameters<typeof tx.delete>[0], where: SQL) => tx.delete(t).where(where);
@@ -459,6 +480,134 @@ export async function removeGuests(who: { authUserIds?: string[]; farmers?: stri
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Order states after which there is nothing to hand back: the order is over, whoever drove it. */
+const ENDED_ORDER = ['DECLINED', 'EXPIRED', 'CANCELLED', 'CANCELLED_REFUNDED'];
+
+/**
+ * Hand a demo-world order a guest driver took back to the demo world, as it was the moment the guest
+ * took the job (its assignedAt). A job is taken only from REQUESTED, and only while its order is
+ * FUNDS_HELD (domain/logistics.ts acceptJob), so that is where both go back to:
+ * - everything on the order or its job made from that moment on goes: the fee hold, pickup, grade,
+ *   photos, advance, payout, claims, ratings, texts and notices, trace events. Journals go whole,
+ *   so the ledger still balances;
+ * - the order is FUNDS_HELD again, the job REQUESTED with no driver, still funded only if its fee
+ *   was held before the guest came (a driver who gave it back leaves the fee held). The sweep offers
+ *   it to another driver (redispatchOrphanedJobs).
+ * An order that has ended since is left as it is: only the guest's name comes off its job.
+ * What is the guest's own (their offers, strikes, texts, ratings) goes with the guest in removeGuests.
+ */
+async function handBack(tx: Tx, contract: typeof schema.contracts.$inferSelect, job: typeof schema.deliveryJobs.$inferSelect): Promise<void> {
+  const S = schema;
+  if (ENDED_ORDER.includes(contract.state) || job.assignedAt === null) {
+    await tx.update(S.deliveryJobs).set({ driverId: null }).where(eq(S.deliveryJobs.id, job.id));
+    return;
+  }
+  const since = job.assignedAt;
+  const c = contract.id;
+  const onOrder = (contractCol: AnyColumn, createdCol: AnyColumn) => and(eq(contractCol, c), gte(createdCol, since))!;
+  const onOrderOrJob = (contractCol: AnyColumn, jobCol: AnyColumn, createdCol: AnyColumn) => and(or(eq(contractCol, c), eq(jobCol, job.id)), gte(createdCol, since))!;
+
+  const grades = await idsOf(tx.select({ id: S.gradings.id }).from(S.gradings).where(onOrder(S.gradings.contractId, S.gradings.createdAt)));
+  const cases = await idsOf(tx.select({ id: S.supportCases.id }).from(S.supportCases).where(onOrder(S.supportCases.contractId, S.supportCases.createdAt)));
+  const flags = await idsOf(tx.select({ id: S.riskFlags.id }).from(S.riskFlags).where(and(inArray(S.riskFlags.subjectId, [c, job.id]), gte(S.riskFlags.createdAt, since))));
+  const journals = [
+    ...new Set((await tx.select({ id: S.ledgerEntries.journalId }).from(S.ledgerEntries).where(onOrderOrJob(S.ledgerEntries.contractId, S.ledgerEntries.jobId, S.ledgerEntries.createdAt))).map((r) => r.id)),
+  ];
+  const prices = await idsOf(
+    tx
+      .select({ id: S.priceObservations.id })
+      .from(S.priceObservations)
+      .where(and(inArray(S.priceObservations.source, ['deal', 'ask', 'offer', 'request']), eq(S.priceObservations.refId, c), gte(S.priceObservations.createdAt, since))),
+  );
+
+  // Children before parents. A photo from before keeps itself, not the grade that read it.
+  await tx.update(S.photos).set({ gradingId: null }).where(and(within(S.photos.gradingId, grades), lt(S.photos.createdAt, since)));
+  await tx.delete(S.photos).where(anyOf(onOrder(S.photos.contractId, S.photos.createdAt), within(S.photos.gradingId, grades)));
+  await tx.delete(S.voiceCalls).where(onOrder(S.voiceCalls.contractId, S.voiceCalls.createdAt));
+  await tx.delete(S.inspections).where(onOrder(S.inspections.contractId, S.inspections.createdAt));
+  await tx.delete(S.gradings).where(within(S.gradings.id, grades));
+  await tx.delete(S.payments).where(onOrderOrJob(S.payments.contractId, S.payments.jobId, S.payments.createdAt));
+  await tx.delete(S.ledgerEntries).where(within(S.ledgerEntries.journalId, journals));
+  await tx
+    .delete(S.lotEvents)
+    .where(
+      and(
+        eq(S.lotEvents.lotId, contract.lotId),
+        gte(S.lotEvents.createdAt, since),
+        // Made when the job was, never after: kept even in the same millisecond.
+        sql`${S.lotEvents.type} <> 'TRANSPORT_REQUESTED'`,
+        or(sql`(${S.lotEvents.payload})::jsonb ->> 'contractId' = ${c}`, sql`(${S.lotEvents.payload})::jsonb ->> 'jobId' = ${job.id}`),
+      ),
+    );
+  await tx.delete(S.notifications).where(onOrder(S.notifications.contractId, S.notifications.createdAt));
+  await tx.delete(S.buyerNotifications).where(onOrderOrJob(S.buyerNotifications.contractId, S.buyerNotifications.jobId, S.buyerNotifications.createdAt));
+  await tx.delete(S.orderClaims).where(onOrder(S.orderClaims.contractId, S.orderClaims.createdAt));
+  await tx.delete(S.ratings).where(onOrder(S.ratings.contractId, S.ratings.createdAt));
+  await tx.delete(S.supportCaseEvents).where(within(S.supportCaseEvents.caseId, cases));
+  await tx.delete(S.supportCases).where(within(S.supportCases.id, cases));
+  await tx.delete(S.refundRecords).where(onOrder(S.refundRecords.contractId, S.refundRecords.createdAt));
+  await tx.delete(S.flagEvents).where(within(S.flagEvents.flagId, flags));
+  await tx.delete(S.riskFlags).where(within(S.riskFlags.id, flags));
+  await tx.delete(S.priceReporterEvents).where(within(S.priceReporterEvents.observationId, prices));
+  await tx.delete(S.priceObservations).where(within(S.priceObservations.id, prices));
+
+  // The order as it was: produce paid for, waiting to be collected.
+  await tx
+    .update(S.contracts)
+    .set({
+      state: 'FUNDS_HELD',
+      pickupConfirmedAt: null,
+      gradedAt: null,
+      finalGrade: null,
+      finalAmount: null,
+      advanceAmount: null,
+      deductionAmount: null,
+      disputeNote: null,
+      deliveredAt: null,
+      receiptDueAt: null,
+      receivedAt: null,
+      settledAt: null,
+      closedAt: null,
+      endedBy: null,
+      endReasonKey: null,
+    })
+    .where(eq(S.contracts.id, c));
+  // A sold-out listing whose order had been graded or settled is back to sold, not yet collected.
+  await tx.update(S.lots).set({ status: 'contracted' }).where(and(eq(S.lots.id, contract.lotId), inArray(S.lots.status, ['graded', 'settled'])));
+
+  // The job as it was: waiting for a driver, funded only if its fee was held before the guest came.
+  const fundedBefore = (
+    await tx
+      .select({ at: S.lotEvents.createdAt })
+      .from(S.lotEvents)
+      .where(and(eq(S.lotEvents.lotId, job.lotId), eq(S.lotEvents.type, 'TRANSPORT_FUNDED'), lt(S.lotEvents.createdAt, since), sql`(${S.lotEvents.payload})::jsonb ->> 'jobId' = ${job.id}`))
+  ).reduce<number | null>((latest, e) => Math.max(latest ?? 0, e.at), null);
+  const failedHolds = (
+    await tx
+      .select({ id: S.payments.id })
+      .from(S.payments)
+      .where(and(eq(S.payments.jobId, job.id), eq(S.payments.direction, 'collection'), eq(S.payments.status, 'failed')))
+  ).length;
+  await tx
+    .update(S.deliveryJobs)
+    .set({
+      state: 'REQUESTED',
+      driverId: null,
+      assignedAt: null,
+      fundedAt: fundedBefore,
+      fundingAttempts: failedHolds,
+      pickedUpAt: null,
+      deliveredAt: null,
+      paidAt: null,
+      closedAt: null,
+      driverLat: null,
+      driverLng: null,
+      driverSeenAt: null,
+      driverStoppedAt: null,
+    })
+    .where(eq(S.deliveryJobs.id, job.id));
+}
 
 /** A text array parameter for `= any(…)`: drizzle would spread a JS array into a list instead. */
 const pgArray = (ids: readonly string[]): SQL => (ids.length > 0 ? sql`array[${sql.join(ids.map((id) => sql`${id}`), sql`, `)}]::text[]` : sql`array[]::text[]`);
