@@ -183,11 +183,14 @@ describe('the demo world (small)', () => {
     expect(hausa.length).toBeGreaterThanOrEqual(2);
     for (const f of hausa) expect(north, f.key).toContain(f.regionCode);
     expect(new Set(FARMERS.filter((f) => f.locale === 'en').map((f) => f.regionCode)).size).toBeGreaterThanOrEqual(4);
+    // The stage farmer speaks English until the presenter switches him live: no unreviewed Twi by surprise.
+    expect(FARMERS.find((f) => f.key === 'kofi')!.locale).toBe('en');
 
     // Stored as seeded: the small world alone speaks all six.
     const stored = (await db.select().from(schema.farmers)).filter((f) => !farmersBefore.has(f.id));
     expect(stored).toHaveLength(world.farmers);
     for (const row of stored) expect(row.locale, String(row.name)).toBe(FARMERS.find((f) => f.name === row.name)!.locale);
+    expect(stored.find((f) => f.name === 'Kofi Boateng Asare')?.locale).toBe('en');
     expect(new Set(stored.map((f) => f.locale))).toEqual(new Set(supported));
 
     // The impact page counts every one of them.
