@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+﻿import { and, eq, inArray, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { config } from '../config';
@@ -200,9 +200,17 @@ describe('the farmer’s advance at grading', () => {
     expect(await allJournalsBalanced()).toBe(true);
   });
 
-  it('pays no advance on REJECT and refunds the buyer in full', async () => {
+  it('pays no advance on REJECT and refunds the buyer in full once the farmer’s window closes', async () => {
     const refundsBefore = await buyerRefunds();
     const { farmer, contractId } = await gradedOrder('REJECT');
+    // The owner's rule (2027-01-01): a model's REJECT waits through the farmer's window, money held.
+    expect((await getContract(contractId)).state).toBe('GRADED');
+    expect(await farmerPayoutRows(contractId)).toHaveLength(0);
+    expect(await buyerRefunds() - refundsBefore).toBe(0);
+    expect(await allJournalsBalanced()).toBe(true);
+    (await db.update(contracts).set({ gradedAt: Date.now() - config.DISPUTE_WINDOW_MINUTES * 60_000 - 60_000 }).where(eq(contracts.id, contractId)));
+    await sweepSettlement();
+    await pollPaymentsOnce();
     expect((await getContract(contractId)).state).toBe('CANCELLED_REFUNDED');
     expect(await farmerPayoutRows(contractId)).toHaveLength(0);
     expect(await farmerGot(farmer.id)).toBe(0);

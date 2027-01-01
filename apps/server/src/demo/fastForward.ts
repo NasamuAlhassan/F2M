@@ -1,4 +1,4 @@
-import { config, db, DomainError, getCommodityById, getContract, liveTransport, schema, t, type Contract } from '@ftm/core';
+﻿import { config, db, DomainError, getCommodityById, getContract, liveTransport, rejectWaitsUntil, schema, t, type Contract } from '@ftm/core';
 import { and, desc, eq, gt, inArray, notInArray } from 'drizzle-orm';
 
 /**
@@ -21,7 +21,9 @@ const ENDED: Contract['state'][] = ['DECLINED', 'EXPIRED', 'CANCELLED', 'CANCELL
 
 /** When the order's grade-dispute window closes, or null when no such window applies. */
 async function disputeWindowEnd(c: Contract): Promise<number | null> {
-  if (c.state !== 'GRADED' || c.gradedAt === null || c.finalGrade === 'REJECT') return null;
+  if (c.state !== 'GRADED' || c.gradedAt === null) return null;
+  // A model's REJECT waits for the farmer whatever the transport: the sweep refunds when it closes.
+  if (c.finalGrade === 'REJECT') return rejectWaitsUntil(c);
   if (await liveTransport(c.id)) return null; // delivery comes when the driver arrives, not by the clock
   return c.gradedAt + config.DISPUTE_WINDOW_MINUTES * 60_000;
 }

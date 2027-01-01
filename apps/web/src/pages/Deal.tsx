@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+﻿import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, ApiError, dateTime, ghs, intlLocale, type Rating, type Registries, type Verification } from '../api';
@@ -720,11 +720,18 @@ function NextStep({ view, sample, queryKey }: { view: DealView; sample: boolean;
     );
   } else if (OLDER_PAGE_STEPS[next.action]) {
     const step = OLDER_PAGE_STEPS[next.action]!;
-    title = step.title(t, deal.finalGrade);
+    // A model's REJECT waits for the farmer: nothing paid yet, and the inspector is asked for on this page.
+    const rejectWaits = next.action === 'review_grade' && deal.finalGrade === 'REJECT';
+    title = rejectWaits ? t('web.deal.rejectPendingTitle', 'AI marked your produce Reject') : step.title(t, deal.finalGrade);
     body =
       next.action === 'retry_transport' && feeHeldForNextDriver(view.transport?.state, view.timeline)
         ? t('web.deal.retryHeldBody', 'Your driver fee is still held, so there is nothing more to pay. Try again, or collect it yourself and the fee is refunded.')
-        : step.body(t);
+        : rejectWaits
+          ? t(
+              'web.deal.rejectPendingBody',
+              'Nothing is paid yet. If you disagree, ask for an inspector on this page before the time runs out. If not, the buyer is refunded and your produce is listed again.',
+            )
+          : step.body(t);
     main = (
       <Link to={viewer === 'farmer' ? '/farmer/dashboard' : `/contracts/${deal.id}`} viewTransition onClick={pushNav} className={`${btnLargeCls} min-w-0 flex-1`}>
         {step.button(t)}
@@ -964,6 +971,8 @@ function WAITING_TEXT(t: T, view: DealView, who: string, hours: number | null): 
     case 'regrade':
       return t('web.deal.waitGrade', 'Waiting for the produce to be graded');
     case 'review_grade':
+      if (deal.finalGrade === 'REJECT')
+        return t('web.deal.waitRejectPending', 'AI marked it Reject. The money stays held while {who} may ask for an inspector', { who: firstName(farmerName) });
       return t('web.deal.waitReviewGrade', '{who} can question the grade until the time runs out', { who: firstName(farmerName) });
     case 'deliver':
       return t('web.deal.waitDeliver', 'On the road to {buyer}', { buyer: buyerName });

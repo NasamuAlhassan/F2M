@@ -1,4 +1,4 @@
-import { FirstSteps } from '../components/FirstSteps';
+﻿import { FirstSteps } from '../components/FirstSteps';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
@@ -1243,6 +1243,10 @@ function LegacyOfferCell({ offer, onAnswer, locked }: { offer: OrderRow; onAnswe
 
 function ContractMoney({ c }: { c: OrderRow }) {
   const { t, code } = useT();
+  if (c.finalGrade === 'REJECT' && c.state === 'GRADED') {
+    // A model's REJECT waits through the farmer's window with the buyer's money held.
+    return <MoneyState state="held" amount={null} note={t('web.farmer.rejectPending', 'AI marked it Reject. Nothing is paid yet. Ask for an inspector on the sale page before the time runs out.')} />;
+  }
   if (c.finalGrade === 'REJECT' || c.finalAmount === 0) {
     return <MoneyState state="cancelled" amount={null} note={t('web.farmer.rejectedAtPickup', 'Not accepted at pickup. The buyer was refunded.')} />;
   }

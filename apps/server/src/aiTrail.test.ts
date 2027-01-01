@@ -1,4 +1,4 @@
-import {
+﻿import {
   acceptJob,
   addPhoto,
   agreeGrading,
@@ -7,7 +7,9 @@ import {
   confirmPickup,
   createDemand,
   db,
+  disputeGrading,
   getCommodityByCode,
+  getContract,
   MockPaymentProvider,
   placeBid,
   pollPaymentsOnce,
@@ -20,6 +22,7 @@ import {
   schema,
   setGradingProvider,
   setPaymentProvider,
+  sweepSettlement,
 } from '@ftm/core';
 import { acceptFor, testBuyer, testBuyerToken, testLoginToken, testToken } from '@ftm/core/testing';
 import { eq } from 'drizzle-orm';
@@ -251,11 +254,26 @@ describe('AI at work on the deal page', () => {
 });
 
 describe('who decided the grade, said honestly', () => {
-  it('a real model’s REJECT refunds the buyer at once: nobody let it stand', async () => {
-    const d = await gradedDeal({ grader: 'reject' });
+  // The owner's rule (2027-01-01): a model's REJECT waits through the farmer's window, money held.
+  it('a real model’s REJECT waits for the farmer: open until their window closes, then they let it stand', async () => {
+    const d = await gradedDeal({ grader: 'reject', transport: false });
+    const c = await getContract(d.contractId);
+    const until = c.gradedAt! + config.DISPUTE_WINDOW_MINUTES * 60_000;
     const trail = await trailOf(d.contractId, d.buyerToken);
-    expect(trail.grade).toMatchObject({ mark: 'ai', band: 'REJECT', decision: 'refunded', decidedBy: null, openUntil: null });
-    expect((await trailOf(d.contractId, d.farmerToken)).grade.decision).toBe('refunded');
+    expect(trail.grade).toMatchObject({ mark: 'ai', band: 'REJECT', decision: 'open', decidedBy: 'farmer', openUntil: until });
+    expect((await trailOf(d.contractId, d.farmerToken)).grade.decision).toBe('open');
+
+    // No dispute by the time it closes: the sweep refunds the buyer, and the farmer let it stand.
+    await db.update(schema.contracts).set({ gradedAt: Date.now() - config.DISPUTE_WINDOW_MINUTES * 60_000 - 60_000 }).where(eq(schema.contracts.id, d.contractId));
+    await sweepSettlement();
+    expect((await getContract(d.contractId)).state).toBe('CANCELLED_REFUNDED');
+    expect((await trailOf(d.contractId, d.buyerToken)).grade).toMatchObject({ band: 'REJECT', decision: 'accepted', decidedBy: 'farmer', openUntil: null });
+  });
+
+  it('a real model’s REJECT the farmer questions: asked for an inspector, whose grade then decides', async () => {
+    const d = await gradedDeal({ grader: 'reject', transport: false });
+    await disputeGrading(d.contractId, d.farmer.id);
+    expect((await trailOf(d.contractId, d.buyerToken)).grade).toMatchObject({ band: 'REJECT', decision: 'questioned', decidedBy: 'farmer' });
   });
 
   it('the buyer’s receipt inside the farmer’s window closes it early: not the farmer letting it stand', async () => {

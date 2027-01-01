@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+﻿import { and, desc, eq } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import { contracts, demands, lots, matches, offers, voiceListings, type Contract, type Grading, type Lot, type VoiceListing } from '../db/schema';
@@ -104,8 +104,9 @@ export interface TrailGrade {
   /**
    * open: the farmer can still question it (until `openUntil`); accepted: they let it stand, by
    * agreeing or by letting their time run out; questioned: they asked for a second look, which is
-   * under way; regraded: the second look, final; final: an inspector's finding; refunded: a REJECT,
-   * which refunded the buyer at once, with nobody asked; closedEarly: the goods were delivered
+   * under way; regraded: the second look, final; final: an inspector's finding; refunded: a REJECT
+   * not from a model (a stand-in's, from before it stopped rejecting), which refunded the buyer at
+   * once, with nobody asked. A model's REJECT is open, then accepted or questioned; closedEarly: the goods were delivered
    * (the buyer's receipt, or the driver's arrival) before the farmer's time to question it ran out.
    */
   decision: 'open' | 'accepted' | 'questioned' | 'regraded' | 'final' | 'refunded' | 'closedEarly';
@@ -239,8 +240,11 @@ function gradeStep(contract: Contract, grading: Grading | undefined, gradings: G
   if (inspector) decision = 'final';
   else if (contract.state === 'DISPUTED' || grading.status === 'disputed') decision = 'questioned';
   else if (gradings.length > 1) decision = 'regraded';
-  else if (grading.gradeBand === 'REJECT') decision = 'refunded';
+  // A model's REJECT waits through the farmer's window (the owner's rule, 2027-01-01): open until it
+  // closes, then "let it stand" (no inspector asked, or they accepted it). Any other REJECT refunded at once.
+  else if (grading.gradeBand === 'REJECT' && grader.kind !== 'ai') decision = 'refunded';
   else if (contract.state === 'GRADED' && window !== null && Date.now() < window) decision = 'open';
+  else if (grading.gradeBand === 'REJECT') decision = 'accepted';
   else if (closedEarly) decision = 'closedEarly';
   else decision = 'accepted';
 

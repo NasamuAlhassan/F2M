@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+﻿import crypto from 'node:crypto';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
@@ -10,6 +10,7 @@ import { contractPriceTerms, getContract } from './contracts';
 import { DomainError } from './errors';
 import { getFarmerById } from './farmers';
 import { assertNoInspectionAhead, openInspection, startAppeal } from './inspectionHold';
+import { requestInspection } from './inspections';
 import { queueSms } from './notifications';
 import { getJobForContract } from './logistics';
 import { refundHold } from './paymentFlow';
@@ -274,8 +275,46 @@ export async function commitGrade(contract: Contract, grading: Grading, previous
             payload: { attempt, finalGrade: result.gradeBand },
           });
   }
-  // Never left graded REJECT with the money still held: that would travel on and be paid out.
-  if (result.gradeBand === 'REJECT') await refundHold(contractId, { reason: 'grade_reject', attempt });
+  // A REJECT ends the sale at once only when a person decided it: an inspector. A model's first
+  // REJECT waits through the farmer's grade window with the money held (the owner's rule,
+  // 2027-01-01): they may ask for an inspector, and the sweep refunds the buyer if they do not.
+  // A REJECT left graded pays nothing meanwhile: payAdvance and markDelivered both refuse it.
+  if (result.gradeBand === 'REJECT' && !rejectWaits(grading, previous)) await refundHold(contractId, { reason: 'grade_reject', attempt });
+}
+
+/**
+ * Whether a REJECT waits for the farmer: a real model's reading on the first grade, which the farmer
+ * may still dispute. An inspector's is final and a re-grade after a dispute is final by the rules.
+ */
+function rejectWaits(grading: Grading, previous: Grading[]): boolean {
+  return grading.gradeBand === 'REJECT' && previous.length === 0 && graderOf(grading)?.kind === 'ai';
+}
+
+/**
+ * When a model's REJECT stops waiting for the farmer: the end of their grade window, after which
+ * the sweep refunds the buyer. Null when the order is not such a reject.
+ */
+export async function rejectWaitsUntil(contract: Contract): Promise<number | null> {
+  if (contract.state !== 'GRADED' || contract.finalGrade !== 'REJECT' || contract.gradedAt === null) return null;
+  const done = await finishedGradings(contract.id);
+  if (done.length !== 1 || !rejectWaits(done[0]!, [])) return null;
+  return contract.gradedAt + config.DISPUTE_WINDOW_MINUTES * 60 * 1000;
+}
+
+/** A moment as Ghana's clock shows it (GMT all year, no summer time): "14:05". */
+export function ghanaClock(at: number): string {
+  return new Date(at).toISOString().slice(11, 16);
+}
+
+/**
+ * The farmer's window on a model's REJECT closed with no dispute, or they accepted it: the
+ * buyer is refunded and both sides are told, as an immediate REJECT tells them.
+ */
+export async function endWaitingReject(contractId: string): Promise<Contract> {
+  const ended = await refundHold(contractId, { reason: 'grade_reject', attempt: 1 });
+  const grading = (await finishedGradings(contractId))[0];
+  if (grading) await tellRejected(ended, grading);
+  return ended;
 }
 
 /** What follows a committed grade: the farmer's advance, delivery steps that were waiting, and the messages. */
@@ -303,15 +342,17 @@ export async function afterGrade(contract: Contract, grading: Grading): Promise<
     }
   }
 
+  const current = await getContract(contractId);
+  const waitsUntil = await rejectWaitsUntil(current);
+  if (waitsUntil !== null) return tellRejectWaits(current, grading, waitsUntil);
+  if (result.gradeBand === 'REJECT') return tellRejected(current, grading);
+
   // A stand-in's "reason" is rubric text, not something seen in the photo: no message quotes it.
   // Each says it is a stand-in grade instead, and where there is a choice, that an inspector can be asked for.
   const standin = graderOf(grading)?.kind === 'standin';
   const reason = standin ? '' : (result.reasons[0]?.observation ?? '');
-
-  // A REJECT after a disputed re-grade leaves the farmer the advance already sent (refundHold):
-  // the buyer is told what they get back, not "in full".
-  const kept = result.gradeBand === 'REJECT' ? await farmerPaid(contractId).then((p) => p.landed + p.pending) : 0;
-  const buyerKey = result.gradeBand === 'REJECT' ? (kept > 0 ? 'notif.rejectedAdvanceKept' : 'notif.rejected') : 'notif.graded';
+  const buyerKey = 'notif.graded';
+  const kept = 0;
   await queueBuyerNotification({
         buyerId: contract.buyerId,
         templateKey: standin ? `${buyerKey}Standin` : buyerKey,
@@ -330,44 +371,90 @@ export async function afterGrade(contract: Contract, grading: Grading): Promise<
   const farmer = await getFarmerById(contract.farmerId);
   if (farmer) {
     const commodityName = t(farmer.locale, commodity.nameKey);
-    await queueSms(
-            result.gradeBand === 'REJECT'
-              ? {
-                  phone: farmer.phone,
-                  locale: farmer.locale,
-                  templateKey: standin ? 'sms.rejectedStandin' : 'sms.rejected',
-                  params: { commodity: commodityName, reason },
-                  contractId,
-                  lotId: contract.lotId,
-                }
-              : {
-                  phone: farmer.phone,
-                  locale: farmer.locale,
-                  templateKey: byInspector ? 'sms.gradedByInspector' : standin ? 'sms.gradedStandin' : 'sms.graded',
-                  params: {
-                    commodity: commodityName,
-                    band: t(farmer.locale, `band.${result.gradeBand}`),
-                    amount: formatGhs(finalAmount),
-                    advance: formatGhs(advanceFor(await getContract(contractId))),
-                    rest: formatGhs(orderTotal(await getContract(contractId)) - advanceFor(await getContract(contractId))),
-                    reason,
-                    code: config.USSD_SHORTCODE,
-                  },
-                  contractId,
-                  lotId: contract.lotId,
-                },
-          );
+    await queueSms({
+            phone: farmer.phone,
+            locale: farmer.locale,
+            templateKey: byInspector ? 'sms.gradedByInspector' : standin ? 'sms.gradedStandin' : 'sms.graded',
+            params: {
+              commodity: commodityName,
+              band: t(farmer.locale, `band.${result.gradeBand}`),
+              amount: formatGhs(finalAmount),
+              advance: formatGhs(advanceFor(await getContract(contractId))),
+              rest: formatGhs(orderTotal(await getContract(contractId)) - advanceFor(await getContract(contractId))),
+              reason,
+              code: config.USSD_SHORTCODE,
+            },
+            contractId,
+            lotId: contract.lotId,
+          });
     // An inspector's grade is final: no call offering a dispute.
-    if (result.gradeBand !== 'REJECT' && !byInspector) {
+    if (!byInspector) {
       // She can hear the grade and press 1 to agree / 2 to dispute.
       await queueVoiceCall({ phone: farmer.phone, locale: farmer.locale, flow: 'grade', contractId });
     }
   }
 }
 
+/**
+ * A model's REJECT, waiting: the farmer hears the reason, that nothing is paid yet and until when
+ * they can ask for an inspector (text and a call); the buyer, that their money stays held until then.
+ */
+async function tellRejectWaits(contract: Contract, grading: Grading, until: number): Promise<void> {
+  const reason = parsed(grading).reasons[0]?.observation ?? '';
+  const time = ghanaClock(until);
+  await queueBuyerNotification({
+        buyerId: contract.buyerId,
+        templateKey: 'notif.rejectPending',
+        params: { reason, time },
+        contractId: contract.id,
+        lotId: contract.lotId,
+      });
+  const farmer = await getFarmerById(contract.farmerId);
+  if (!farmer) return;
+  await queueSms({
+        phone: farmer.phone,
+        locale: farmer.locale,
+        templateKey: 'sms.rejectPending',
+        params: { commodity: t(farmer.locale, getCommodityById(contract.commodityId).nameKey), reason, time, code: config.USSD_SHORTCODE },
+        contractId: contract.id,
+        lotId: contract.lotId,
+      });
+  // She can hear it and press 1 to accept the reject / 2 to ask for an inspector.
+  await queueVoiceCall({ phone: farmer.phone, locale: farmer.locale, flow: 'grade', contractId: contract.id });
+}
+
+/** A REJECT that has refunded the buyer: both sides are told, in the words for who graded it. */
+async function tellRejected(contract: Contract, grading: Grading): Promise<void> {
+  const result = parsed(grading);
+  const standin = graderOf(grading)?.kind === 'standin';
+  const reason = standin ? '' : (result.reasons[0]?.observation ?? '');
+  // A REJECT after a disputed re-grade leaves the farmer the advance already sent (refundHold):
+  // the buyer is told what they get back, not "in full".
+  const kept = await farmerPaid(contract.id).then((p) => p.landed + p.pending);
+  const buyerKey = kept > 0 ? 'notif.rejectedAdvanceKept' : 'notif.rejected';
+  await queueBuyerNotification({
+        buyerId: contract.buyerId,
+        templateKey: standin ? `${buyerKey}Standin` : buyerKey,
+        params: { band: result.gradeBand, amount: formatGhs(0), reason, kept: formatGhs(kept) },
+        contractId: contract.id,
+        lotId: contract.lotId,
+      });
+  const farmer = await getFarmerById(contract.farmerId);
+  if (!farmer) return;
+  await queueSms({
+        phone: farmer.phone,
+        locale: farmer.locale,
+        templateKey: standin ? 'sms.rejectedStandin' : 'sms.rejected',
+        params: { commodity: t(farmer.locale, getCommodityById(contract.commodityId).nameKey), reason },
+        contractId: contract.id,
+        lotId: contract.lotId,
+      });
+}
+
 /** Farmer contests the grade within the dispute window. The re-grade is final. */
-export async function disputeGrading(contractId: string, farmerId: string, note?: string): Promise<Contract> {
+export async function disputeGrading(contractId: string, farmerId: string, note?: string, channel: 'web' | 'ussd' = 'ussd'): Promise<Contract> {
   const contract = await getContract(contractId);
+  const waitingReject = (await rejectWaitsUntil(contract)) !== null;
   if (contract.state !== 'GRADED') {
     throw new DomainError(`Cannot dispute a contract in ${contract.state}`, 'INVALID_STATE', 409);
   }
@@ -386,6 +473,16 @@ export async function disputeGrading(contractId: string, farmerId: string, note?
   if (asked?.requestedByKind === 'farmer') await startAppeal(asked);
   const latest = (await finishedGradings(contractId))[0];
   if (latest) (await db.update(gradings).set({ status: 'disputed' }).where(eq(gradings.id, latest.id)));
+  // Disputing a model's REJECT is asking for an inspector (what the farmer was told they could do):
+  // the request counts as their appeal, so the model does not re-grade ahead of the inspector.
+  if (waitingReject) {
+    try {
+      await requestInspection({ contractId, by: { kind: 'farmer', id: farmerId }, channel, reason: note });
+    } catch (err) {
+      // Inspected already (as evidence): the dispute stands and the re-grade follows the usual way.
+      if ((err as { code?: string }).code !== 'ALREADY_INSPECTED') throw err;
+    }
+  }
   return updated;
 }
 
@@ -398,6 +495,11 @@ export async function agreeGrading(contractId: string, farmerId: string): Promis
   const contract = await getContract(contractId);
   if (contract.farmerId !== farmerId) {
     throw new DomainError('Not your contract', 'FORBIDDEN_ACTOR', 403);
+  }
+  // Accepting a model's REJECT inside the window: the farmer decided, so the buyer is refunded now.
+  if ((await rejectWaitsUntil(contract)) !== null) {
+    await endWaitingReject(contractId);
+    return;
   }
   await payAdvance(contractId);
   // No dispute coming: an order with no transport job is the buyer's to receive now.

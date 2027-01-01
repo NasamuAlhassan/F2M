@@ -1,4 +1,4 @@
-import {
+﻿import {
   acquireLease,
   addPhoto,
   agreeGrading,
@@ -319,6 +319,35 @@ describe('skipping one order ahead', () => {
     const after = await getContract(order.contractId);
     expect(after.state).toBe('DELIVERED');
     expect(after.receiptDueAt).toBeGreaterThan(Date.now());
+  });
+
+  it("ends the farmer's window on an AI's REJECT: the sweep refunds the buyer, as it would later", async () => {
+    demoOn();
+    const order = await fundedOrder();
+    await confirmPickup(order.contractId, { type: 'farmer', id: order.farmer.id });
+    // Its own photo: a real reading of the shared one would be reused by the other tests' grades.
+    const own = await sharp({ create: { width: 640, height: 480, channels: 3, background: { r: 30, g: 200, b: 90 } } }).jpeg().toBuffer();
+    await addPhoto({ contractId: order.contractId, buffer: own, actor: { type: 'buyer', id: order.buyer.id } });
+    setGradingProvider({
+      name: 'hf',
+      grade: async () => ({ gradeBand: 'REJECT', confidence: 0.9, reasons: [{ criterion: 'mould', observation: 'mould in two bags', bandForCriterion: 'REJECT' }], provider: 'hf', model: 'test/vision-model' }),
+    });
+    try {
+      await runGrading(order.contractId);
+    } finally {
+      setGradingProvider({
+        name: 'mock',
+        grade: async () => ({ gradeBand: 'B', confidence: 0.9, reasons: [{ criterion: 'moisture', observation: 'dry grain', bandForCriterion: 'B' }], provider: 'mock' }),
+      });
+    }
+    expect((await getContract(order.contractId)).state).toBe('GRADED'); // the owner's rule: it waits for the farmer
+    const listed = (await send('GET', '/api/demo/orders', { key: KEY })).json().orders as Array<{ id: string; clock: { kind: string } | null }>;
+    expect(listed.find((o) => o.id === order.contractId)?.clock?.kind).toBe('dispute window');
+
+    const res = await send('POST', `/api/demo/orders/${order.contractId}/skip`, { key: KEY });
+    expect(res.json()).toMatchObject({ moved: ['dispute window'] });
+    expect(await getContract(order.contractId)).toMatchObject({ state: 'CANCELLED_REFUNDED', endReasonKey: 'grade_reject' });
+    expect(await allJournalsBalanced()).toBe(true);
   });
 
   it("ends a claim's answer time: the claim goes to a person for review, never decided by the skip", async () => {

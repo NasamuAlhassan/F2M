@@ -1,4 +1,4 @@
-import {
+﻿import {
   advanceFor,
   agreeGrading,
   answerClaim,
@@ -16,7 +16,9 @@ import {
   getCommodityById,
   getContract,
   getLot,
+  ghanaClock,
   listContractsForLot,
+  rejectWaitsUntil,
   finishedGradings,
   graderOf,
   listLotsByFarmer,
@@ -122,6 +124,12 @@ export const lotDetail: UssdScreen = {
       lines.push({ key: 'ussd.lot.waitingGrade' });
     } else if (contract?.state === 'DISPUTED') {
       lines.push({ key: 'ussd.lot.disputed' });
+    } else if (contract?.state === 'GRADED' && contract.finalGrade && (await rejectWaitsUntil(contract)) !== null) {
+      // A model's REJECT waits for her (the owner's rule, 2027-01-01): nothing paid yet, and until when she can ask for an inspector.
+      lines.push({ key: 'ussd.grade.rejectPending', params: { time: ghanaClock((await rejectWaitsUntil(contract))!) } });
+      const reasons = JSON.parse((await finishedGradings(contract.id))[0]?.reasons ?? '[]') as Array<{ observation: string }>;
+      if (reasons[0]) extra = { at: lines.length, line: { key: 'ussd.grade.reason', params: { observation: clip(reasons[0].observation, REASON_CHARS) } } };
+      lines.push({ key: 'ussd.grade.acceptReject' }, { key: 'ussd.grade.askInspector' });
     } else if (contract?.state === 'GRADED' && contract.finalGrade) {
       // The grade is a number she can argue with: band, payout, and the reason.
       // Phase 3: part of the money now, the rest when the buyer receives it.
@@ -231,6 +239,17 @@ export const lotDetail: UssdScreen = {
           ? { end: [{ key: 'ussd.claim.acceptedDone', params: { amount: formatGhs(Math.max(0, held - claim.proposedDeduction)) } }] }
           : { end: [{ key: 'ussd.claim.refusedDone', params: { amount: formatGhs(Math.max(0, held - claim.proposedDeduction)) } }] };
       }
+    }
+    if (contract.state === 'GRADED' && (await rejectWaitsUntil(contract)) !== null) {
+      if (input === '1') {
+        await agreeGrading(contractId, ctx.farmer.id);
+        return { end: [{ key: 'ussd.grade.rejectAccepted' }] };
+      }
+      if (input === '2') {
+        await disputeGrading(contractId, ctx.farmer.id, undefined, 'ussd');
+        return { end: [{ key: 'ussd.grade.inspectorAsked' }] };
+      }
+      return invalid();
     }
     if (contract.state === 'GRADED') {
       if (input === '1') {

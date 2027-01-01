@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+﻿import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { api, dateTime, ghs } from '../api';
 import { firstName, LANGUAGE_NAME, type DealView } from '../lib/deal';
@@ -338,6 +338,11 @@ export function AiTrail({ view, sample }: { view: DealView; sample: boolean }) {
             ? t('web.trail.closedEarlyBy', 'Delivered before {farmer}’s time to question it ran out', { farmer })
             : t('web.trail.closedEarlyYou', 'Delivered before your time to question it ran out');
         case 'open':
+          // A model's REJECT waits through the farmer's window: they may ask for an inspector.
+          if (grade.band === 'REJECT')
+            return farmer
+              ? t('web.trail.rejectOpenBy', 'AI marked reject · {farmer} may ask for an inspector until {time}', { farmer, time: dateTime(grade.openUntil, code) })
+              : t('web.trail.rejectOpenYou', 'AI marked reject · you may ask for an inspector until {time}', { time: dateTime(grade.openUntil, code) });
           return farmer
             ? t('web.trail.openBy', '{farmer} can question it until {time}', { farmer, time: dateTime(grade.openUntil, code) })
             : t('web.trail.openYou', 'You can question it until {time}', { time: dateTime(grade.openUntil, code) });
@@ -346,6 +351,8 @@ export function AiTrail({ view, sample }: { view: DealView; sample: boolean }) {
         case 'regraded':
           return t('web.trail.regraded', 'Second look after the farmer asked. This grade is final.');
         case 'accepted':
+          if (grade.band === 'REJECT')
+            return farmer ? t('web.trail.rejectStoodBy', '{farmer} let the reject stand: no inspector asked', { farmer }) : t('web.trail.rejectStoodYou', 'You let the reject stand: no inspector asked');
           return farmer ? t('web.trail.acceptedBy', '{farmer} let the grade stand', { farmer }) : t('web.trail.acceptedYou', 'You let the grade stand');
       }
     };
