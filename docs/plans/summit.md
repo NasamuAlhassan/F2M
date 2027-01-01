@@ -59,13 +59,13 @@ reproducible evaluation is stream F below.
 | H | Booth kiosk reset, public /demo page with QR, landing "What the AI does" | done |
 | H2 | Practice prices kept out of real estimates; outlook coverage look-ahead; honest grader wording before grading and in texts; no placeholder dial code in real texts | done |
 | H3 | Guest "look around as buyer / farmer / driver" (demo mode only), stage split view `/demo/stage`, "AI at work" strip on the deal page, public `/impact` page (labelled simulated) | done |
-| H4 | Leftovers: voice prompts naming the placeholder code, stand-in reasons on USSD and the buyer's notice, practice label on USSD prices, price guide marked "F2M rules" not AI, guest rate limit behind Vercel, guest-driver cleanup, banner above modals | in progress |
-| H5 | Demo world in Ghanaian languages by region; the Commons photos on demo lots with credits; "Use a sample photo" for live grading in demo mode | in progress |
-| I | Entry: abstract, A1 poster, pitch script and judge questions, stage rehearsal checklist (docs/summit/) | drafted; fact-check in progress |
+| H4 | Leftovers: voice prompts naming the placeholder code, stand-in reasons on USSD and the buyer's notice, practice label on USSD prices, price guide marked "F2M rules" not AI, guest rate limit behind Vercel, guest-driver cleanup, banner above modals | done |
+| H5 | Demo world in Ghanaian languages by region; the Commons photos on demo lots with credits; "Use a sample photo" for live grading in demo mode | done |
+| I | Entry: abstract, A1 poster, pitch script and judge questions, stage rehearsal checklist (docs/summit/) | drafted and fact-checked; [to confirm] items are the owner's |
 | J | Second measured result: speech recognition on the WaxalNLP test split (Dagbani held out; Akan and Ewe not confirmed) | notebook ready for Kaggle (`eval/asr/`); not yet run |
-| K | Drafted translations for the new English phrases (`npm run i18n:draft`, uses the language Space) | approved 2027-01-01; runs after the suite |
+| K | Drafted translations for the new English phrases (`npm run i18n:draft`, uses the language Space) | done 2027-01-01: about 240 phrases per language drafted, 17 left in English; behind the review gate |
 
-Full test suite after merging A–H (2027-01-01): 120 files, 1,652 tests, all passing; `npm run check` clean. After H2 and H3: 128 files, 1,711 tests, all passing.
+Full test suite after merging A–H (2027-01-01): 120 files, 1,652 tests, all passing; `npm run check` clean. After H2 and H3: 128 files, 1,711 tests, all passing. After H4 and H5: 135 files, 1,760 tests, all passing.
 
 ### Judges' likely attacks (from the entry drafts) and the answer we need
 
