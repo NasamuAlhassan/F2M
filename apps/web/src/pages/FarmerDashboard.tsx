@@ -1,4 +1,4 @@
-﻿import { FirstSteps } from '../components/FirstSteps';
+import { FirstSteps } from '../components/FirstSteps';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';

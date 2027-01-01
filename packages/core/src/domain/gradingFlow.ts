@@ -1,4 +1,4 @@
-﻿import crypto from 'node:crypto';
+import crypto from 'node:crypto';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';

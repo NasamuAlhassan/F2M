@@ -1,4 +1,4 @@
-﻿import { config, db, DomainError, getCommodityById, getContract, liveTransport, rejectWaitsUntil, schema, t, type Contract } from '@ftm/core';
+import { config, db, DomainError, getCommodityById, getContract, liveTransport, rejectWaitsUntil, schema, t, type Contract } from '@ftm/core';
 import { and, desc, eq, gt, inArray, notInArray } from 'drizzle-orm';
 
 /**

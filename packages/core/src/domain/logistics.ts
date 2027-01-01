@@ -1,4 +1,4 @@
-﻿import { and, desc, eq, gt, inArray, lt, or } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, lt, or } from 'drizzle-orm';
 import { collectedOn, type PaymentClaim } from './payments';
 import { config } from '../config';
 import { db } from '../db/client';

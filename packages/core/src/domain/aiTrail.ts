@@ -1,4 +1,4 @@
-﻿import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import { contracts, demands, lots, matches, offers, voiceListings, type Contract, type Grading, type Lot, type VoiceListing } from '../db/schema';

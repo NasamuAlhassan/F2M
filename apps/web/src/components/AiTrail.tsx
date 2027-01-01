@@ -1,4 +1,4 @@
-﻿import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { api, dateTime, ghs } from '../api';
 import { firstName, LANGUAGE_NAME, type DealView } from '../lib/deal';

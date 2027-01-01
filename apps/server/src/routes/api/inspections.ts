@@ -1,4 +1,4 @@
-﻿import {
+import {
   addPhoto,
   disputeGrading,
   DomainError,

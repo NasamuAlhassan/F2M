@@ -1,4 +1,4 @@
-﻿import {
+import {
   acceptJob,
   addPhoto,
   agreeGrading,

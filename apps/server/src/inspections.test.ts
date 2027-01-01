@@ -1,4 +1,4 @@
-﻿import {
+import {
   addPhoto,
   allJournalsBalanced,
   confirmPickup,

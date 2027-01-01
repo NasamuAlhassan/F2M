@@ -1,4 +1,4 @@
-﻿import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import {

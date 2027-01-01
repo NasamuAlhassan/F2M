@@ -1,4 +1,4 @@
-﻿import { useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, cropWord, intlLocale, sellerName, sellerNameInline, shortDate, type ContractListRow } from '../api';
 import { POLL } from '../poll';
