@@ -22,7 +22,8 @@ import {
   popNav,
   quietBtnCls,
   RadioCard,
-  Skeleton, LoadGate } from '../components/ui';
+  Skeleton, LoadGate,
+  textLinkCls } from '../components/ui';
 import { pillItemCls, SegmentedControl } from '../components/SlidingPill';
 import { LangSwitch } from '../components/LangSwitch';
 import { AuthError, HOME_FOR, isAdminNext, isInspectorNext, isReporterNext, safeNext, signIn, signOut, signUp, useAccount, type AccountView } from '../lib/session';
@@ -106,6 +107,7 @@ function authText(err: unknown, t: Translate): string {
 function Frame({ title, note, children }: { title?: string; note?: string; children: React.ReactNode }) {
   const { t } = useT();
   const moneyLine = useMoneyLine();
+  const phoneOn = usePublicConfig()?.simulator === true;
   return (
     <div className="flex min-h-dvh flex-col bg-[var(--bg-grouped)]">
       <SkipLink />
@@ -130,10 +132,21 @@ function Frame({ title, note, children }: { title?: string; note?: string; child
           </div>
         )}
         {children}
-        {/* A farmer on a borrowed smartphone still needs to hear that the website is optional. */}
+        {/* A farmer on a borrowed smartphone hears about the phone menu, honestly:
+            no dial code has been applied for yet (docs/OVERVIEW.md §11). */}
         <p className="mt-8 flex items-start gap-3 rounded-notice bg-[var(--bg-cell)] px-4 py-3 text-subhead leading-relaxed text-[var(--label)]">
           <Glyph name="phone" className="mt-0.5 h-5 w-5 shrink-0 text-[var(--label-secondary)]" />
-          <span>{t('web.login.phoneNote', 'Selling from a basic phone? You do not need this website. Dial *384*7247# from any phone.')}</span>
+          <span>
+            {t('web.login.phoneNoteNoCode', 'Selling from a basic phone? The phone menu has no dial code yet.')}
+            {phoneOn && (
+              <>
+                {' '}
+                <Link to="/phone?as=farmer" className={`${textLinkCls} text-[var(--tint)]`}>
+                  {t('web.login.phoneTry', 'Try it in the demo phone.')}
+                </Link>
+              </>
+            )}
+          </span>
         </p>
         <Link to="/privacy" className="mt-2 inline-flex min-h-11 items-center self-center text-footnote text-[var(--tint)] underline underline-offset-4">
           {t('web.login.privacyLink', 'How F2M uses your information')}

@@ -1847,9 +1847,6 @@ export function FarmerDashboardPage() {
               <h2 id={ids.list} className="text-title3 text-[var(--label)]">
                 {t('web.farmer.listTitle', 'Sell your harvest')}
               </h2>
-              <p className="text-subhead leading-relaxed text-[var(--label-secondary)]">
-                {t('web.farmer.listDial', 'Or dial *384*7247# from any phone.')}
-              </p>
               <button type="button" className={btnLargeCls} onClick={() => setListing(true)}>
                 <Glyph name="plus" strokeWidth={2.25} className="h-5 w-5" />
                 {t('web.farmer.listCta', 'List a harvest')}
@@ -1883,7 +1880,7 @@ export function FarmerDashboardPage() {
               compact
               icon={<Glyph name="basket" />}
               title={t('web.farmer.noLotsTitle', 'Nothing on the market yet')}
-              body={t('web.farmer.noLotsBodyList', 'Tap List a harvest to put your produce on the market. You can also dial *384*7247# from any phone.')}
+              body={t('web.farmer.noLotsBodyTap', 'Tap List a harvest to put your produce on the market.')}
             />
           ) : (
             <div className="certificate overflow-hidden">

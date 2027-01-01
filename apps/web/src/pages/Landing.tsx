@@ -264,14 +264,16 @@ function Header() {
 }
 
 /** A basic-phone screen showing the real USSD home menu (catalog keys ussd.home.*).
- *  An illustration of a handset LCD: its greens are the screen's, not the app's. */
+ *  An illustration of a handset LCD: its greens are the screen's, not the app's.
+ *  No dial code on it: none has been applied for yet (docs/OVERVIEW.md §11),
+ *  so the screen is labelled a demo instead. */
 function UssdCard() {
   const { t } = useT();
   return (
     <figure className="w-[230px] rounded-[30px] bg-[#1c1c1e] p-3 shadow-[var(--shadow-raised)]">
       <div className="rounded-[18px] bg-[#c9d6a4] px-4 py-3.5 font-mono text-[13px] leading-[1.6] text-[#1a2005]">
         <div className="mb-1.5 flex justify-between text-[11px]">
-          <span>*384*7247#</span>
+          <span>{t('web.landing.ussdDemo', 'Demo')}</span>
           <span aria-hidden>▮▮▮</span>
         </div>
         <div className="font-bold">{t('web.landing.ussdHello', 'Hello {name}', { name: 'Ama' })}</div>
@@ -283,7 +285,6 @@ function UssdCard() {
         <div>{t('web.landing.ussd7', '7. Language')}</div>
       </div>
       <figcaption className="px-2 pb-0.5 pt-2 text-[12px] leading-snug text-[#c7c7cc]">
-        <span className="sr-only">{t('web.landing.ussdCaptionReg', 'After dialling *384*7247#:')} </span>
         {t('web.landing.ussdShortenedReg', "A registered farmer's menu, shortened")}
       </figcaption>
     </figure>
@@ -308,8 +309,8 @@ function Hero() {
           <h1 className={heroCls}>{withEm(t('web.landing.heroTitleFull', 'Sell your harvest from <em>any phone</em>, in your own language.'))}</h1>
           <p className={`mt-5 max-w-lg text-[var(--label-secondary)] ${introCls}`}>
             {t(
-              'web.landing.heroBodyDial',
-              'Dial *384*7247# and list what you have. Buyers across Ghana see your listing and make you an offer. When you accept, a driver on your road collects it.',
+              'web.landing.heroBodyAny',
+              'List your harvest from any basic phone. Buyers across Ghana make you an offer. When you accept, a driver on your road collects it.',
             )}
           </p>
           <div className="mt-8 flex max-w-sm flex-col gap-2">
@@ -326,9 +327,10 @@ function Hero() {
             </p>
           )}
           <p className={`mt-4 max-w-lg text-[var(--label-secondary)] ${bodyCls}`}>
+            {/* Honest about the code: none has been applied for (docs/OVERVIEW.md §11). */}
             {phoneOn
-              ? t('web.landing.pilotNote', 'During the pilot, the dial code works for invited testers. You can try it in your browser.')
-              : t('web.landing.pilotNoteNoPhone', 'During the pilot, the dial code works for invited testers.')}
+              ? t('web.landing.anyPhoneDemo', 'Works on any basic phone, with no internet. No dial code yet, so try it now in the demo phone.')
+              : t('web.landing.anyPhone', 'Works on any basic phone, with no internet. No dial code yet.')}
           </p>
           <p className={`mt-8 max-w-md border-t border-[var(--separator)] pt-4 text-[var(--label-secondary)] ${bodyCls}`}>
             {t('web.landing.heroBuyersAsk', 'Buying for a shop, a school kitchen or a processor?')}{' '}
@@ -374,7 +376,7 @@ function Hero() {
 function HowASaleWorks() {
   const { t } = useT();
   const steps = [
-    { glyph: 'phone', head: t('web.landing.how1', 'Dial *384*7247#'), line: t('web.landing.how1Line', 'List your bags from any phone.') },
+    { glyph: 'phone', head: t('web.landing.how1List', 'List your harvest'), line: t('web.landing.how1LineAny', 'From any phone, by menu or by voice.') },
     { glyph: 'basket', head: t('web.landing.how2', 'It is on the market'), line: t('web.landing.how2Line', 'Buyers across Ghana see it.') },
     { glyph: 'sms', head: t('web.landing.how3', 'A buyer makes an offer'), line: t('web.landing.how3Line', 'You get an SMS and a call in your language.') },
     { glyph: 'lock', head: t('web.landing.how4', 'The money is held'), line: t('web.landing.how4Line', 'A driver on your road collects the bags.') },

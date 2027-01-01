@@ -132,6 +132,8 @@ function nameTypedLately(msisdn: string): boolean {
   }
 }
 
+/** The code the demo dials. A placeholder: no real code has been applied for
+ *  (docs/OVERVIEW.md §11), so the screen always labels it a demo. */
 const SHORTCODE = '*384*7247#';
 
 /** A call's purpose in words, never the server's flow code. */
@@ -1027,7 +1029,8 @@ export function PhonePage() {
         {'\n\n'}
         {t('web.phone.idleScreen', 'Press Dial to open')}
         {'\n'}
-        {SHORTCODE}
+        {/* Only this demo answers the code: none has been applied for (docs/OVERVIEW.md §11). */}
+        {t('web.phone.demoCode', '{code} (demo)', { code: SHORTCODE })}
       </span>
     );
 
