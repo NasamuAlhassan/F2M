@@ -95,13 +95,15 @@ describe('SMS outbox (M11)', () => {
       .jpeg()
       .toBuffer();
     await addPhoto({ contractId: order.id, buffer, actor: { type: 'buyer', id: buyer.id } });
+    // A vision model's grade: the text quotes what it saw. (A stand-in's never does: see below.)
     setGradingProvider({
-      name: 'mock',
+      name: 'hf',
       grade: async () => ({
         gradeBand: 'B',
         confidence: 0.9,
         reasons: [{ criterion: 'rot', observation: 'clean intact tubers', bandForCriterion: 'B' }],
-        provider: 'mock',
+        provider: 'hf',
+        model: 'test/vision-model',
       }),
     });
     await runGrading(order.id);
@@ -145,12 +147,13 @@ describe('SMS outbox (M11)', () => {
       .toBuffer();
     await addPhoto({ contractId: order.id, buffer, actor: { type: 'buyer', id: buyer.id } });
     setGradingProvider({
-      name: 'mock',
+      name: 'hf',
       grade: async () => ({
         gradeBand: 'REJECT',
         confidence: 0.95,
         reasons: [{ criterion: 'rot', observation: 'wet rot present', bandForCriterion: 'REJECT' }],
-        provider: 'mock',
+        provider: 'hf',
+        model: 'test/vision-model',
       }),
     });
     await runGrading(order.id);
@@ -159,6 +162,63 @@ describe('SMS outbox (M11)', () => {
     expect(inbox[0]!.templateKey).toBe('sms.rejected');
     expect(inbox[0]!.message).toContain('rejected at grading: wet rot present');
     expect(inbox[0]!.message).toContain('listed again');
+    expect((await getLot(lot.id)).status).toBe('registered');
+  });
+
+  /** A yam order picked up and photographed, graded by the stand-in with `band`: its reason is rubric text, not a look at the photo. */
+  async function standinGraded(phone: string, band: 'B' | 'REJECT') {
+    await isolateYamLane();
+    const buyer = await testBuyer();
+    const farmer = await registerFarmer({ phone, name: 'Sms Standin', regionCode: 'AHAFO' });
+    const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'YAM', unitCode: 'HUNDRED', unitQty: 2, declaredBand: 'B' });
+    await createDemand({
+            buyerId: buyer.id,
+            commodityCode: 'YAM',
+            quantityKg: 500,
+            minBand: 'B',
+            basePricePerKg: 400,
+            windowStart: Date.now(),
+            windowEnd: Date.now() + 7 * DAY,
+            regionCode: 'AHAFO',
+          });
+    const order = await acceptFor(farmer.id, lot.id);
+    await pollPaymentsOnce();
+    await confirmPickup(order.id, { type: 'farmer', id: farmer.id });
+    const buffer = await sharp({ create: { width: 300, height: 200, channels: 3, background: { r: 120, g: 90, b: 50 } } })
+      .jpeg()
+      .toBuffer();
+    await addPhoto({ contractId: order.id, buffer, actor: { type: 'buyer', id: buyer.id } });
+    setGradingProvider({
+      name: 'mock',
+      grade: async () => ({
+        gradeBand: band,
+        confidence: 0.6,
+        reasons: [{ criterion: 'rot', observation: 'rubric says no rot visible', bandForCriterion: band }],
+        provider: 'mock',
+      }),
+    });
+    await runGrading(order.id);
+    return { farmer, lot };
+  }
+
+  it('texts a stand-in grade as a stand-in grade: no reason, and an inspector can be asked for', async () => {
+    const { farmer } = await standinGraded('0292000333', 'B');
+    const text = (await listNotificationsForPhone(farmer.phone))[0]!;
+    expect(text.templateKey).toBe('sms.gradedStandin');
+    expect(text.message).toContain('stand-in grade');
+    expect(text.message).toContain('GHS 600.00 is on its way to your MoMo now');
+    expect(text.message).toContain('inspector');
+    expect(text.message).not.toContain('rubric says no rot visible');
+    expect(text.message).not.toContain('Reason');
+  });
+
+  it('texts a stand-in rejection as a stand-in grade, with no reason', async () => {
+    const { farmer, lot } = await standinGraded('0292000444', 'REJECT');
+    const text = (await listNotificationsForPhone(farmer.phone))[0]!;
+    expect(text.templateKey).toBe('sms.rejectedStandin');
+    expect(text.message).toContain('stand-in grade');
+    expect(text.message).toContain('listed again');
+    expect(text.message).not.toContain('rubric says no rot visible');
     expect((await getLot(lot.id)).status).toBe('registered');
   });
 

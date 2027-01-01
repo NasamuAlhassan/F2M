@@ -319,17 +319,20 @@ export async function afterGrade(contract: Contract, grading: Grading): Promise<
         lotId: contract.lotId,
       });
 
-  // The grade reaches her phone the moment it exists — with the reason.
+  // The grade reaches her phone the moment it exists — with the reason a model or an inspector gave.
+  // A stand-in's "reason" is rubric text, not something seen in the photo: its text says it is a
+  // stand-in grade instead, and that she can ask for an inspector.
+  const standin = graderOf(grading)?.kind === 'standin';
   const farmer = await getFarmerById(contract.farmerId);
   if (farmer) {
     const commodityName = t(farmer.locale, commodity.nameKey);
-    const reason = result.reasons[0]?.observation ?? '';
+    const reason = standin ? '' : (result.reasons[0]?.observation ?? '');
     await queueSms(
             result.gradeBand === 'REJECT'
               ? {
                   phone: farmer.phone,
                   locale: farmer.locale,
-                  templateKey: 'sms.rejected',
+                  templateKey: standin ? 'sms.rejectedStandin' : 'sms.rejected',
                   params: { commodity: commodityName, reason },
                   contractId,
                   lotId: contract.lotId,
@@ -337,7 +340,7 @@ export async function afterGrade(contract: Contract, grading: Grading): Promise<
               : {
                   phone: farmer.phone,
                   locale: farmer.locale,
-                  templateKey: byInspector ? 'sms.gradedByInspector' : 'sms.graded',
+                  templateKey: byInspector ? 'sms.gradedByInspector' : standin ? 'sms.gradedStandin' : 'sms.graded',
                   params: {
                     commodity: commodityName,
                     band: t(farmer.locale, `band.${result.gradeBand}`),

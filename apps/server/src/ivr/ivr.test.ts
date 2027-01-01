@@ -1,4 +1,6 @@
 import {
+  addPhoto,
+  confirmPickup,
   createDemand,
   db,
   expireStaleVoiceCalls,
@@ -10,15 +12,19 @@ import {
   listVoiceCallsForPhone,
   MockPaymentProvider,
   placePendingVoiceCalls,
+  pollPaymentsOnce,
   registerFarmer,
   registerLot,
+  runGrading,
   schema,
+  setGradingProvider,
   setPaymentProvider,
   setTtsProvider,
 } from '@ftm/core';
 import { and, eq, inArray } from 'drizzle-orm';
 import { acceptFor, openOfferFor, testBuyer } from '@ftm/core/testing';
 import type { FastifyInstance } from 'fastify';
+import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildServer } from '../buildServer';
 
@@ -31,6 +37,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   setPaymentProvider(null);
+  setGradingProvider(null);
   await app.close();
 });
 
@@ -197,5 +204,49 @@ describe('voice/IVR (M16)', () => {
     expect(call.status).toBe('no_answer');
     expect(call.attempts).toBe(2);
     expect((await listNotificationsForPhone(farmer.phone)).some((n) => n.templateKey === 'sms.bidReceived')).toBe(true);
+  });
+});
+
+describe('the grade call', () => {
+  /** A yam order picked up, photographed and graded B by `grader`; what the farmer hears when she answers the grade call. */
+  async function gradeCall(phone: string, grader: 'hf' | 'mock'): Promise<string> {
+    const { farmer } = await openBid(phone);
+    const order = await acceptFor(farmer.id);
+    await pollPaymentsOnce();
+    await confirmPickup(order.id, { type: 'farmer', id: farmer.id });
+    // Different photos for each: a model's reading of the same photos would be reused for the next grade.
+    const buffer = await sharp({ create: { width: 300, height: 200, channels: 3, background: { r: 150, g: grader === 'hf' ? 110 : 100, b: 60 } } })
+      .jpeg()
+      .toBuffer();
+    await addPhoto({ contractId: order.id, buffer, actor: { type: 'buyer', id: order.buyerId } });
+    setGradingProvider({
+      name: grader,
+      grade: async () => ({
+        gradeBand: 'B',
+        confidence: 0.8,
+        reasons: [{ criterion: 'rot', observation: 'clean intact tubers', bandForCriterion: 'B' }],
+        provider: grader,
+        ...(grader === 'hf' ? { model: 'test/vision-model' } : {}),
+      }),
+    });
+    await runGrading(order.id);
+    await placePendingVoiceCalls();
+    const call = (await listVoiceCallsForPhone(farmer.phone)).find((c) => c.flow === 'grade')!;
+    return voiceLeg(call.id, phone, `grade-${phone}`);
+  }
+
+  it('says what the vision model saw', async () => {
+    const heard = await gradeCall('+233207770391', 'hf');
+    expect(heard).toContain('The reason given: clean intact tubers');
+    expect(heard).toContain('Press 1 if you agree');
+  });
+
+  it('calls a stand-in grade one, gives no reason, and says an inspector can check it', async () => {
+    const heard = await gradeCall('+233207770392', 'mock');
+    expect(heard).toContain('stand-in grade');
+    expect(heard).toContain('inspector');
+    expect(heard).not.toContain('clean intact tubers');
+    expect(heard).not.toContain('reason');
+    expect(heard).toContain('Press 1 if you agree');
   });
 });

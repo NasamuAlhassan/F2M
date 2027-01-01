@@ -8,6 +8,7 @@ import {
   getContract,
   getFarmerByPhone,
   finishedGradings,
+  graderOf,
   t,
   type I18nText,
 } from '@ftm/core';
@@ -26,9 +27,12 @@ async function gradeSay(ctx: IvrCtx): Promise<I18nText[]> {
   const commodity = getCommodityById(contract.commodityId);
   const grading = (await finishedGradings(contract.id))[0];
   const reasons = grading?.reasons ? (JSON.parse(grading.reasons) as Array<{ observation: string }>) : [];
+  // A stand-in's "reason" is rubric text, not something seen in the photos: she hears that it is a
+  // stand-in grade and that an inspector can check it, and no reason.
+  const standin = grading ? graderOf(grading)?.kind === 'standin' : false;
   return [
     {
-      key: 'voice.grade.intro',
+      key: standin ? 'voice.grade.introStandin' : 'voice.grade.intro',
       params: {
         commodity: t(ctx.locale, commodity.nameKey),
         band: t(ctx.locale, `band.${contract.finalGrade}`),
@@ -36,7 +40,7 @@ async function gradeSay(ctx: IvrCtx): Promise<I18nText[]> {
         rest: formatGhs(orderTotal(contract) - advanceFor(contract)),
         // The whole sum, for the translations still worded around one figure (see ussd/screens/lots.ts).
         amount: formatGhs(orderTotal(contract)),
-        reason: reasons[0]?.observation ?? '',
+        reason: standin ? '' : (reasons[0]?.observation ?? ''),
       },
     },
     { key: contract.state === 'GRADED' && grading?.provider !== 'inspector' ? 'voice.grade.menu' : 'voice.grade.menuNoDispute' },
