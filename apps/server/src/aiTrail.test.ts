@@ -1,7 +1,10 @@
 import {
   acceptJob,
   addPhoto,
+  agreeGrading,
+  config,
   confirmJobPickup,
+  confirmPickup,
   createDemand,
   db,
   getCommodityByCode,
@@ -19,6 +22,7 @@ import {
   setPaymentProvider,
 } from '@ftm/core';
 import { acceptFor, testBuyer, testBuyerToken, testLoginToken, testToken } from '@ftm/core/testing';
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -72,7 +76,20 @@ const trailOf = async (id: string, token: string) => {
 };
 
 /** A cowpea sale, bid on directly by the buyer, picked up by a driver and graded from a photo. */
-async function gradedDeal(opts: { voice?: 'speech' | 'keypad'; grader?: 'hf' | 'standin'; channel?: 'ussd' | 'ivr' | 'web' } = {}) {
+async function gradedDeal(opts: { voice?: 'speech' | 'keypad'; grader?: 'hf' | 'standin' | 'reject'; channel?: 'ussd' | 'ivr' | 'web'; transport?: boolean } = {}) {
+  if (opts.grader === 'reject') {
+    // Only a real model (or an inspector) rejects: the stand-in never does.
+    setGradingProvider({
+      name: 'hf',
+      grade: async () => ({
+        gradeBand: 'REJECT',
+        confidence: 0.9,
+        reasons: [{ criterion: 'mould', observation: 'Mould through the bags', bandForCriterion: 'REJECT' }],
+        provider: 'hf',
+        model: MODEL,
+      }),
+    });
+  }
   if (opts.grader === 'hf') {
     setGradingProvider({
       name: 'hf',
@@ -106,16 +123,24 @@ async function gradedDeal(opts: { voice?: 'speech' | 'keypad'; grader?: 'hf' | '
   const order = await acceptFor(farmer.id, lot.id);
   await pollPaymentsOnce();
   const driver = await registerDriver({ phone: phone(), name: 'Kofi Trail', regionCode: 'UPPER_EAST', vehicleClassCode: 'van', pin: '1234' });
-  const job = await requestTransport(order.id, buyer.id, undefined, driver.id);
-  await acceptJob(job.id, driver.id);
-  await pollPaymentsOnce();
-  await confirmJobPickup(job.id, driver.id);
+  let jobId: string | null = null;
+  if (opts.transport === false) {
+    // The buyer collects: no driver, no job.
+    await confirmPickup(order.id, { type: 'farmer', id: farmer.id });
+  } else {
+    const job = await requestTransport(order.id, buyer.id, undefined, driver.id);
+    await acceptJob(job.id, driver.id);
+    await pollPaymentsOnce();
+    await confirmJobPickup(job.id, driver.id);
+    jobId = job.id;
+  }
   // Each sale's own photo: a real reading of the same photo would be reused, and this suite checks each grader apart.
   const buffer = await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 120 + seq * 7, g: 170, b: 140 } } }).jpeg().toBuffer();
   await addPhoto({ contractId: order.id, buffer, actor: { type: 'buyer', id: buyer.id } });
   await runGrading(order.id);
   return {
     contractId: order.id,
+    jobId,
     farmer,
     buyerToken: await testBuyerToken(),
     farmerToken: await testToken('farmer', farmer.id, farmer.phone),
@@ -222,5 +247,39 @@ describe('AI at work on the deal page', () => {
     for (const token of [d.farmerToken, d.buyerToken, d.driverToken]) {
       expect(JSON.stringify(await trailOf(d.contractId, token))).not.toMatch(/risk|flag/i);
     }
+  });
+});
+
+describe('who decided the grade, said honestly', () => {
+  it('a real model’s REJECT refunds the buyer at once: nobody let it stand', async () => {
+    const d = await gradedDeal({ grader: 'reject' });
+    const trail = await trailOf(d.contractId, d.buyerToken);
+    expect(trail.grade).toMatchObject({ mark: 'ai', band: 'REJECT', decision: 'refunded', decidedBy: null, openUntil: null });
+    expect((await trailOf(d.contractId, d.farmerToken)).grade.decision).toBe('refunded');
+  });
+
+  it('the buyer’s receipt inside the farmer’s window closes it early: not the farmer letting it stand', async () => {
+    const d = await gradedDeal();
+    expect((await trailOf(d.contractId, d.buyerToken)).grade.decision).toBe('open');
+    // "I have received the goods" straight after the grade, while the farmer could still question it.
+    const received = await app.inject({ method: 'POST', url: `/api/jobs/${d.jobId}/deliver`, headers: { authorization: `Bearer ${d.buyerToken}` } });
+    expect(received.statusCode, received.body).toBe(200);
+    const trail = await trailOf(d.contractId, d.buyerToken);
+    expect(trail.grade).toMatchObject({ decision: 'closedEarly', decidedBy: 'farmer', openUntil: null });
+  });
+
+  it('the farmer let the grade stand when they agreed, or when their window ran out', async () => {
+    // Agreed on the phone: with no driver, that hands the goods to the buyer at once.
+    const agreed = await gradedDeal({ transport: false });
+    await agreeGrading(agreed.contractId, agreed.farmer.id);
+    expect((await trailOf(agreed.contractId, agreed.buyerToken)).grade.decision).toBe('accepted');
+
+    // Said nothing until the window closed.
+    const quiet = await gradedDeal();
+    await db
+      .update(schema.contracts)
+      .set({ gradedAt: Date.now() - config.DISPUTE_WINDOW_MINUTES * 60_000 - 60_000 })
+      .where(eq(schema.contracts.id, quiet.contractId));
+    expect((await trailOf(quiet.contractId, quiet.buyerToken)).grade.decision).toBe('accepted');
   });
 });
