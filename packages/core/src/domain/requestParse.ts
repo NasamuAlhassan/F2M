@@ -3,7 +3,7 @@ import { aiAssistEnabled, understandRequest, type RequestFields } from './aiAssi
 import { TOWNS } from './places';
 import { listCommodities, listRegions } from './registries';
 import { findCommodity } from './voiceParse';
-import { MAX_UNIT_QTY, phraseAt, readQuantity, sameWord, scanNumbers, type NumberMention } from './voiceListings';
+import { MAX_UNIT_QTY, phraseAt, sameWord, scanNumbers, type NumberMention } from './voiceListings';
 
 /**
  * A buyer's request, typed in plain words, read by rules first (docs/VISION.md §6):
@@ -74,13 +74,22 @@ const WEEKDAYS: Array<{ full: string; short: RegExp; day: number }> = [
 ];
 const DAY_LEAD = /^(by|on|next|this|before|until|till|coming|latest)$/;
 
+const UNIT_AFTER_SLASH = /\s*\/\s*(?=(?:kgs?|kilos?|kilograms?|kilogrammes?|bags?|sacks?|crates?|baskets?|bowls?|olonkas?|tubers?|bunch(?:es)?|hundreds?)\b)/gi;
+/** "5pm", "5 p.m.", "10:30", "5 o'clock": a time of day is never an amount, and the delivery day is all the form takes. */
+const CLOCK = /\b\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\b\.?|o'?\s?clock\b)|\b\d{1,2}:\d{2}\b/gi;
+
 /**
  * The sentence as tokens, keeping "4.50" and "2,000" whole and splitting what people glue
- * ("500kg", "GHS6", "2t"). `original` keeps the buyer's capitals, position for position,
- * so a short town name ("Wa", "Ho") counts only when written as a name.
+ * ("500kg", "GHS6", "2t"). "5/kg" reads as "5 per kg". `original` keeps the buyer's capitals,
+ * position for position, so a short town name ("Wa", "Ho") counts only when written as a name.
  */
 function tokenise(text: string): { tokens: string[]; original: string[] } {
-  const original = text.replace(/(\d),(?=\d{3}\b)/g, '$1').match(/\d+(?:\.\d+)?|[A-Za-z]+/g) ?? [];
+  const original =
+    text
+      .replace(/(\d),(?=\d{3}\b)/g, '$1')
+      .replace(CLOCK, ' ')
+      .replace(UNIT_AFTER_SLASH, ' per ')
+      .match(/\d+(?:\.\d+)?|[A-Za-z]+/g) ?? [];
   return { tokens: original.map((w) => w.toLowerCase()), original };
 }
 
@@ -114,20 +123,34 @@ export function accraDayAfter(days: number, now: number): string {
 // ── The parts ────────────────────────────────────────────────────────────────
 
 interface Mention extends NumberMention {
-  kind: 'money' | 'time' | 'dayOfMonth' | 'tonnes' | 'perKg' | 'weight' | 'count';
+  kind: 'money' | 'year' | 'time' | 'dayOfMonth' | 'tonnes' | 'perKg' | 'perUnit' | 'weight' | 'count';
 }
+
+/** A year written with a date: "15 March 2027", "March 15, 2027", "the 15th 2027". */
+const yearOf = (tokens: string[], i: number): number | null => {
+  const tk = tokens[i] ?? '';
+  if (!/^\d{4}$/.test(tk) || Number(tk) < 2000 || Number(tk) > 2100) return null;
+  const prev = tokens[i - 1] ?? '';
+  return monthOf(prev) !== null || ORDINAL.test(prev) || monthOf(tokens[i - 2]) !== null ? Number(tk) : null;
+};
 
 function classify(tokens: string[]): Mention[] {
   return scanNumbers(tokens).map((n) => {
     const next = tokens[n.end + 1] ?? '';
+    const after = tokens[n.end + 2] ?? '';
     const prev = tokens[n.start - 1] ?? '';
     let kind: Mention['kind'] = 'count';
-    if (n.isWeight) kind = 'weight';
-    else if (MONEY_AFTER.test(next) || MONEY_BEFORE.test(prev)) kind = 'money';
+    // "GHS 5 kg" is a price, as "GHS 5 per kg" is.
+    if (MONEY_BEFORE.test(prev)) kind = 'money';
+    else if (n.isWeight) kind = 'weight';
+    else if (MONEY_AFTER.test(next)) kind = 'money';
+    else if (n.start === n.end && yearOf(tokens, n.start) !== null) kind = 'year';
     else if (TIME_UNIT.test(next)) kind = 'time';
     else if (monthOf(next) !== null || ORDINAL.test(next) || (monthOf(prev) !== null && Number.isInteger(n.value) && n.value <= 31)) kind = 'dayOfMonth';
-    else if (TONNE.test(next) || (next === 'metric' && TONNE.test(tokens[n.end + 2] ?? ''))) kind = 'tonnes';
-    else if (PER.test(next) && KG.test(tokens[n.end + 2] ?? '')) kind = 'perKg';
+    else if (TONNE.test(next) || (next === 'metric' && TONNE.test(after))) kind = 'tonnes';
+    else if (PER.test(next) && KG.test(after)) kind = 'perKg';
+    // "450 per bag", "300 a bag": a price with no currency named, never 450 bags.
+    else if (PER.test(next) && CONTAINER.test(after)) kind = 'perUnit';
     return { ...n, kind };
   });
 }
@@ -181,6 +204,39 @@ function readCrop(text: string, tokens: string[]): string | undefined {
   return localCrop(tokens);
 }
 
+/** A count of containers, the word for them, and their size when the buyer gave one. */
+interface Pack {
+  count: number;
+  word: string;
+  size?: number;
+}
+
+/**
+ * Counts that sit right by their container: "30 crates", "ten 25 kg bags", "20 sacks of 50 kg".
+ * A number anywhere else ("bags, 12 of them", a year, a day count) is not a count of anything.
+ */
+function readPacks(tokens: string[], sizing: Mention[]): Pack[] {
+  const weightAt = (i: number) => sizing.find((m) => m.kind === 'weight' && m.start === i);
+  const packs: Pack[] = [];
+  for (const n of sizing) {
+    if (n.kind !== 'count') continue;
+    const sizeFirst = weightAt(n.spanEnd + 1);
+    const at = sizeFirst ? sizeFirst.spanEnd + 1 : n.spanEnd + 1;
+    const word = tokens[at] ?? '';
+    if (!CONTAINER.test(word)) continue;
+    const size = sizeFirst?.value ?? (tokens[at + 1] === 'of' ? weightAt(at + 2)?.value : undefined);
+    packs.push({ count: n.value, word, ...(size !== undefined ? { size } : {}) });
+  }
+  // "a 100 kg bag of maize": one of them.
+  if (packs.length === 0 && !sizing.some((m) => m.kind === 'count')) {
+    for (const w of sizing) {
+      const word = tokens[w.spanEnd + 1] ?? '';
+      if (CONTAINER.test(word) && /^(a|one)$/.test(tokens[w.start - 1] ?? '')) packs.push({ count: 1, word, size: w.value });
+    }
+  }
+  return packs;
+}
+
 function readQuantityPart(tokens: string[], mentions: Mention[], crop: string | undefined): Pick<RequestFields, 'unitCode' | 'unitQty' | 'quantityKg'> {
   const tonnes = [...new Set(mentions.filter((m) => m.kind === 'tonnes').map((m) => m.value))];
   // "a tonne", "half a tonne": no digit, still a weight.
@@ -196,18 +252,26 @@ function readQuantityPart(tokens: string[], mentions: Mention[], crop: string | 
   if (tonnes.length > 1) return {}; // two different tonnages: the buyer says which
 
   const sizing = mentions.filter((m) => m.kind === 'count' || m.kind === 'weight');
-  const commodity = crop ? listCommodities().find((c) => c.code === crop) : undefined;
-  if (commodity) {
-    const unit = pickUnit(commodity.units, tokens, sizing.filter((m) => m.kind === 'weight').map((m) => m.value));
-    // A count needs its container named: "30 crates". A bare "200 maize" is not read.
-    const names = commodity.units.flatMap(unitWords);
-    if (unit && tokens.some((tk) => names.some((w) => sameWord(tk, w)))) {
-      const qty = readQuantity(tokens, sizing, names, unit.kgPerUnit);
-      if (qty !== null && Number.isInteger(qty) && qty <= MAX_UNIT_QTY) return { unitCode: unit.code, unitQty: qty };
-    }
+  const packs = readPacks(tokens, sizing);
+  if (packs.length > 0) {
+    // Two different amounts ("20 bags… no, 30 bags"): the buyer says which.
+    if (new Set(packs.map((p) => `${p.count}|${p.size ?? ''}|${p.word.replace(/e?s$/, '')}`)).size > 1) return {};
+    const { count, word, size } = packs[0]!;
+    if (!Number.isInteger(count) || count <= 0 || count > MAX_UNIT_QTY) return {};
+    const commodity = crop ? listCommodities().find((c) => c.code === crop) : undefined;
+    // The crop's own unit by that name, sized by what the buyer said, else the common one.
+    const named = commodity?.units.filter((u) => unitWords(u).some((w) => sameWord(word, w))) ?? [];
+    const otherWeights = sizing.filter((m) => m.kind === 'weight').map((m) => m.value);
+    const unit = pickUnit(named, [word], size !== undefined ? [size] : otherWeights);
+    if (unit && (size === undefined || size === unit.kgPerUnit)) return { unitCode: unit.code, unitQty: count };
+    // A container the crop is not sold in, or no crop: only its stated size makes it an amount.
+    if (size !== undefined && size > 0 && count * size <= MAX_KG) return { quantityKg: Math.round(count * size * 1000) / 1000 };
+    return {};
   }
-  // "500 kg of maize": a weight that is not the size of a container.
-  const loose = [...new Set(sizing.filter((m) => m.kind === 'weight' && !CONTAINER.test(tokens[m.spanEnd + 1] ?? '')).map((m) => m.value))];
+  // "500 kg of maize": a weight that is not the size of a container ("50 kg bags", "bags of 50 kg", "100 kg each").
+  const isSize = (m: Mention) =>
+    CONTAINER.test(tokens[m.spanEnd + 1] ?? '') || tokens[m.spanEnd + 1] === 'each' || (tokens[m.start - 1] === 'of' && CONTAINER.test(tokens[m.start - 2] ?? ''));
+  const loose = [...new Set(sizing.filter((m) => m.kind === 'weight' && !isSize(m)).map((m) => m.value))];
   if (loose.length === 1 && loose[0]! > 0 && loose[0]! <= MAX_KG) return { quantityKg: loose[0]! };
   return {};
 }
@@ -215,9 +279,17 @@ function readQuantityPart(tokens: string[], mentions: Mention[], crop: string | 
 function readPricePart(tokens: string[], mentions: Mention[], crop: string | undefined): number | undefined {
   const commodity = crop ? listCommodities().find((c) => c.code === crop) : undefined;
   const perKg = new Set<number>();
+  const perUnit = (value: number, word: string) => {
+    const unit = commodity ? pickUnit(commodity.units, [word], []) : undefined;
+    if (unit && unit.kgPerUnit > 0) perKg.add(Math.round((value / unit.kgPerUnit) * 100) / 100);
+  };
   for (const m of mentions) {
     if (m.kind === 'perKg') {
       perKg.add(m.value);
+      continue;
+    }
+    if (m.kind === 'perUnit') {
+      perUnit(m.value, tokens[m.end + 2] ?? '');
       continue;
     }
     if (m.kind !== 'money') continue;
@@ -226,12 +298,8 @@ function readPricePart(tokens: string[], mentions: Mention[], crop: string | und
     if (MONEY_AFTER.test(tokens[at] ?? '')) at += tokens[at] === 'ghana' ? 2 : 1;
     if (PER.test(tokens[at] ?? '')) at += 1;
     const word = tokens[at] ?? '';
-    if (KG.test(word)) {
-      perKg.add(m.value);
-    } else if (commodity) {
-      const unit = pickUnit(commodity.units, [word], []);
-      if (unit && unit.kgPerUnit > 0) perKg.add(Math.round((m.value / unit.kgPerUnit) * 100) / 100);
-    }
+    if (KG.test(word)) perKg.add(m.value);
+    else perUnit(m.value, word);
     // No "per" word: a total or a budget, not a price per kilo. Left for the buyer.
   }
   if (perKg.size !== 1) return undefined;
@@ -239,9 +307,16 @@ function readPricePart(tokens: string[], mentions: Mention[], crop: string | und
   return value > 0 && value <= MAX_PRICE_PER_KG_GHS ? value : undefined;
 }
 
-function readGrade(tokens: string[]): 'A' | 'B' | 'C' | undefined {
-  for (let i = 0; i + 1 < tokens.length; i += 1) {
-    if (/^(grade|class)$/.test(tokens[i]!) && /^[abc]$/.test(tokens[i + 1]!)) return tokens[i + 1]!.toUpperCase() as 'A' | 'B' | 'C';
+/** Words "a" goes before as an article: "any grade a tonne" names no grade. */
+const ARTICLE_NOUN = (w: string) =>
+  TONNE.test(w) || KG.test(w) || CONTAINER.test(w) || TIME_UNIT.test(w) || /^(few|lot|little|bit|half|quarter|dozen|thousand|truck|trucks|load|loads)$/.test(w);
+
+function readGrade(text: string, tokens: string[]): 'A' | 'B' | 'C' | undefined {
+  // The letter right after the word, spaces only between: "any grade, a tonne" names none.
+  for (const m of text.matchAll(/\b(?:grade|class)[ \t]+([abc])\b(?:[ \t]+([a-z]+))?/gi)) {
+    const letter = m[1]!;
+    if (letter === 'a' && m[2] && ARTICLE_NOUN(m[2].toLowerCase())) continue;
+    return letter.toUpperCase() as 'A' | 'B' | 'C';
   }
   const lower = ` ${tokens.join(' ')} `;
   if (/ (premium|export quality|top quality|best quality) /.test(lower)) return 'A';
@@ -311,6 +386,13 @@ function readDays(tokens: string[], mentions: Mention[], today: number): number 
     if (tokens[at] === 'of') at += 1;
     const named = monthOf(tokens[at]) ?? monthOf(tokens[m.start - 1]);
     const d = new Date(today);
+    // A year as written: "15 March 2028" is not this March; a day already past is no delivery day.
+    const year = yearOf(tokens, monthOf(tokens[at]) !== null ? at + 1 : at);
+    if (named !== null && year !== null) {
+      const day = Date.UTC(year, named - 1, m.value);
+      if (new Date(day).getUTCDate() !== m.value || day < today) continue;
+      return Math.round((day - today) / DAY_MS);
+    }
     if (named === null) {
       // "by the 15th": this month's, or next month's once it has passed.
       if (!ORDINAL.test(tokens[m.end + 1] ?? '')) continue;
@@ -368,7 +450,7 @@ export function parseRequestRules(text: string, now: number = Date.now()): Reque
   Object.assign(out, readQuantityPart(tokens, mentions, crop));
   const price = readPricePart(tokens, mentions, crop);
   if (price !== undefined) out.pricePerKgGhs = price;
-  const grade = readGrade(tokens);
+  const grade = readGrade(text.slice(0, 600), tokens);
   if (grade) out.minBand = grade;
   Object.assign(out, readPlace(tokens, original));
   const today = accraToday(now);
@@ -435,7 +517,6 @@ export async function readRequest(text: string, opts: { ai?: boolean; now?: numb
   let ai: RequestRead['ai'] = enabled ? 'skipped' : 'off';
   if (enabled && opts.ai !== false && modelCouldHelp(text, sources)) {
     const answer = await understandRequest(text);
-    let added = false;
     if (answer) {
       const suggested: RequestFields = { ...answer };
       if (answer.windowDays !== undefined) suggested.deliverBy = accraDayAfter(answer.windowDays, now);
@@ -443,13 +524,17 @@ export async function readRequest(text: string, opts: { ai?: boolean; now?: numb
         if (sources[part] || !has(suggested, part)) continue;
         for (const key of FIELDS_OF[part]) if (suggested[key] !== undefined) (fields as Record<string, unknown>)[key] = suggested[key];
         sources[part] = 'ai';
-        added = true;
       }
-      // A unit only counts for the crop the request ends up with.
+      // A unit only counts for the crop the request ends up with, and a count with no unit
+      // is no amount: the rules refuse "12 of them" on purpose, and so does this.
       const crop = fields.commodityCode ? listCommodities().find((c) => c.code === fields.commodityCode) : undefined;
       if (fields.unitCode && !crop?.units.some((u) => u.code === fields.unitCode)) delete fields.unitCode;
+      if (sources.quantity === 'ai' && fields.unitQty !== undefined && !fields.unitCode) {
+        delete fields.unitQty;
+        if (fields.quantityKg === undefined) delete sources.quantity;
+      }
     }
-    ai = added ? 'used' : 'nothing';
+    ai = Object.values(sources).includes('ai') ? 'used' : 'nothing';
   }
   const missing = NEEDED.filter((p) => !sources[p]);
   return { fields, sources, missing, ai, aiCouldHelp: enabled && ai === 'skipped' && modelCouldHelp(text, sources) };
