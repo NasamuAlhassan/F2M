@@ -18,26 +18,26 @@ export function InspectionCard({ view, sample, queryKey }: { view: DealView; sam
   const [asking, setAsking] = useState(false);
   const list = view.inspections ?? [];
   if (view.viewer === 'driver' || (list.length === 0 && !view.canRequestInspection)) return null;
-  // Asked already, yet this side can still act: a farmer holding a disputed grade for that inspector.
-  const holding = !!view.canRequestInspection && list.some((i) => i.status === 'requested' || i.status === 'assigned');
-  const askLabel = holding ? t('web.inspect.hold', 'Hold the new grade for the inspector') : t('web.inspect.ask', 'Ask for an inspector');
+  // The farmer may ask while the buyer's request is open: asking disputes the grade (D-070).
+  const disputes = !!view.canRequestInspection && view.viewer === 'farmer' && view.deal.state === 'GRADED' && view.next?.action === 'review_grade';
 
   return (
     <>
       <ListSection
         header={t('web.inspect.title', 'Independent inspection')}
-        footer={
-          view.canRequestInspection && !holding
-            ? t('web.inspect.footer', 'F2M sends someone who is neither the buyer nor the farmer to look at the produce.')
-            : undefined
-        }
+        footer={view.canRequestInspection ? t('web.inspect.footer', 'F2M sends someone who is neither the buyer nor the farmer to look at the produce.') : undefined}
       >
         {list.map((i) => (
           <InspectionRows key={i.id} inspection={i} view={view} />
         ))}
-        {view.canRequestInspection && <ListRow title={askLabel} onClick={() => setAsking(true)} />}
+        {view.canRequestInspection && (
+          <ListRow
+            title={disputes ? t('web.inspect.askDisputeRow', 'Dispute the grade: ask for an inspector') : t('web.inspect.ask', 'Ask for an inspector')}
+            onClick={() => setAsking(true)}
+          />
+        )}
       </ListSection>
-      {asking && <AskSheet view={view} holding={holding} sample={sample} queryKey={queryKey} onClose={() => setAsking(false)} />}
+      {asking && <AskSheet view={view} disputes={disputes} sample={sample} queryKey={queryKey} onClose={() => setAsking(false)} />}
     </>
   );
 }
@@ -117,7 +117,7 @@ function InspectionRows({ inspection: i, view }: { inspection: Inspection; view:
   );
 }
 
-function AskSheet({ view, holding, sample, queryKey, onClose }: { view: DealView; holding: boolean; sample: boolean; queryKey: QueryKey; onClose: () => void }) {
+function AskSheet({ view, disputes, sample, queryKey, onClose }: { view: DealView; disputes: boolean; sample: boolean; queryKey: QueryKey; onClose: () => void }) {
   const { t } = useT();
   const queryClient = useQueryClient();
   const [reason, setReason] = useState('');
@@ -127,7 +127,7 @@ function AskSheet({ view, holding, sample, queryKey, onClose }: { view: DealView
       await api(`/api/deals/${view.deal.id}/inspection`, { method: 'POST', body: JSON.stringify({ reason: reason.trim() || undefined }) });
     },
     onSuccess: () => {
-      toast(holding ? t('web.inspect.held', 'Done. The new grade waits for the inspector.') : t('web.inspect.asked', 'Asked. F2M will choose an inspector.'));
+      toast(t('web.inspect.asked', 'Asked. F2M will choose an inspector.'));
       void queryClient.invalidateQueries({ queryKey });
       onClose();
     },
@@ -136,13 +136,15 @@ function AskSheet({ view, holding, sample, queryKey, onClose }: { view: DealView
       if (err instanceof ApiError && err.status === 409) void queryClient.invalidateQueries({ queryKey });
     },
   });
-  // What the server does: grading waits only once someone has been sent (or the farmer
-  // appeals a disputed grade), and only for a limited time. A request alone holds nothing.
+  // What the server does. Before a grade, AI grading waits only once someone has been sent, and
+  // only for a limited time: a request alone holds nothing. A disputed grade is always the
+  // inspector's to give, and the farmer's asking inside their grade window is that dispute (D-070).
   const state = view.deal.state;
-  const promise =
-    state === 'DISPUTED' && view.viewer === 'farmer'
-      ? t('web.inspect.askAppeal', "Grading waits for the inspector for a limited time. If they report first, what they find is the sale's grade.")
-      : state === 'FUNDS_HELD' || state === 'PICKUP_CONFIRMED' || state === 'DISPUTED'
+  const promise = disputes
+    ? t('web.inspect.askDispute', 'This disputes the grade. An independent inspector grades the produce, and their grade is final.')
+    : state === 'DISPUTED'
+      ? t('web.inspect.askDisputed', 'The grade is disputed. An independent inspector grades the produce, and their grade is final.')
+      : state === 'FUNDS_HELD' || state === 'PICKUP_CONFIRMED'
         ? t('web.inspect.askEarly', "If their report comes before the produce is graded, it is the sale's grade. If the grade comes first, the report is kept as evidence.")
         : state === 'GRADED'
           ? t('web.inspect.askGraded', 'The report is kept as evidence. It becomes the grade only if the grade is being questioned when it arrives.')
@@ -150,19 +152,17 @@ function AskSheet({ view, holding, sample, queryKey, onClose }: { view: DealView
 
   return (
     <ConfirmSheet
-      title={holding ? t('web.inspect.holdTitle', 'Hold the new grade for the inspector?') : t('web.inspect.askTitle', 'Ask for an inspector?')}
+      title={disputes ? t('web.inspect.askDisputeTitle', 'Dispute the grade?') : t('web.inspect.askTitle', 'Ask for an inspector?')}
       body={promise}
-      confirm={holding ? t('web.inspect.holdConfirm', 'Hold the grade') : t('web.inspect.askConfirm', 'Ask for an inspector')}
+      confirm={t('web.inspect.askConfirm', 'Ask for an inspector')}
       busy={ask.isPending}
       error={ask.error ? errorText(ask.error, t, t('web.inspect.askFailed', 'That did not go through. Try again.')) : null}
       onConfirm={() => ask.mutate()}
       onClose={onClose}
     >
-      {!holding && (
       <FormField id="inspection-reason" label={t('web.inspect.reason', 'Why? (optional)')}>
         <textarea id="inspection-reason" className={`${inputCls} min-h-24 py-3 leading-snug`} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
       </FormField>
-      )}
     </ConfirmSheet>
   );
 }

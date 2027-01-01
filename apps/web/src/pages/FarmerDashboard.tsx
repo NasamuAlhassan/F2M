@@ -1458,7 +1458,8 @@ function saleStatus(state: string, t: Translate): { title: string; next: string 
     case 'DISPUTED':
       return {
         title: t('web.farmer.status.DISPUTED', 'The grade is being checked'),
-        next: t('web.farmer.next.DISPUTED', 'Open the sale to follow what happens. What is still held stays with F2M until then.'),
+        // Every dispute goes to an independent inspector, whose grade is final (the owner's rule, 2027-01-01).
+        next: t('web.farmer.next.DISPUTEDInspector', 'An independent inspector will grade it, and their grade is final. What is still held stays with F2M until then.'),
       };
     case 'RECEIVED':
       return {

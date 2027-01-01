@@ -108,7 +108,6 @@ export type NextAction =
   | 'securing_transport'
   | 'go_to_pickup'
   | 'grade'
-  | 'regrade'
   | 'review_grade'
   | 'deliver'
   | 'confirm_receipt'

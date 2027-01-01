@@ -356,7 +356,6 @@ const ACTION_GLYPH: Partial<Record<string, string>> = {
   securing_transport: 'lock',
   go_to_pickup: 'route',
   grade: 'camera',
-  regrade: 'camera',
   review_grade: 'scale',
   deliver: 'route',
   confirm_receipt: 'basket',
@@ -603,7 +602,8 @@ function NextStep({ view, sample, queryKey }: { view: DealView; sample: boolean;
 
   // The driver: their own tap first, and whose turn the sale is on under it.
   if (viewer === 'driver' && (drv || next?.actor === 'driver')) {
-    const gradingRuns = next && next.actor !== 'driver' && ['grade', 'regrade', 'review_grade'].includes(next.action);
+    // Not while an inspector is expected (a disputed grade): they may need to see the produce.
+    const gradingRuns = next && next.actor !== 'driver' && ['grade', 'review_grade'].includes(next.action);
     return withSheets(
       <>
         {drv ? (
@@ -914,14 +914,10 @@ const OLDER_PAGE_STEPS: Partial<Record<string, { title: (t: T, grade: string | n
     body: (t) => t('web.deal.gradeBody', 'Add the photos from pickup. The grade sets the final price.'),
     button: (t) => t('web.deal.openRecord', 'Open the full record'),
   },
-  regrade: {
-    title: (t) => t('web.deal.regradeTitle', 'The farmer questioned the grade'),
-    body: (t) => t('web.deal.regradeBody', 'Add clearer photos so the produce can be graded again.'),
-    button: (t) => t('web.deal.openRecord', 'Open the full record'),
-  },
   review_grade: {
     title: (t, grade) => t('web.deal.reviewGradeTitle', 'Your produce was graded {grade}', { grade: grade ?? '' }),
-    body: (t) => t('web.deal.reviewGradeBody', 'If you think the grade is wrong, you can question it before the time runs out.'),
+    // Every dispute goes to an independent inspector, whose grade is final (the owner's rule, 2027-01-01).
+    body: (t) => t('web.deal.reviewGradeBodyInspector', 'If you think the grade is wrong, ask for an inspector on this page before the time runs out. Their grade is final.'),
     button: (t) => t('web.deal.openDesk', 'Open my desk'),
   },
 };
@@ -968,7 +964,6 @@ function WAITING_TEXT(t: T, view: DealView, who: string, hours: number | null): 
         ? t('web.deal.waitAtFarm', '{who} is at the farm', { who })
         : t('web.deal.waitGoPickup', '{who} is on the way to the farm', { who });
     case 'grade':
-    case 'regrade':
       return t('web.deal.waitGrade', 'Waiting for the produce to be graded');
     case 'review_grade':
       if (deal.finalGrade === 'REJECT')

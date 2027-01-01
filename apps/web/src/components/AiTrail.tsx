@@ -346,8 +346,12 @@ export function AiTrail({ view, sample }: { view: DealView; sample: boolean }) {
           return farmer
             ? t('web.trail.openBy', '{farmer} can question it until {time}', { farmer, time: dateTime(grade.openUntil, code) })
             : t('web.trail.openYou', 'You can question it until {time}', { time: dateTime(grade.openUntil, code) });
+        // Every dispute books an independent inspector, whose grade is final (the owner's rule, 2027-01-01).
         case 'questioned':
-          return farmer ? t('web.trail.questionedBy', '{farmer} asked for a second look', { farmer }) : t('web.trail.questionedYou', 'You asked for a second look');
+          return farmer
+            ? t('web.trail.questionedInspectorBy', '{farmer} disputed it: an inspector will grade it', { farmer })
+            : t('web.trail.questionedInspectorYou', 'You disputed it: an inspector will grade it');
+        // An order disputed before that rule, which the AI graded a second time.
         case 'regraded':
           return t('web.trail.regraded', 'Second look after the farmer asked. This grade is final.');
         case 'accepted':
