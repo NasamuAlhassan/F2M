@@ -17,7 +17,8 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
     return { fields: await understandRequest(text) };
   });
 
-  // Whether to accept or counter, from the price data alone — works with the assist off.
+  // Where the offer sits against recent prices, from the price data alone — works with the assist off.
+  // It names the range; the person decides whether to accept or counter, never F2M.
   app.get<{ Params: { id: string } }>('/offers/:id/advice', { preHandler: [app.authBuyerOrFarmer] }, async (req) => {
     const offer = await getOffer(req.params.id);
     const party = req.user.kind === 'farmer' ? 'farmer' : 'buyer';
