@@ -10,7 +10,7 @@ import { useT, type Translate } from '../lib/i18n';
 import { browserStores, clearSimKeys, isKiosk, startIdleCountdown, type IdleCountdown } from '../lib/kiosk';
 import { formatMsisdn, normalizeGh, phoneProblem } from '../lib/phone';
 import { signOut } from '../lib/session';
-import { ringerMutedAtStart } from '../lib/stage';
+import { rememberStageSim, ringerMutedAtStart } from '../lib/stage';
 import { hasStoredSession } from '../lib/supabase';
 import { ON_STAGE } from '../poll';
 import { SkipLink } from '../components/SkipLink';
@@ -485,6 +485,10 @@ function PhoneScreen({
   const sandbox = useMemo(() => sandboxNumber(persona), [persona]);
   const [override, setOverride] = useState<string | null>(null);
   const msisdn = override ?? sandbox;
+  // On stage, the number in hand is the stage's farmer: the caption follows only their sale.
+  useEffect(() => {
+    if (ON_STAGE && persona === 'farmer') rememberStageSim(msisdn);
+  }, [msisdn, persona]);
   const [otherDraft, setOtherDraft] = useState('');
   const [otherError, setOtherError] = useState<string | null>(null);
   const otherErrorId = useId();

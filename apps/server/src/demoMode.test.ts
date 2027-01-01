@@ -19,6 +19,7 @@ import {
   placeBid,
   pollPaymentsOnce,
   recordPrice,
+  registerBuyer,
   registerFarmer,
   registerLot,
   releaseLease,
@@ -355,6 +356,37 @@ describe('skipping one order ahead', () => {
     expect(row).toMatchObject({ state: 'DELIVERED', farmer: 'Millet Farmer', clock: { kind: 'receipt window' } });
     const settled = (await db.select().from(schema.contracts).where(eq(schema.contracts.state, 'SETTLED'))).map((c) => c.id);
     expect((res.json().orders as Array<{ id: string }>).some((o) => settled.includes(o.id))).toBe(false);
+  });
+});
+
+describe('the stage’s own story', () => {
+  it('lists only the orders between the stage’s farmer (the Demo phone’s number) and its buyer', async () => {
+    demoOn();
+    const stage = await fundedOrder();
+    const otherFarmer = await fundedOrder(); // the same buyer, another farmer
+    const anotherBuyer = await registerBuyer({ phone: phone(), name: 'Booth Buyer', regionCode: 'ASHANTI' });
+    const lot = await registerLot({ farmerId: stage.farmer.id, commodityCode: 'MILLET', unitCode: 'BAG_100KG', unitQty: UNITS, declaredBand: 'B' });
+    await placeBid({ buyerId: anotherBuyer.id, lotId: lot.id, units: UNITS, pricePerUnit: PRICE });
+    const boothOrder = await acceptFor(stage.farmer.id, lot.id); // the same farmer, a booth visitor's order: the newest
+
+    const ids = async (query: string) => {
+      const res = await send('GET', `/api/demo/orders${query}`, { key: KEY });
+      expect(res.statusCode, res.body).toBe(200);
+      return (res.json().orders as Array<{ id: string }>).map((o) => o.id);
+    };
+    // The panel still sees every order.
+    expect(await ids('')).toEqual(expect.arrayContaining([stage.contractId, otherFarmer.contractId, boothOrder.id]));
+    // The stage: its farmer (the number as the Demo phone has it, or as typed) and its buyer, both.
+    const local = `0${stage.farmer.phone.slice(4)}`;
+    for (const number of [stage.farmer.phone, local]) {
+      expect(await ids(`?farmerPhone=${encodeURIComponent(number)}&buyerId=${stage.buyer.id}`)).toEqual([stage.contractId]);
+    }
+    // Only one of them known: that one.
+    expect(await ids(`?buyerId=${stage.buyer.id}`)).toEqual(expect.arrayContaining([stage.contractId, otherFarmer.contractId]));
+    expect(await ids(`?buyerId=${stage.buyer.id}`)).not.toContain(boothOrder.id);
+    expect(await ids(`?farmerPhone=${encodeURIComponent(stage.farmer.phone)}`)).toEqual([boothOrder.id, stage.contractId]);
+    // A number that is not one: refused, never read as "everyone".
+    expect((await send('GET', '/api/demo/orders?farmerPhone=hello', { key: KEY })).statusCode).toBe(400);
   });
 });
 

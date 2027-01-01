@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inStageFrame, ringerMutedAtStart, STAGE_PATH, stagePace, stepFrom } from './stage';
+import { inStageFrame, rememberStageSim, ringerMutedAtStart, STAGE_PATH, STAGE_SIM_KEY, stageOrdersQuery, stagePace, stageSim, stepFrom } from './stage';
 
 describe('the stage view', () => {
   const framed = (path: string) => ({ self: {}, top: { location: { pathname: path } } });
@@ -37,6 +37,23 @@ describe('the stage view', () => {
     expect(stepFrom('/deals/abc', 'PICKUP_CONFIRMED')).toBe(4);
     expect(stepFrom('/market', 'DELIVERED')).toBe(5);
     expect(stepFrom('/marketing', null)).toBe(0);
+  });
+
+  it('follows only its own story: the Demo phone’s farmer and the buyer beside it', () => {
+    const store = new Map<string, string>();
+    const tab = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    expect(stageSim(tab)).toBeNull();
+    rememberStageSim('+233605551002', tab);
+    expect(store.get(STAGE_SIM_KEY)).toBe('+233605551002');
+    expect(stageSim(tab)).toBe('+233605551002');
+    store.set(STAGE_SIM_KEY, 'not a number');
+    expect(stageSim(tab)).toBeNull();
+
+    expect(stageOrdersQuery('+233605551002', 'buyer-1')).toBe('/api/demo/orders?farmerPhone=%2B233605551002&buyerId=buyer-1');
+    expect(stageOrdersQuery(null, 'buyer-1')).toBe('/api/demo/orders?buyerId=buyer-1');
+    expect(stageOrdersQuery('+233605551002', null)).toBe('/api/demo/orders?farmerPhone=%2B233605551002');
+    // Knowing neither side, it follows no order at all: never anyone's newest.
+    expect(stageOrdersQuery(null, null)).toBeNull();
   });
 
   it('starts the Demo phone with its ringer off on stage, on everywhere else', () => {
