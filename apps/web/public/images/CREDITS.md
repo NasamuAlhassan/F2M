@@ -29,3 +29,8 @@ Self-hosted for the offline-demo guarantee (D-013) — never hotlinked. Download
 **yam.jpg, cassava.jpg, millet.jpg, sorghum.jpg and cowpea.jpg require attribution under CC BY-SA 4.0.** They are credited here and must stay credited (here or in-app) for as long as the files are used. Each was resized and recompressed (millet cropped to 3:4, sorghum to 4:3 around the grain); a derivative stays under the same license.
 
 None of these represent a specific F2M farmer's actual lot — they are commodity-representative stock photography, used only where no seller-submitted photo exists, and (on lot cards) always labeled "Representative photo" in-app. See [docs/DECISIONS.md](../../../../docs/DECISIONS.md) D-042.
+
+## commons/
+
+Six sample produce photos from Wikimedia Commons (CC BY-SA 4.0), resized: credits, licence and
+how F2M uses them in [commons/CREDITS.md](commons/CREDITS.md).
