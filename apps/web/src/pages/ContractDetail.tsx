@@ -8,6 +8,7 @@ import { CancelSearch } from '../components/CancelSearch';
 import { Glyph, VehicleMark } from '../components/engrave';
 import { ListCell, ListRow, ListSection, ListValueRow, PageHeader } from '../components/list';
 import { PayInstructions } from '../components/PayInstructions';
+import { usePublicConfig } from '../components/publicConfig';
 import { RatingLine } from '../components/Ratings';
 import { VerificationBadge } from '../components/VerificationBadge';
 import { MoneyState, type MoneyStateKind } from '../components/MoneyState';
@@ -594,6 +595,8 @@ function Notice({ tone, icon, children, className = '' }: { tone: 'orange' | 're
 export function ContractDetailPage() {
   const { t, tn, code } = useT();
   const { id } = useParams<{ id: string }>();
+  // Who will grade the photos: AI is promised only when a vision model does it; unknown while the config loads.
+  const grader = usePublicConfig()?.grader;
   const queryClient = useQueryClient();
   const { data, isError, error: loadError, isFetching, refetch } = useQuery({
     queryKey: ['contract', id],
@@ -809,6 +812,15 @@ export function ContractDetailPage() {
               ? t('web.contract.stepNowReceipt', 'Confirm you received the goods, or report a problem, on the sale page.')
               : null;
 
+  const gradeLabel =
+    contract.state === 'DISPUTED'
+      ? t('web.contract.regrade', 'Check the grade again')
+      : grader === 'ai'
+        ? t('web.contract.grade', 'Check quality with AI')
+        : grader === 'standin'
+          ? t('web.contract.gradeStandin', 'Check quality (stand-in grader)')
+          : t('web.contract.gradePlain', 'Check quality');
+
   const stepButton: ReactNode =
     step === 'pickup' ? (
       <button type="button" className={btnLargeCls} onClick={() => openSheet('pickup')} disabled={confirmPickup.isPending}>
@@ -827,7 +839,7 @@ export function ContractDetailPage() {
       </button>
     ) : step === 'grade' ? (
       <button type="button" className={btnLargeCls} onClick={() => openSheet('grade')} disabled={runGrading.isPending}>
-        {contract.state === 'DISPUTED' ? t('web.contract.regrade', 'Check the grade again') : t('web.contract.grade', 'Check quality with AI')}
+        {gradeLabel}
       </button>
     ) : step === 'deliver' && deliverable ? (
       <button type="button" className={btnLargeCls} onClick={() => openDeliver(deliverable)} disabled={deliver.isPending}>
@@ -1190,7 +1202,9 @@ export function ContractDetailPage() {
               title={t('web.contract.noPhotosTitle', 'No photos yet')}
               body={
                 canPhoto
-                  ? t('web.contract.noPhotosBody', 'Add a photo of the produce at pickup. The AI needs at least one to grade it.')
+                  ? grader === 'ai'
+                    ? t('web.contract.noPhotosBody', 'Add a photo of the produce at pickup. The AI needs at least one to grade it.')
+                    : t('web.contract.noPhotosBodyPlain', 'Add a photo of the produce at pickup. Grading needs at least one.')
                   : t('web.contract.noPhotosLater', 'Photos taken at pickup show here.')
               }
             />
@@ -1388,10 +1402,17 @@ export function ContractDetailPage() {
       {sheet === 'pickup' && (
         <ConfirmSheet
           title={t('web.contract.pickupSheetTitle', 'Confirm the goods are collected?')}
-          body={t(
-            'web.contract.pickupSheetBody',
-            'Confirm only when the produce has left the farm with you or your driver. You cannot undo this. Next, add a photo and the AI grades it.',
-          )}
+          body={
+            grader === 'ai'
+              ? t(
+                  'web.contract.pickupSheetBody',
+                  'Confirm only when the produce has left the farm with you or your driver. You cannot undo this. Next, add a photo and the AI grades it.',
+                )
+              : t(
+                  'web.contract.pickupSheetBodyPlain',
+                  'Confirm only when the produce has left the farm with you or your driver. You cannot undo this. Next, add a photo for the grade.',
+                )
+          }
           summary={[
             { label: t('web.contract.sumFarmer', 'Farmer'), value: farmerName },
             { label: t('web.contract.sumProduce', 'Produce'), value: `${kgLine} · ${lot.lotCode}` },
@@ -1416,12 +1437,28 @@ export function ContractDetailPage() {
           }
           body={
             contract.state === 'DISPUTED'
-              ? t('web.contract.regradeSheetBody', 'The AI grades the produce again from your photos. This second grade is final, and it fixes the price.')
-              : t(
-                  'web.contract.gradeSheetBody',
-                  'The AI grades the produce from your photos, and the grade fixes the price. If it passes, {name} is paid an advance straight away. If it is rejected, your money comes back to you.',
-                  { name: farmerName },
-                )
+              ? grader === 'ai'
+                ? t('web.contract.regradeSheetBody', 'The AI grades the produce again from your photos. This second grade is final, and it fixes the price.')
+                : grader === 'standin'
+                  ? t('web.contract.regradeSheetBodyStandin', 'The stand-in grader grades it again. It does not read your photos. This second grade is final, and it fixes the price.')
+                  : t('web.contract.regradeSheetBodyPlain', 'This second grade is final, and it fixes the price.')
+              : grader === 'ai'
+                ? t(
+                    'web.contract.gradeSheetBody',
+                    'The AI grades the produce from your photos, and the grade fixes the price. If it passes, {name} is paid an advance straight away. If it is rejected, your money comes back to you.',
+                    { name: farmerName },
+                  )
+                : grader === 'standin'
+                  ? t(
+                      'web.contract.gradeSheetBodyStandin',
+                      'A stand-in grader sets the grade. It does not read your photos. The grade fixes the price. If it passes, {name} is paid an advance straight away. If it is rejected, your money comes back to you.',
+                      { name: farmerName },
+                    )
+                  : t(
+                      'web.contract.gradeSheetBodyPlain',
+                      'The grade fixes the price. If it passes, {name} is paid an advance straight away. If it is rejected, your money comes back to you.',
+                      { name: farmerName },
+                    )
           }
           summary={[
             { label: t('web.contract.sumFarmer', 'Farmer'), value: farmerName },
@@ -1434,7 +1471,7 @@ export function ContractDetailPage() {
               : []),
             { label: t('web.contract.sumHeld', 'Held from you'), value: ghs(contract.holdAmount, code), money: true },
           ]}
-          confirm={contract.state === 'DISPUTED' ? t('web.contract.regrade', 'Check the grade again') : t('web.contract.grade', 'Check quality with AI')}
+          confirm={gradeLabel}
           busy={runGrading.isPending}
           onConfirm={() => {
             if (!runGrading.isPending) runGrading.mutate();

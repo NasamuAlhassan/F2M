@@ -1,5 +1,6 @@
 import {
   acceptOfferThread,
+  config,
   createDemand,
   db,
   getOffer,
@@ -365,7 +366,22 @@ describe('what the lists now carry', () => {
 
   it('the public config says how long a buyer has to confirm a delivery', async () => {
     const res = (await app.inject({ method: 'GET', url: '/api/public/config' })).json();
-    expect(res).toEqual({ simulator: true, demo: false, receiptWindowHours: 24, platformFeePercent: 0, payments: 'mock' });
+    expect(res).toEqual({ simulator: true, demo: false, receiptWindowHours: 24, platformFeePercent: 0, payments: 'mock', grader: 'standin' });
+  });
+
+  it('the public config says whether photos are graded by AI or the stand-in, and never which model or key', async () => {
+    const provider = config.GRADING_PROVIDER;
+    try {
+      config.GRADING_PROVIDER = 'hf';
+      const res = await app.inject({ method: 'GET', url: '/api/public/config' });
+      expect(res.json().grader).toBe('ai');
+      expect(res.body).not.toContain(config.GRADING_MODEL);
+      expect(res.body).not.toContain(config.GRADING_BASE_URL);
+      config.GRADING_PROVIDER = 'mock';
+      expect((await app.inject({ method: 'GET', url: '/api/public/config' })).json().grader).toBe('standin');
+    } finally {
+      config.GRADING_PROVIDER = provider;
+    }
   });
 });
 

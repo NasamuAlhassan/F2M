@@ -85,7 +85,17 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
   // payments: 'mock' (no money moves) or 'manual' (people send it and a reviewer records it), so screens say the right thing.
   // platformFeePercent: F2M's fee on top of an order's goods total, 0 when none (a guide for the bid form; the order itself carries the frozen fee).
   // demo: stage and booth mode (DEMO_MODE): every page shows the "Simulation" bar, and /demo/panel opens.
-  app.get('/public/config', async () => ({ simulator: config.simulatorEnabled, demo: demoModeSafe(), receiptWindowHours: config.RECEIPT_WINDOW_HOURS, platformFeePercent: config.PLATFORM_FEE_PERCENT, payments: config.PAYMENT_PROVIDER, ...(simMode() ? { sim: true } : {}) }));
+  // grader: 'ai' when photos go to a vision model, 'standin' for the offline stand-in, so a screen never promises AI it
+  // will not use. The kind only: never the model, its host or a key.
+  app.get('/public/config', async () => ({
+    simulator: config.simulatorEnabled,
+    demo: demoModeSafe(),
+    receiptWindowHours: config.RECEIPT_WINDOW_HOURS,
+    platformFeePercent: config.PLATFORM_FEE_PERCENT,
+    payments: config.PAYMENT_PROVIDER,
+    grader: config.GRADING_PROVIDER === 'hf' ? ('ai' as const) : ('standin' as const),
+    ...(simMode() ? { sim: true } : {}),
+  }));
 
   app.get('/public/trace/:lotId', async (req) => {
     const { lotId } = req.params as { lotId: string };

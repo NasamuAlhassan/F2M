@@ -15,6 +15,8 @@ export interface PublicConfig {
   sim?: boolean;
   /** Stage and booth mode (DEMO_MODE): the "Simulation" bar on every page, and the presenter panel. */
   demo?: boolean;
+  /** Who grades pickup photos here: 'ai' a vision model, 'standin' the offline stand-in (never called AI). */
+  grader?: 'ai' | 'standin';
 }
 
 /**
