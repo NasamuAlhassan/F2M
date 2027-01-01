@@ -406,7 +406,15 @@ export function AiTrail({ view, sample }: { view: DealView; sample: boolean }) {
   }
 
   return (
-    <ListSection header={t('web.trail.title', 'AI at work')} footer={t('web.trail.footer', 'AI and F2M rules suggest. A person decides every step.')}>
+    <ListSection
+      header={t('web.trail.title', 'AI at work')}
+      // A reject's refund is the one step no person decides: the footer does not claim otherwise.
+      footer={
+        data.grade?.decision === 'refunded'
+          ? t('web.trail.footerRefunded', 'AI and F2M rules suggest. A person decides every step but one: a reject refunds the buyer at once.')
+          : t('web.trail.footer', 'AI and F2M rules suggest. A person decides every step.')
+      }
+    >
       <details open={open} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)} className="group">
         <summary className="flex min-h-[var(--row-min)] cursor-pointer list-none items-center gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden">
           <span className="sr-only">{t('web.trail.toggle', 'What AI and F2M rules did on this sale')}</span>

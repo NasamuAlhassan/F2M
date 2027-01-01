@@ -3052,6 +3052,7 @@
   "web.trail.closedEarlyYou": "Delivered before your time to question it ran out",
   "web.trail.title": "AI at work",
   "web.trail.footer": "AI and F2M rules suggest. A person decides every step.",
+  "web.trail.footerRefunded": "AI and F2M rules suggest. A person decides every step but one: a reject refunds the buyer at once.",
   "web.trail.toggle": "What AI and F2M rules did on this sale",
   "web.driver.paused": "No new jobs until {date}, because you gave back or missed jobs. Jobs you already have are still yours.",
   "web.driver.pausedTitle": "New jobs are paused",
