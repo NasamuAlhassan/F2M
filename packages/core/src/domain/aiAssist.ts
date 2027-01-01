@@ -159,6 +159,10 @@ export interface RequestFields {
   minBand?: 'A' | 'B' | 'C';
   regionCode?: string;
   windowDays?: number;
+  /** The market town the region was read from ("Tamale"), for the buyer to see. Rules only. */
+  town?: string;
+  /** The last day the buyer wants delivery, YYYY-MM-DD in Accra's calendar. Rules only (readRequest turns a model's day count into one). */
+  deliverBy?: string;
 }
 
 /**
