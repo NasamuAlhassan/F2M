@@ -22,13 +22,27 @@ export interface PublicConfig {
  * answer: callers decide what an unknown state shows.
  */
 export function usePublicConfig(): PublicConfig | undefined {
-  const { data } = useQuery({
+  return usePublicConfigQuery().data;
+}
+
+function usePublicConfigQuery() {
+  return useQuery({
     queryKey: ['public-config'],
     queryFn: () => api<PublicConfig>('/api/public/config'),
     staleTime: 5 * 60_000,
     retry: 1,
   });
-  return data;
+}
+
+/**
+ * Whether the demo phone (/phone) works here: 'on' or 'off' once the config
+ * has answered, 'unknown' while it is loading. A config that failed to load
+ * counts as 'off': a link to the phone could only reach a dead page then.
+ */
+export function useDemoPhone(): 'on' | 'off' | 'unknown' {
+  const { data, isError } = usePublicConfigQuery();
+  if (data) return data.simulator === true ? 'on' : 'off';
+  return isError ? 'off' : 'unknown';
 }
 
 /**

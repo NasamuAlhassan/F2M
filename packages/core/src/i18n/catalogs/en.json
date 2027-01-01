@@ -3641,5 +3641,6 @@
   "web.landing.how1LineAny": "From any phone, by menu or by voice.",
   "web.login.phoneNoteNoCode": "Selling from a basic phone? The phone menu has no dial code yet.",
   "web.login.phoneTry": "Try it in the demo phone.",
-  "web.phone.demoCode": "{code} (demo)"
+  "web.phone.demoCode": "{code} (demo)",
+  "web.landing.tryNow": "Try it now"
 }

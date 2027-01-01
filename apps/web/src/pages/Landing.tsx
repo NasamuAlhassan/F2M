@@ -6,9 +6,9 @@ import { AppIcon, Glyph } from '../components/engrave';
 import { ThemeToggle } from '../components/ThemeSwitch';
 import { LangSwitch } from '../components/LangSwitch';
 import { ListRow } from '../components/list';
-import { usePublicConfig } from '../components/publicConfig';
+import { useDemoPhone, usePublicConfig } from '../components/publicConfig';
 import { SkipLink } from '../components/SkipLink';
-import { btnLargeCls, iconBtnCls, pillSolidCls, textLinkCls } from '../components/ui';
+import { btnLargeCls, btnTintedCls, iconBtnCls, pillSolidCls, textLinkCls } from '../components/ui';
 import { useT } from '../lib/i18n';
 import { HOME_FOR, useAccount, useCachedRole } from '../lib/session';
 import { hasStoredSession } from '../lib/supabase';
@@ -70,8 +70,8 @@ const introCls = 'text-pretty text-[19px] leading-[1.381] min-[735px]:text-[21px
 const bodyCls = 'text-pretty text-[17px] leading-[1.47]';
 /** One idea per section, 48–64px apart on phones and 80–112px on desk, in a 980px column. */
 const sectionPad = 'mx-auto max-w-[980px] px-gutter py-12 sm:py-16 lg:py-28';
-/** A standalone link: plain tint text with a chevron, 44px tall. */
-const chevronLinkCls = 'inline-flex min-h-11 items-center gap-0.5 text-[17px] text-[var(--tint)] transition-opacity hover:underline active:opacity-50';
+/** The hero's second button: tinted, as tall and wide as the filled one above it. */
+const secondLargeCls = `${btnTintedCls} inline-flex min-h-[50px] w-full items-center justify-center gap-2 px-6 text-center`;
 
 /**
  * Who is looking, as early as it can be known: the role already in the cache
@@ -293,7 +293,10 @@ function UssdCard() {
 
 function Hero() {
   const { t } = useT();
-  const phoneOn = usePhoneOn();
+  // "Try it now" leads, unless this site has the demo phone off (or its
+  // config never answered): then the button would only reach a dead page.
+  // While the config loads it shows, so the live site's buttons never jump.
+  const tryFirst = useDemoPhone() !== 'off';
   // Below lg the photo sits under the fold, after the words: let it wait.
   const [lazyPhoto] = useState(() => {
     try {
@@ -313,22 +316,22 @@ function Hero() {
               'List your harvest from any basic phone. Buyers across Ghana make you an offer. When you accept, a driver on your road collects it.',
             )}
           </p>
+          {/* One filled button: the demo phone, public and with no account.
+              Joining is the tinted second. */}
           <div className="mt-8 flex max-w-sm flex-col gap-2">
-            <Link to={signupFor('farmer')} className={btnLargeCls}>
+            {tryFirst && (
+              <Link to="/phone?as=farmer" className={btnLargeCls}>
+                <Glyph name="phone" strokeWidth={2} className="h-5 w-5" />
+                {t('web.landing.tryNow', 'Try it now')}
+              </Link>
+            )}
+            <Link to={signupFor('farmer')} className={tryFirst ? secondLargeCls : btnLargeCls}>
               {t('web.landing.join', 'Join the pilot')}
             </Link>
           </div>
-          {phoneOn && (
-            <p className="mt-4">
-              <Link to="/phone" className={chevronLinkCls}>
-                {t('web.landing.demoPhone', 'Try the demo phone')}
-                <Glyph name="chevronRight" strokeWidth={2} className="h-4 w-4" />
-              </Link>
-            </p>
-          )}
           <p className={`mt-4 max-w-lg text-[var(--label-secondary)] ${bodyCls}`}>
             {/* Honest about the code: none has been applied for (docs/OVERVIEW.md §11). */}
-            {phoneOn
+            {tryFirst
               ? t('web.landing.anyPhoneDemo', 'Works on any basic phone, with no internet. No dial code yet, so try it now in the demo phone.')
               : t('web.landing.anyPhone', 'Works on any basic phone, with no internet. No dial code yet.')}
           </p>
