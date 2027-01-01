@@ -22,7 +22,7 @@ import { clearPriceCaches } from './priceIntel';
 const HDX_PACKAGE = 'https://data.humdata.org/api/3/action/package_show?id=wfp-food-prices-for-ghana';
 
 /** WFP's names for what we trade. Anything not listed (fish, imported rice, gari…) is not ours. */
-const WFP_CROPS: Record<string, string> = {
+export const WFP_CROPS: Record<string, string> = {
   Maize: 'MAIZE',
   'Maize (yellow)': 'MAIZE',
   'Rice (local)': 'RICE',
@@ -43,10 +43,10 @@ const WFP_CROPS: Record<string, string> = {
 };
 
 /** A named non-kilo unit and what it weighs in F2M's own registry (a bunch of plantain, a hundred yams). */
-const WFP_UNIT_KG: Record<string, number> = { Bunch: 12, '100 Tubers': 250 };
+export const WFP_UNIT_KG: Record<string, number> = { Bunch: 12, '100 Tubers': 250 };
 
 /** WFP uses the pre-2019 regions; most markets map straight, Brong Ahafo splits in two. */
-const WFP_REGION: Record<string, string> = {
+export const WFP_REGION: Record<string, string> = {
   ASHANTI: 'ASHANTI',
   'GREATER ACCRA': 'GREATER_ACCRA',
   NORTHERN: 'NORTHERN',
@@ -58,7 +58,7 @@ const WFP_REGION: Record<string, string> = {
   WESTERN: 'WESTERN',
   'BRONG AHAFO': 'BONO_EAST',
 };
-const WFP_MARKET_REGION: Record<string, string> = {
+export const WFP_MARKET_REGION: Record<string, string> = {
   Sunyani: 'BONO',
   Techiman: 'BONO_EAST',
   Kintampo: 'BONO_EAST',
