@@ -7,6 +7,7 @@ import { notFound } from './errors';
 import { finishedGradings, graderOf, type GraderView } from './gradingFlow';
 import { matchWhy, whyForOffer, type MatchWhy } from './matchWhy';
 import { estimatePrice, type Confidence } from './priceIntel';
+import { practicePricesCount } from './practice';
 import { getTrace, type TraceEvent } from './trace';
 import { scoreBreakdownSchema } from './types';
 
@@ -66,6 +67,11 @@ export interface TrailPrice {
   confidence: Confidence;
   /** Made-up sample figures, not market data: they never say a price is good or bad. */
   sample: boolean;
+  /**
+   * Made-up practice prices may count in this range (the practice server and demo mode:
+   * practicePricesCount), so the page labels it "Practice", as the price board does.
+   */
+  practice: boolean;
   /** The farmer's asking price, per kg; null when they let buyers offer. */
   askingPerKg: number | null;
   position: 'below' | 'within' | 'above' | null;
@@ -176,6 +182,7 @@ async function priceStep(lot: Lot): Promise<TrailPrice | null> {
     highPerKg: estimate.highPerKg,
     confidence: estimate.confidence,
     sample: estimate.confidence === 'reference',
+    practice: practicePricesCount(),
     askingPerKg: ask,
     position: ask === null ? null : ask < estimate.lowPerKg ? 'below' : ask > estimate.highPerKg ? 'above' : 'within',
     decidedBy: 'farmer',

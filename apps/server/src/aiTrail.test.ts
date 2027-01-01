@@ -160,7 +160,7 @@ describe('AI at work on the deal page', () => {
     expect(trail.listing.voice.aiFilled).toEqual(['ready']);
 
     // F2M's price estimate at the time of listing: fixed arithmetic, and the farmer set the price.
-    expect(trail.price).toMatchObject({ mark: 'rules', askingPerKg: 950, position: 'within', decidedBy: 'farmer', sample: false });
+    expect(trail.price).toMatchObject({ mark: 'rules', askingPerKg: 950, position: 'within', decidedBy: 'farmer', sample: false, practice: false });
     expect(trail.price.lowPerKg).toBeLessThan(950);
     expect(trail.price.highPerKg).toBeGreaterThan(950);
 
@@ -281,5 +281,21 @@ describe('who decided the grade, said honestly', () => {
       .set({ gradedAt: Date.now() - config.DISPUTE_WINDOW_MINUTES * 60_000 - 60_000 })
       .where(eq(schema.contracts.id, quiet.contractId));
     expect((await trailOf(quiet.contractId, quiet.buyerToken)).grade.decision).toBe('accepted');
+  });
+});
+
+describe('the price range in demo mode', () => {
+  it('says Practice wherever made-up prices may count, as the price board does', async () => {
+    const d = await gradedDeal();
+    expect((await trailOf(d.contractId, d.farmerToken)).price.practice).toBe(false);
+    const was = config.demoMode;
+    config.demoMode = true;
+    try {
+      for (const token of [d.farmerToken, d.buyerToken]) {
+        expect((await trailOf(d.contractId, token)).price).toMatchObject({ mark: 'rules', practice: true });
+      }
+    } finally {
+      config.demoMode = was;
+    }
   });
 });

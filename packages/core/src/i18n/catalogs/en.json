@@ -3019,6 +3019,7 @@
   "web.trail.stepPrice": "Price",
   "web.trail.priceRange": "{low} to {high} a kg",
   "web.trail.estimate": "estimate",
+  "web.trail.practice": "Practice",
   "web.trail.priceSample": "Sample figures, not market prices.",
   "web.trail.priceNoAsk": "No asking price: buyers made offers.",
   "web.trail.askBelow": "Asking {price}, below the range",

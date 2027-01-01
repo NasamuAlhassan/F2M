@@ -39,6 +39,8 @@ export interface AiTrailData {
     midPerKg: number;
     highPerKg: number;
     sample: boolean;
+    /** Made-up practice prices may count in the range (demo mode): labelled "Practice". */
+    practice: boolean;
     askingPerKg: number | null;
     position: 'below' | 'within' | 'above' | null;
     decidedBy: 'farmer';
@@ -252,6 +254,12 @@ export function AiTrail({ view, sample }: { view: DealView; sample: boolean }) {
             <span className="stamp inline-flex items-center bg-[var(--bg-cell-nested)] px-2 py-0.5 text-footnote font-semibold text-[var(--label-secondary-strong)]">
               {t('web.trail.estimate', 'estimate')}
             </span>
+            {/* Made-up practice prices count here (demo mode, the practice server): said, as the price board says it. */}
+            {price.practice && (
+              <span className="stamp inline-flex items-center bg-[var(--bg-cell-nested)] px-2 py-0.5 text-footnote font-semibold text-[var(--accent-text)]">
+                {t('web.trail.practice', 'Practice')}
+              </span>
+            )}
           </p>
           {/* The estimate's band, and where the asking price sat against it. */}
           <div aria-hidden="true" className="relative mt-3 h-2 rounded-full bg-[var(--fill-strong)]">
