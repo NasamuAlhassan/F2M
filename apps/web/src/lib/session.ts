@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { timeoutSignal, type Role } from '../api';
 import { normalizeGh } from './phone';
+import { guestSession, keepGuestSession } from './guest';
 import { keepSimSession, simSession } from './sim';
 import { getSupabase, hasStoredSession, onAuthChange, requireSupabase } from './supabase';
 
@@ -71,6 +72,9 @@ export function toE164(raw: string): string {
 export async function accessToken(): Promise<string | null> {
   const sim = simSession();
   if (sim) return sim.token;
+  // A demo guest (lib/guest.ts): their own short session, never Supabase's.
+  const guest = guestSession();
+  if (guest) return guest.token;
   // No saved login: nothing to load, and the visitor never downloads the library.
   if (!hasStoredSession()) return null;
   const supabase = await getSupabase();
@@ -106,7 +110,11 @@ async function fetchAccount(): Promise<AccountState> {
   } catch {
     throw new AccountUnavailable();
   }
-  if (res.status === 401) return { signedIn: false, account: null };
+  if (res.status === 401) {
+    // A guest whose visit ended (two hours, or the presenter started the scene again) is signed out here.
+    if (guestSession()?.token === token) keepGuestSession(null);
+    return { signedIn: false, account: null };
+  }
   if (!res.ok) throw new AccountUnavailable();
   try {
     const body = (await res.json()) as { account: AccountView | null };
@@ -269,5 +277,10 @@ export async function signOut(): Promise<void> {
   // A task that fails (no signal) must not keep the person signed in.
   await Promise.allSettled([...beforeSignOut].map((task) => task()));
   if (simSession()) return keepSimSession(null);
+  if (guestSession()) {
+    keepGuestSession(null);
+    // A guest never touched Supabase, unless a real login was saved here before: that one stays put.
+    return;
+  }
   await (await getSupabase())?.auth.signOut();
 }

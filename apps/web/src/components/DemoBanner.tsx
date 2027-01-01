@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { guestSession } from '../lib/guest';
 import { useT } from '../lib/i18n';
 import { usePublicConfig } from './publicConfig';
 
@@ -24,7 +25,12 @@ export function DemoBanner() {
     };
   }, [demo]);
   if (!demo) return null;
-  const line = t('web.footer.sim', 'Simulation · made-up people, no real money');
+  // A visitor looking around as a guest (lib/guest.ts) is told they are one of the made-up people.
+  // Read at each render: the root re-renders on every page change, sign-out included.
+  const guest = guestSession();
+  const line = guest
+    ? `${t('web.footer.sim', 'Simulation · made-up people, no real money')} · ${t('web.guest.bannerYou', 'You: {name}', { name: guest.name })}`
+    : t('web.footer.sim', 'Simulation · made-up people, no real money');
   return (
     <div
       role="note"
