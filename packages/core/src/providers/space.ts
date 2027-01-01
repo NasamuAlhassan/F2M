@@ -9,9 +9,11 @@ import { config } from '../config';
  *   GET  {host}/gradio_api/call/{endpoint}/{id}   → server-sent events, ending in
  *        `event: complete` + `data: [...results]`  (or `event: error`)
  *
- * No key is needed — the Space is public. Everything here is plain fetch, so
- * the three providers that use it (ASR, MT, TTS) stay testable with a stubbed
- * fetch, like every other provider.
+ * No key is needed — the Space is public. With HF_TOKEN set, calls to a Hugging Face
+ * Space carry it, so the Space's ZeroGPU time counts against that account (5 GPU-minutes
+ * a day on a free account) instead of the anonymous allowance (2). Everything here is
+ * plain fetch, so the three providers that use it (ASR, MT, TTS) stay testable with a
+ * stubbed fetch, like every other provider.
  */
 
 /**
@@ -61,6 +63,22 @@ function parseEventStream(body: string): { event: string; data: unknown } {
   return { event, data };
 }
 
+/**
+ * The Hugging Face token for a Space call, as a header, or none. Only a Space on Hugging Face's
+ * own hosts gets it: a SPACE_URL pointed anywhere else must never receive the account's key.
+ * The token is never put in an error message or a log line.
+ */
+function spaceAuth(base: string): Record<string, string> {
+  if (!config.HF_TOKEN) return {};
+  let host: string;
+  try {
+    host = new URL(base).hostname;
+  } catch {
+    return {};
+  }
+  return host.endsWith('.hf.space') || host === 'huggingface.co' ? { Authorization: `Bearer ${config.HF_TOKEN}` } : {};
+}
+
 /** A connection that dropped (reset, closed mid-body) — worth one more try; a timeout or the Space's own error is not. */
 class SpaceNetworkError extends Error {}
 
@@ -83,12 +101,13 @@ async function spaceCallOnce(endpoint: string, args: unknown[], opts: SpaceCallO
   const base = (opts.baseUrl ?? config.SPACE_URL).replace(/\/+$/, '');
   const signal = AbortSignal.timeout(opts.timeoutMs ?? config.SPACE_TIMEOUT_MS);
   const isTimeout = (err: unknown) => err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+  const auth = spaceAuth(base);
 
   let post: Response;
   try {
     post = await fetch(`${base}/gradio_api/call/${endpoint}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...auth },
       body: JSON.stringify({ data: args }),
       signal,
     });
@@ -103,7 +122,7 @@ async function spaceCallOnce(endpoint: string, args: unknown[], opts: SpaceCallO
   let stream: Response;
   let body: string;
   try {
-    stream = await fetch(`${base}/gradio_api/call/${endpoint}/${started.event_id}`, { signal });
+    stream = await fetch(`${base}/gradio_api/call/${endpoint}/${started.event_id}`, { headers: auth, signal });
     if (!stream.ok) throw new Error(`Language Space ${endpoint} failed: ${stream.status} ${(await stream.text()).slice(0, 200)}`);
     body = await stream.text();
   } catch (err) {

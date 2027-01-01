@@ -1505,7 +1505,9 @@ function useEventWords(view: DealView) {
               ? undefined
               : fromInspector(e.at)
                 ? t('web.deal.evGradedInspector', 'Graded by an independent inspector. This grade is final.')
-                : t('web.deal.evGradedHow', 'Checked from photos taken at the farm.'),
+                : d.standin
+                  ? t('web.common.standinGrade', 'Stand-in grade · not read from the photo')
+                  : t('web.deal.evGradedHow', 'Checked from photos taken at the farm.'),
         };
       case 'advance_paid':
         return {

@@ -378,9 +378,17 @@ export const gradings = f2m.table(
     status: text('status', { enum: ['pending', 'completed', 'failed', 'disputed', 'resolved'] })
       .notNull()
       .default('pending'),
+    /** The photos this grade was given, as a JSON array of photo ids: at most three (GRADING_MAX_IMAGES). */
+    photoIds: text('photo_ids'),
+    /** sha256 of the rubric id and those photos' bytes. A real reading of the same photos is reused by it. */
+    photosHash: text('photos_hash'),
+    /** When a real model read the photos: at grading, or the first reading's time when reused. Null for a stand-in or an inspector. */
+    readAt: bigint('read_at', { mode: 'number' }),
+    /** The grading whose real reading this one reuses (same photos, same rubric), or null. */
+    reusedFrom: text('reused_from'),
     createdAt: createdAt(),
   },
-  (t) => [index('gradings_contract_idx').on(t.contractId)],
+  (t) => [index('gradings_contract_idx').on(t.contractId), index('gradings_photos_hash_idx').on(t.photosHash)],
 );
 
 export const photos = f2m.table(

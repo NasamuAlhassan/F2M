@@ -9,6 +9,7 @@ import {
   getLot,
   getRegion,
   getTrace,
+  graderOf,
   isLocaleLive,
   isLocaleReviewed,
   schema,
@@ -25,7 +26,8 @@ const PUBLIC_PAYLOAD_FIELDS: Record<string, string[]> = {
   LOT_REGISTERED: ['quantityKg', 'declaredBand', 'unit', 'unitQty', 'commodity'],
   MATCHED: ['allocatedKg'],
   CONTRACT_OFFERED: ['allocatedKg'],
-  GRADED: ['gradeBand', 'confidence'],
+  // provider: who graded ('hf' a model, 'mock' the stand-in, 'inspector'), so a stand-in is never shown as checked.
+  GRADED: ['gradeBand', 'confidence', 'provider'],
   DISPUTE_RESOLVED: ['gradeBand'],
   INSPECTED: ['gradeBand', 'measuredKg'],
   DRIVER_ASSIGNED: ['vehicleClassCode', 'distanceKm'],
@@ -45,6 +47,11 @@ export function publicFarmerName(name: string | null | undefined): string | null
   const [first, ...rest] = words;
   const last = rest.at(-1);
   return last ? `${first} ${[...last][0]!.toLocaleUpperCase()}.` : first!;
+}
+
+/** Who gave a grade, for a stranger: the kind, the model and when it read the photos. */
+function publicGrader(g: ReturnType<typeof graderOf>) {
+  return g ? { kind: g.kind, model: g.model, readAt: g.readAt } : null;
 }
 
 /**
@@ -141,8 +148,16 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
         createdAt: lot.createdAt,
       },
       farmer: farmer ? { name: publicFarmerName(farmer.name), regionName: t('en', getRegion(farmer.regionCode).nameKey), district: farmer.district } : null,
+      // `grader` says who gave the grade (graderOf): a named model and when it read the photos, the
+      // stand-in (never to be shown as AI), or an inspector. No photo ids: the public record shows no photos.
       certification: grading
-        ? { gradeBand: grading.gradeBand, confidence: grading.confidence, model: grading.model, gradedAt: grading.createdAt }
+        ? {
+            gradeBand: grading.gradeBand,
+            confidence: grading.confidence,
+            model: grading.model,
+            gradedAt: grading.createdAt,
+            grader: publicGrader(graderOf(grading)),
+          }
         : null,
       events,
     };

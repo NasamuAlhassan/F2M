@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { config, configWarnings } from './config';
 import { db, dbEngine } from './db/client';
 import { commodities, notifications, settings, voiceCalls, voiceListings } from './db/schema';
+import { HfGradingProvider } from './providers/grading/hfProvider';
 import { getMediaStore } from './storage/index';
 
 /**
@@ -172,6 +173,14 @@ async function grading(): Promise<Outcome> {
   return modelHost('photo grading', config.GRADING_BASE_URL, config.GRADING_API_KEY ?? (sameHost ? config.LLM_API_KEY : config.HF_TOKEN), config.GRADING_MODEL);
 }
 
+/** The real grader tried when the first fails, before any stand-in (GRADING_FALLBACK_*, HF_TOKEN). */
+async function secondGrader(): Promise<Outcome> {
+  if (config.GRADING_PROVIDER !== 'hf') return { status: 'off', detail: 'photo grading is the stand-in' };
+  const fallback = new HfGradingProvider().endpoints()[1];
+  if (!fallback) return { status: 'off', detail: 'none set (GRADING_FALLBACK_MODEL with HF_TOKEN): when the grading model fails, there is no second real grader' };
+  return modelHost('second photo grader', fallback.baseUrl, fallback.token, fallback.model);
+}
+
 async function assist(): Promise<Outcome> {
   if (config.LLM_PROVIDER !== 'openai-compatible') return { status: 'off', detail: 'off: every feature runs on its own rules' };
   return modelHost('assist', config.LLM_BASE_URL, config.LLM_API_KEY, config.LLM_MODEL);
@@ -198,6 +207,7 @@ export async function runDiagnostics(): Promise<DiagnosticReport> {
     check('voice calls', voice),
     check('language space', languageSpace),
     check('photo grading', grading),
+    check('second photo grader', secondGrader),
     check('ai assist', assist),
     check('payments', async () => config.PAYMENT_PROVIDER === 'manual'
       ? { status: 'ok', detail: `manual: people move the money and a reviewer records it (/api/admin/payments); buyers are told to pay ${config.MANUAL_PAY_TO_NUMBER}` }

@@ -72,6 +72,40 @@ describe('Space client (D-045)', () => {
     expect(refused).toHaveBeenCalledTimes(2); // the Space answered — an error reply is final, not retried
   });
 
+  it('sends HF_TOKEN to a Hugging Face Space so its GPU time counts against the account, and to no other host', async () => {
+    const was = config.HF_TOKEN;
+    const hfSpace = 'https://owner-lang.hf.space';
+    try {
+      config.HF_TOKEN = 'hf_test_secret';
+      const signedIn = stubFetch(...gradio(['ok']));
+      await spaceCall('translate', ['a', 'eng', 'twi'], { baseUrl: hfSpace });
+      for (const [, init] of signedIn.mock.calls) {
+        expect(new Headers((init as RequestInit).headers).get('authorization')).toBe('Bearer hf_test_secret');
+      }
+
+      // A Space moved to another host never receives the Hugging Face token.
+      const elsewhere = stubFetch(...gradio(['ok']));
+      await spaceCall('translate', ['a', 'eng', 'twi'], { baseUrl: BASE });
+      for (const [, init] of elsewhere.mock.calls) {
+        expect(new Headers((init as RequestInit | undefined)?.headers).get('authorization')).toBeNull();
+      }
+
+      // Nor is it ever written into an error a person or a log may read.
+      stubFetch({ ok: false, status: 401, text: async () => 'invalid credentials' });
+      const err = await spaceCall('translate', [], { baseUrl: hfSpace }).catch((e: Error) => e);
+      expect(String(err)).not.toContain('hf_test_secret');
+
+      config.HF_TOKEN = undefined;
+      const anonymous = stubFetch(...gradio(['ok']));
+      await spaceCall('translate', ['a', 'eng', 'twi'], { baseUrl: hfSpace });
+      for (const [, init] of anonymous.mock.calls) {
+        expect(new Headers((init as RequestInit | undefined)?.headers).get('authorization')).toBeNull();
+      }
+    } finally {
+      config.HF_TOKEN = was;
+    }
+  });
+
   it('turns an unreachable Space, a non-2xx, a missing event id and an error event into readable errors', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ENOTFOUND')));
     await expect(spaceCall('health', [], { baseUrl: BASE })).rejects.toThrow(/unreachable.*ENOTFOUND/);

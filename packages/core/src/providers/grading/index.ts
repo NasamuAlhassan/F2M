@@ -40,7 +40,7 @@ export async function gradeWithFallback(req: GradingRequest): Promise<GradingRes
 }
 
 export { extractJson } from './extractJson';
-export { HfGradingProvider } from './hfProvider';
+export { GRADING_MAX_IMAGES, HfGradingProvider } from './hfProvider';
 export { MockGradingProvider } from './mockProvider';
 export { modelOutputSchema } from './types';
 export type { GradingImage, GradingProvider, GradingRequest, GradingResult } from './types';

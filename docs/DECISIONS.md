@@ -671,3 +671,14 @@ The owner asked for the driver to be followed on a map, for safety, and for whol
 - The buyer and farmer now get the driver's coordinates; reviewers get every live trip. Each side sees only its own saved place, never the other's, so a buyer still cannot read the farm's point (though a driver loading at the farm is, naturally, at the farm).
 - The map comes from OpenFreeMap (OpenStreetMap data), so that service sees the viewed area. The privacy notice says so (version 2026-12.3). Sharing starts on its own when the driver loads, can be turned off, and the others are told when it is.
 - `npm run sim` runs a second copy of the app on its own database and ports with made-up users and no passwords. The user list exists only in that process.
+
+## D-068 · 2027-01-01 · Every grade says who gave it; the stand-in is never called AI (changes D-059's note for grading)
+
+A review found that when the vision model was slow or down, an order took the stand-in grade (its band comes from a hash of the photo bytes) while the order page still said the AI explains every grade and the public record said "Checked by AI".
+
+- The API sends the grader with every grade: a real model by name with when it read which photos, the stand-in, or an inspector. Screens show the model's name for a real grade and an amber "Stand-in grade · not read from the photo" for a stand-in, with no "how sure" and no reasons. Real money still refuses a stand-in grade (GRADER_UNAVAILABLE).
+- At most three photos go to the grader, the newest (Groq's vision model takes three a request; a fourth got a 400). The grade records which.
+- Grading now asks for strict JSON-schema output where the host offers it (Groq does for `qwen/qwen3.8-27b`), and falls back to plain JSON mode where it does not; Zod checks the reply either way. The repair round-trip, when needed, no longer resends the photos. A 429 is retried once, after its `retry-after`, only when the wait is short.
+- If the first host fails, a second real vision model is tried once inside the same time budget (the Hugging Face router with `HF_TOKEN`, `GRADING_FALLBACK_*`).
+- A real model's reading of the same photos under the same rubric is reused, dated and named, instead of asking again or falling back. A re-grade after a dispute always asks afresh.
+- Calls to the language Space carry `HF_TOKEN` when it is set, so ZeroGPU counts them against the account.

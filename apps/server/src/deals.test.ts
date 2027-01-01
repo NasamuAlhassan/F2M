@@ -59,7 +59,7 @@ beforeEach(async () => {
 const view = (id: string, token: string) => app.inject({ method: 'GET', url: `/api/deals/${id}`, headers: { authorization: `Bearer ${token}` } });
 
 /** A cowpea sale carried by a driver, graded, with the driver at the buyer's door. */
-async function arrivedDeal() {
+async function arrivedDeal(background = { r: 200, g: 180, b: 150 }) {
   const buyer = await testBuyer();
   const farmer = await registerFarmer({ phone: phone(), name: 'Ama Cowpea', regionCode: 'UPPER_EAST', district: 'Bawku' });
   const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'COWPEA', unitCode: 'BAG_100KG', unitQty: 4, declaredBand: 'A' });
@@ -71,7 +71,7 @@ async function arrivedDeal() {
   await acceptJob(job.id, driver.id);
   await pollPaymentsOnce();
   await confirmJobPickup(job.id, driver.id);
-  const buffer = await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 200, g: 180, b: 150 } } }).jpeg().toBuffer();
+  const buffer = await sharp({ create: { width: 800, height: 600, channels: 3, background } }).jpeg().toBuffer();
   await addPhoto({ contractId: order.id, buffer, actor: { type: 'buyer', id: buyer.id } });
   await runGrading(order.id);
   await pollPaymentsOnce(); // the advance lands
@@ -129,6 +129,27 @@ describe('the deal page', () => {
     expect(kinds).not.toContain('notice_sent');
     // No amounts, except the driver's own fee once it is paid.
     for (const item of body.timeline) if (item.kind !== 'driver_paid') expect(item.data.amount).toBeUndefined();
+  });
+
+  it('a stand-in grade says so on the timeline; a grade a model read does not', async () => {
+    const standIn = await arrivedDeal(); // this suite's grader answers as the stand-in
+    const graded = (await view(standIn.contractId, standIn.farmerToken)).json().timeline.find((i: { kind: string }) => i.kind === 'graded');
+    expect(graded.data).toMatchObject({ grade: 'B', standin: true });
+
+    setGradingProvider({
+      name: 'hf',
+      grade: async () => ({ gradeBand: 'B', confidence: 0.9, reasons: [{ criterion: 'moisture', observation: 'dry', bandForCriterion: 'B' }], provider: 'hf', model: 'vision/model' }),
+    });
+    try {
+      const real = await arrivedDeal({ r: 90, g: 160, b: 110 }); // its own photo: a saved reading must not reach later tests
+      const item = (await view(real.contractId, real.farmerToken)).json().timeline.find((i: { kind: string }) => i.kind === 'graded');
+      expect(item.data.standin).toBeUndefined();
+    } finally {
+      setGradingProvider({
+        name: 'mock',
+        grade: async () => ({ gradeBand: 'B', confidence: 0.9, reasons: [{ criterion: 'moisture', observation: 'dry', bandForCriterion: 'B' }], provider: 'mock' }),
+      });
+    }
   });
 
   it('the farmer sees the same next step as the buyer: it is the buyer’s turn', async () => {

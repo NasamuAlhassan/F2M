@@ -1,8 +1,9 @@
-import { desc, eq, inArray } from 'drizzle-orm';
+import crypto from 'node:crypto';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
-import { gradings, type Contract, type Grading } from '../db/schema';
-import { gradeWithFallback } from '../providers/grading/index';
+import { gradings, type Contract, type Grading, type Photo } from '../db/schema';
+import { gradeWithFallback, GRADING_MAX_IMAGES, type GradingImage, type GradingResult } from '../providers/grading/index';
 import { transitionContract } from '../state/contractMachine';
 import { queueBuyerNotification } from './buyerNotifications';
 import { contractPriceTerms, getContract } from './contracts';
@@ -53,6 +54,75 @@ export async function finishedGradingsFor(contractIds: string[]): Promise<Map<st
 }
 
 /**
+ * The photos a grade is given: the newest three (GRADING_MAX_IMAGES), so a re-grade after a
+ * dispute sees a photo added since. Groq's vision model takes at most three a request; sending
+ * more used to cost the real grade. Ties on time fall to the id, so the choice never varies.
+ */
+export function photosToGrade(photos: Photo[]): Photo[] {
+  return [...photos].sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id)).slice(0, GRADING_MAX_IMAGES);
+}
+
+/** What a real reading is saved under: the rubric version and the photos' bytes, in any order. */
+export function photosHash(rubricId: string, images: GradingImage[]): string {
+  const each = images.map((i) => crypto.createHash('sha256').update(Buffer.from(i.base64, 'base64')).digest('hex')).sort();
+  return crypto.createHash('sha256').update([rubricId, ...each].join('\n')).digest('hex');
+}
+
+/**
+ * The latest real model reading of exactly these photos under this rubric: a grade a model gave
+ * itself, never a stand-in, an inspector's finding or a reading that was itself reused.
+ */
+async function savedReading(hash: string): Promise<Grading | undefined> {
+  return (
+    await db
+      .select()
+      .from(gradings)
+      .where(
+        and(
+          eq(gradings.photosHash, hash),
+          eq(gradings.provider, 'hf'),
+          isNull(gradings.reusedFrom),
+          inArray(gradings.status, ['completed', 'disputed', 'resolved']),
+        ),
+      )
+      .orderBy(desc(gradings.createdAt))
+      .limit(1)
+  )[0];
+}
+
+/**
+ * Who gave a grade, as every screen must say it: a real model (named, with when it read the
+ * photos and which ones), the stand-in (its band comes from the photo bytes, not from looking at
+ * them, so it is never called AI), or an independent inspector.
+ */
+export interface GraderView {
+  kind: 'ai' | 'standin' | 'inspector';
+  /** The vision model that read the photos ('ai' only). */
+  model: string | null;
+  /** When it read them; for a reused reading, the first reading's time ('ai' only). */
+  readAt: number | null;
+  /** The reading was reused from an earlier grade of the same photos. */
+  reused: boolean;
+  /** The photos the model read ('ai' only). */
+  photoIds: string[];
+}
+
+/** The grader behind a grading row; null while no grade was given (pending or failed). */
+export function graderOf(g: Grading): GraderView | null {
+  if (g.gradeBand === null) return null;
+  if (g.provider === 'inspector') return { kind: 'inspector', model: null, readAt: null, reused: false, photoIds: [] };
+  if (g.provider !== 'hf') return { kind: 'standin', model: null, readAt: null, reused: false, photoIds: [] };
+  let photoIds: string[] = [];
+  try {
+    const ids: unknown = JSON.parse(g.photoIds ?? '[]');
+    if (Array.isArray(ids)) photoIds = ids.filter((id): id is string => typeof id === 'string');
+  } catch {
+    // an unreadable list names no photo
+  }
+  return { kind: 'ai', model: g.model, readAt: g.readAt ?? g.createdAt, reused: g.reusedFrom !== null, photoIds };
+}
+
+/**
  * Photograph-and-grade: reads the contract's pickup photos, grades them
  * against the commodity's PINNED rubric version, freezes grade + final amount
  * onto the contract, and refunds outright on REJECT.
@@ -80,6 +150,9 @@ export async function runGrading(contractId: string): Promise<Grading> {
   rubricDocSchema.parse(doc); // belt and braces — the rubric drives money
   // The row's own number counts every try, so two rows never share one.
   const attempt = (await listGradingsForContract(contractId)).length + 1;
+  const chosen = photosToGrade(photos);
+  const images = await Promise.all(chosen.map(photoAsGradingImage));
+  const hash = photosHash(rubric.id, images);
 
   const pending = (await db
         .insert(gradings)
@@ -90,19 +163,35 @@ export async function runGrading(contractId: string): Promise<Grading> {
           attempt,
           provider: 'mock', // overwritten with the provider that actually answered
           status: 'pending',
+          photoIds: JSON.stringify(chosen.map((p) => p.id)),
+          photosHash: hash,
         })
         .returning())[0]!;
 
-  let result;
-  try {
-    result = await gradeWithFallback({
-      commodityCode: commodity.code,
-      rubric: doc,
-      images: await Promise.all(photos.map(photoAsGradingImage)),
-    });
-  } catch (err) {
-    (await db.update(gradings).set({ status: 'failed', rawResponse: String(err) }).where(eq(gradings.id, pending.id)));
-    throw err;
+  // A real model's reading of these same photos under this rubric answers again, dated and named:
+  // no second call, and no stand-in while it exists. Not for a re-grade: a farmer who questioned
+  // the grade gets a fresh look.
+  const saved = previous.length === 0 ? await savedReading(hash) : undefined;
+  let result: GradingResult;
+  let readAt: number | null = null;
+  if (saved) {
+    result = {
+      gradeBand: saved.gradeBand!,
+      confidence: saved.confidence ?? 0,
+      reasons: JSON.parse(saved.reasons ?? '[]') as GradingResult['reasons'],
+      provider: 'hf',
+      model: saved.model ?? undefined,
+      raw: { reusedFrom: saved.id },
+    };
+    readAt = saved.readAt ?? saved.createdAt;
+  } else {
+    try {
+      result = await gradeWithFallback({ commodityCode: commodity.code, rubric: doc, images });
+    } catch (err) {
+      (await db.update(gradings).set({ status: 'failed', rawResponse: String(err) }).where(eq(gradings.id, pending.id)));
+      throw err;
+    }
+    if (result.provider === 'hf') readAt = Date.now();
   }
   // The stand-in grader's band is a hash of the stored photos, which whoever uploads them
   // can read and choose. It may decide only where no real money moves.
@@ -125,6 +214,8 @@ export async function runGrading(contractId: string): Promise<Grading> {
         confidence: result.confidence,
         reasons: JSON.stringify(result.reasons),
         rawResponse: typeof result.raw === 'string' ? result.raw : JSON.stringify(result.raw ?? null),
+        readAt,
+        reusedFrom: saved?.id ?? null,
       })
       .where(eq(gradings.id, pending.id))
       .returning())[0]!;

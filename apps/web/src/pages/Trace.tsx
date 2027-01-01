@@ -94,6 +94,8 @@ function eventLabel(e: Pick<TraceEvent, 'type' | 'payload'>, t: T): string {
     case 'PICKUP_CONFIRMED': return t('web.trace.ev.collected', 'Pickup confirmed');
     case 'PHOTO_ADDED': return t('web.trace.ev.photo', 'Photo added');
     case 'GRADED':
+      // The stand-in's band comes from the photo bytes, not from looking: it is never "checked".
+      if (e.payload?.provider === 'mock') return t('web.common.standinGrade', 'Stand-in grade · not read from the photo');
       return e.payload?.provider === 'inspector' ? t('web.trace.ev.gradedInspector', 'Grade given by the inspector') : t('web.trace.ev.graded', 'Quality checked');
     case 'INSPECTION_REQUESTED': return t('web.trace.ev.inspectionAsked', 'Independent inspection asked for');
     case 'INSPECTED': return t('web.trace.ev.inspected', 'Checked by an independent inspector');
@@ -152,6 +154,7 @@ function detailParts(payload: Record<string, unknown>, t: T, lateOwed = false, g
       case 'gradeBand':
       case 'finalGrade': out.push(gradeText(s, t)); break;
       case 'confidence':
+        if (payload.provider === 'mock') break; // a stand-in is not sure of anything
         if (Number.isFinite(n)) out.push(t('web.trace.p.confidence', '{pct}% sure', { pct: Math.round(n * 100) }));
         break;
       case 'attempt': out.push(t('web.trace.p.attempt', 'check {n}', { n: s })); break;

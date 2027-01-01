@@ -3,14 +3,14 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { config } from '../config';
 import { db } from '../db/client';
-import { demands, lots } from '../db/schema';
+import { demands, lots, type Grading } from '../db/schema';
 import { MockPaymentProvider, setPaymentProvider } from '../providers/payment/index';
 import { setGradingProvider, type GradingResult } from '../providers/grading/index';
 import { acceptFor, testBuyer } from '../testing/fixtures';
 import { getContract } from './contracts';
 import { createDemand } from './demands';
 import { registerFarmer } from './farmers';
-import { agreeGrading, confirmPickup, disputeGrading, listGradingsForContract, runGrading } from './gradingFlow';
+import { agreeGrading, confirmPickup, disputeGrading, graderOf, listGradingsForContract, photosHash, runGrading } from './gradingFlow';
 import { confirmReceipt } from './settlement';
 import { allJournalsBalanced, contractEscrowBalance } from './ledger';
 import { getLot, registerLot } from './lots';
@@ -209,5 +209,172 @@ describe('grading flow (M5)', () => {
         },
       });
     }
+  });
+});
+
+describe('which photos are graded, and reusing a real grade', () => {
+  const actor = { type: 'buyer' as const, id: 'test' };
+  const real = (gradeBand: string, model = 'vision/model'): GradingResult => ({
+    gradeBand,
+    confidence: 0.8,
+    reasons: [{ criterion: 'rot', observation: `read ${gradeBand} from the photo`, bandForCriterion: gradeBand }],
+    provider: 'hf',
+    model,
+  });
+  const backToScripted = () =>
+    setGradingProvider({
+      name: 'mock',
+      grade: async () => {
+        const next = verdicts.shift();
+        if (!next) throw new Error('no scripted verdict');
+        return next;
+      },
+    });
+
+  it('sends at most three photos, the newest, and records which ones were graded', async () => {
+    const { farmer, contractId } = await fundedContract('0281000555');
+    await confirmPickup(contractId, { type: 'farmer', id: farmer.id });
+    const added = [];
+    for (const color of [{ r: 10, g: 20, b: 30 }, { r: 40, g: 50, b: 60 }, { r: 70, g: 80, b: 90 }, { r: 100, g: 110, b: 120 }]) {
+      added.push(await addPhoto({ contractId, buffer: await photoBuffer(color), actor }));
+      await new Promise((r) => setTimeout(r, 5)); // each photo its own moment
+    }
+    const sent: string[][] = [];
+    setGradingProvider({
+      name: 'hf',
+      grade: async (req) => {
+        sent.push(req.images.map((i) => i.base64));
+        return real('B');
+      },
+    });
+    try {
+      const grading = await runGrading(contractId);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toHaveLength(3); // Groq's vision model takes three; a fourth used to cost the real grade
+      const newest = added.slice(1).map((p) => p.id);
+      expect([...(JSON.parse(grading.photoIds ?? '[]') as string[])].sort()).toEqual([...newest].sort());
+      expect(grading).toMatchObject({ provider: 'hf', model: 'vision/model', reusedFrom: null });
+      expect(grading.readAt).toBeGreaterThan(0);
+      expect(grading.photosHash).toMatch(/^[0-9a-f]{64}$/);
+    } finally {
+      backToScripted();
+    }
+  });
+
+  it('reuses a real grade of the same photos instead of asking again, with its model and date, even with real money', async () => {
+    const photo = await photoBuffer({ r: 13, g: 170, b: 77 });
+    const first = await fundedContract('0281000666');
+    await confirmPickup(first.contractId, { type: 'farmer', id: first.farmer.id });
+    await addPhoto({ contractId: first.contractId, buffer: photo, actor });
+    let calls = 0;
+    setGradingProvider({ name: 'hf', grade: async () => ((calls += 1), real('A')) });
+    const paymentProvider = config.PAYMENT_PROVIDER;
+    try {
+      const original = await runGrading(first.contractId);
+      expect(calls).toBe(1);
+
+      const second = await fundedContract('0281000777');
+      await confirmPickup(second.contractId, { type: 'farmer', id: second.farmer.id });
+      await addPhoto({ contractId: second.contractId, buffer: photo, actor });
+      // The model host is down now, and money is real: the saved reading answers, not the stand-in.
+      setGradingProvider({
+        name: 'hf',
+        grade: async () => {
+          calls += 1;
+          throw new Error('model down');
+        },
+      });
+      config.PAYMENT_PROVIDER = 'manual';
+      const reused = await runGrading(second.contractId);
+      expect(calls).toBe(1); // not asked again
+      expect(reused).toMatchObject({
+        status: 'completed',
+        provider: 'hf',
+        model: 'vision/model',
+        gradeBand: 'A',
+        reusedFrom: original.id,
+        readAt: original.readAt,
+        photosHash: original.photosHash,
+      });
+      expect((await getContract(second.contractId)).finalGrade).toBe('A');
+      config.PAYMENT_PROVIDER = paymentProvider;
+
+      // A farmer who questions the grade gets a fresh reading: the re-grade never reuses one.
+      await disputeGrading(second.contractId, second.farmer.id, 'look again');
+      setGradingProvider({ name: 'hf', grade: async () => ((calls += 1), real('B')) });
+      const regrade = await runGrading(second.contractId);
+      expect(calls).toBe(2);
+      expect(regrade).toMatchObject({ gradeBand: 'B', reusedFrom: null });
+    } finally {
+      config.PAYMENT_PROVIDER = paymentProvider;
+      backToScripted();
+    }
+  });
+
+  it('never reuses a stand-in grade as if a model had read the photos', async () => {
+    const photo = await photoBuffer({ r: 201, g: 33, b: 150 });
+    const first = await fundedContract('0281000888');
+    await confirmPickup(first.contractId, { type: 'farmer', id: first.farmer.id });
+    await addPhoto({ contractId: first.contractId, buffer: photo, actor });
+    scriptVerdict('A'); // the stand-in's answer
+    await runGrading(first.contractId);
+
+    const second = await fundedContract('0281000999');
+    await confirmPickup(second.contractId, { type: 'farmer', id: second.farmer.id });
+    await addPhoto({ contractId: second.contractId, buffer: photo, actor });
+    let calls = 0;
+    setGradingProvider({ name: 'hf', grade: async () => ((calls += 1), real('C')) });
+    try {
+      const graded = await runGrading(second.contractId);
+      expect(calls).toBe(1);
+      expect(graded).toMatchObject({ gradeBand: 'C', provider: 'hf', reusedFrom: null });
+    } finally {
+      backToScripted();
+    }
+  });
+
+  it('keys a saved reading by the rubric and the photo bytes, whatever their order', () => {
+    const a = { mime: 'image/jpeg', base64: Buffer.from('photo a').toString('base64') };
+    const b = { mime: 'image/jpeg', base64: Buffer.from('photo b').toString('base64') };
+    expect(photosHash('rubric-1', [a, b])).toBe(photosHash('rubric-1', [b, a]));
+    expect(photosHash('rubric-1', [a, b])).not.toBe(photosHash('rubric-2', [a, b]));
+    expect(photosHash('rubric-1', [a])).not.toBe(photosHash('rubric-1', [a, b]));
+  });
+});
+
+describe('graderOf: who gave a grade, as the screens say it', () => {
+  const row = (over: Partial<Grading>): Grading => ({
+    id: 'g1',
+    contractId: 'c1',
+    lotId: 'l1',
+    rubricId: 'r1',
+    attempt: 1,
+    provider: 'hf',
+    model: 'qwen/qwen3.8-27b',
+    gradeBand: 'B',
+    confidence: 0.8,
+    reasons: '[]',
+    rawResponse: null,
+    status: 'completed',
+    photoIds: '["p1","p2"]',
+    photosHash: 'h',
+    readAt: 111,
+    reusedFrom: null,
+    createdAt: 222,
+    ...over,
+  });
+
+  it('names the model and when it read the photos; a reused reading keeps its first date', () => {
+    expect(graderOf(row({}))).toEqual({ kind: 'ai', model: 'qwen/qwen3.8-27b', readAt: 111, reused: false, photoIds: ['p1', 'p2'] });
+    expect(graderOf(row({ reusedFrom: 'g0', readAt: 50 }))).toMatchObject({ kind: 'ai', readAt: 50, reused: true });
+    // A grade from before readAt existed was read when it was made.
+    expect(graderOf(row({ readAt: null, photoIds: null }))).toMatchObject({ kind: 'ai', readAt: 222, photoIds: [] });
+  });
+
+  it('calls the stand-in a stand-in and an inspector an inspector, and a grade not given yet nothing', () => {
+    expect(graderOf(row({ provider: 'mock', model: null, readAt: null }))).toEqual({ kind: 'standin', model: null, readAt: null, reused: false, photoIds: [] });
+    expect(graderOf(row({ provider: 'inspector', model: null }))).toEqual({ kind: 'inspector', model: null, readAt: null, reused: false, photoIds: [] });
+    expect(graderOf(row({ status: 'pending', provider: 'mock', gradeBand: null }))).toBeNull();
+    expect(graderOf(row({ status: 'failed', gradeBand: null }))).toBeNull();
   });
 });

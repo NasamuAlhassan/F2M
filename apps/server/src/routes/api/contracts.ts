@@ -28,6 +28,7 @@ import {
   getLot,
   getMatch,
   getRegion,
+  graderOf,
   listContractsForBuyer,
   listGradingsForContract,
   listPaymentsForContract,
@@ -36,6 +37,7 @@ import {
   runGrading,
   t,
   type Contract,
+  type Grading,
   mediaUrl,
   notFound,
   orderTrace,
@@ -51,6 +53,15 @@ const claimSchema = z.object({
   /** Pesewas to deduct, at most what is still held. */
   deduction: z.number().int().min(0),
 });
+
+/**
+ * A grading as the buyer reads it: the grade, its reasons and who gave it (graderOf: the model
+ * and when it read which photos, the stand-in, or an inspector). Never the raw reply or the photo hash.
+ */
+function gradingView(g: Grading) {
+  const { rawResponse: _raw, photosHash: _hash, photoIds: _ids, readAt: _read, reusedFrom: _from, ...rest } = g;
+  return { ...rest, reasons: g.reasons ? JSON.parse(g.reasons) : [], grader: graderOf(g) };
+}
 
 /** Phase 3: where the order's money stands — for the order page and the farmer's screens alike. */
 export async function settlementView(contract: Contract) {
@@ -157,11 +168,7 @@ export async function contractRoutes(app: FastifyInstance): Promise<void> {
       claims: (await listClaimsForContract(contract.id)).map(claimForParty),
       ledger: await contractLedger(contract.id),
       photos: (await listPhotosForContract(contract.id)).map((p) => ({ id: p.id, url: mediaUrl(p.path), createdAt: p.createdAt })),
-      gradings: (await listGradingsForContract(contract.id)).map((g) => ({
-        ...g,
-        reasons: g.reasons ? JSON.parse(g.reasons) : [],
-        rawResponse: undefined,
-      })),
+      gradings: (await listGradingsForContract(contract.id)).map(gradingView),
       trace: await orderTrace(contract.lotId, [contract.id]), // this order's steps only: a lot can be sold in parts
     };
   });
@@ -221,7 +228,7 @@ export async function contractRoutes(app: FastifyInstance): Promise<void> {
     await ownedContract(req, id);
     const grading = await runGrading(id);
     return {
-      grading: { ...grading, reasons: grading.reasons ? JSON.parse(grading.reasons) : [], rawResponse: undefined },
+      grading: gradingView(grading),
       contract: await (async () => {
               const c = await getContract(id);
               return { id: c.id, state: c.state, finalGrade: c.finalGrade, finalAmount: c.finalAmount };

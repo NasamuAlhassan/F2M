@@ -38,6 +38,7 @@ import {
   thCls,
   toast,
 } from '../components/ui';
+import { gradingGrader, photosReadCount } from '../lib/grader';
 import { haptic } from '../lib/haptics';
 import { useT, type Translate } from '../lib/i18n';
 import { formatMsisdn, maskMsisdn } from '../lib/phone';
@@ -737,6 +738,9 @@ export function ContractDetailPage() {
       </div>
     );
   const { contract, lot, farmer, commodity, payments, ledger, photos, gradings, match, settlement } = data;
+  // The photos the newest grade's model read, marked on the grid (a stand-in read none).
+  const latestGrader = gradings.map(gradingGrader).find((w) => w !== null);
+  const readByAi = new Set(latestGrader?.kind === 'ai' ? latestGrader.photoIds : []);
   // Older servers send no qualityDeclared: the band they send was declared.
   const qualityDeclared = (lot as ContractDetail['lot'] & { qualityDeclared?: boolean }).qualityDeclared !== false;
   const canPhoto = ['FUNDS_HELD', 'PICKUP_CONFIRMED', 'DISPUTED'].includes(contract.state);
@@ -1067,57 +1071,84 @@ export function ContractDetailPage() {
         <PayoutSection data={data} farmerName={farmerName} />
 
         {gradings.length > 0 && (
-          <Card title={`${t('web.contract.gradeTitle', 'Quality check')} — ${t('web.contract.gradeSub', 'the AI explains every grade')}`}>
-            {gradings.map((g) => (
-              <div key={g.id} className="mb-5 border-b border-[var(--separator)] pb-5 last-of-type:mb-0 last-of-type:border-b-0 last-of-type:pb-0">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-                  <span className="flex min-w-0 items-center gap-3">
-                    <GradeBadge grade={g.gradeBand ?? '…'} decorative />
-                    <span className="text-headline text-[var(--label)]">
-                      {g.gradeBand ? gradeWord(g.gradeBand, t) : t('web.contract.gradePending', 'Grade not given yet')}
+          <Card title={t('web.contract.gradeTitle', 'Quality check')}>
+            {gradings.map((g) => {
+              const who = gradingGrader(g);
+              const standIn = who?.kind === 'standin';
+              const read = who ? photosReadCount(who, photos.map((p) => p.id)) : null;
+              return (
+                <div key={g.id} className="mb-5 border-b border-[var(--separator)] pb-5 last-of-type:mb-0 last-of-type:border-b-0 last-of-type:pb-0">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+                    <span className="flex min-w-0 items-center gap-3">
+                      <GradeBadge grade={g.gradeBand ?? '…'} decorative />
+                      <span className="text-headline text-[var(--label)]">
+                        {g.gradeBand ? gradeWord(g.gradeBand, t) : t('web.contract.gradePending', 'Grade not given yet')}
+                      </span>
                     </span>
-                  </span>
-                  <span className="ml-auto">
-                    <StateBadge state={g.status} />
-                  </span>
-                </div>
-                {g.confidence !== null && (
-                  <div className="mt-3">
-                    <div className="mb-1 flex items-baseline justify-between text-footnote">
-                      <span className="text-[var(--label-secondary)]">{t('web.contract.howSure', 'How sure')}</span>
-                      <span className="serial text-[var(--label)]">{(g.confidence * 100).toFixed(0)}%</span>
-                    </div>
-                    <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-[var(--fill-strong)]">
-                      <div className="h-full rounded-full bg-[var(--tint-fill)]" style={{ width: `${Math.round(g.confidence * 100)}%` }} />
-                    </div>
+                    <span className="ml-auto">
+                      <StateBadge state={g.status} />
+                    </span>
                   </div>
-                )}
-                <p className="serial mt-2 text-footnote font-normal text-[var(--label-secondary)]" title={[g.provider, g.model].filter(Boolean).join(' · ')}>
-                  {t('web.contract.checkNo', 'Check {n}', { n: g.attempt })}
-                  {g.provider === 'mock' ? ` · ${t('web.contract.mockGrade', 'practice grade')}` : ''} · {dateTime(g.createdAt, code)}
-                </p>
-                {g.reasons.length > 0 && (
-                  // A list, not a table: each check reads as a line on a phone,
-                  // and the grader's codes are written as words.
-                  <ul className="mt-3 divide-y divide-[var(--separator)]">
-                    {g.reasons.map((r, i) => (
-                      <li key={i} className="py-3 first:pt-1 last:pb-0">
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="text-body text-[var(--label)]">{criterionLabel(r.criterion)}</span>
-                          <GradeBadge grade={r.bandForCriterion} />
-                        </div>
-                        <p className="mt-0.5 text-subhead leading-relaxed text-[var(--label-secondary)]">{r.observation}</p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {contract.disputeNote && g.status === 'resolved' && (
-                  <Notice tone="red" className="mt-3">
-                    {t('web.contract.disputeNote', 'The farmer questioned the grade: “{note}”', { note: contract.disputeNote })}
-                  </Notice>
-                )}
-              </div>
-            ))}
+                  {standIn && (
+                    // Its band comes from the photo bytes, not from looking at them: no "how sure", no reasons.
+                    <Notice tone="orange" className="mt-3" icon={<span aria-hidden="true" className="mt-1.5 inline-block h-2 w-2 rounded-full bg-[var(--orange)]" />}>
+                      <p className="font-semibold">{t('web.common.standinGrade', 'Stand-in grade · not read from the photo')}</p>
+                    </Notice>
+                  )}
+                  {g.confidence !== null && !standIn && (
+                    <div className="mt-3">
+                      <div className="mb-1 flex items-baseline justify-between text-footnote">
+                        <span className="text-[var(--label-secondary)]">{t('web.contract.howSure', 'How sure')}</span>
+                        <span className="serial text-[var(--label)]">{(g.confidence * 100).toFixed(0)}%</span>
+                      </div>
+                      <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-[var(--fill-strong)]">
+                        <div className="h-full rounded-full bg-[var(--tint-fill)]" style={{ width: `${Math.round(g.confidence * 100)}%` }} />
+                      </div>
+                    </div>
+                  )}
+                  <p className="serial mt-2 text-footnote font-normal text-[var(--label-secondary)]">
+                    {t('web.contract.checkNo', 'Check {n}', { n: g.attempt })} · {dateTime(g.createdAt, code)}
+                  </p>
+                  {who?.kind === 'ai' && (
+                    // The model by name, and how many of the photos it read.
+                    <p className="mt-1 text-footnote text-[var(--label-secondary)]">
+                      <span className="font-semibold text-[var(--tint-strong)]">{t('web.contract.gradeByAi', 'AI')}</span>
+                      {who.model && <span className="serial font-normal"> · {who.model}</span>}
+                      {/* A reused reading was made earlier, from the same photos: say when. */}
+                      {who.reused && who.readAt !== null && <> · {t('web.contract.gradeReusedFrom', 'same photos, read {when}', { when: dateTime(who.readAt, code) })}</>}
+                      {read && (
+                        <>
+                          {' · '}
+                          {read.read < read.total
+                            ? t('web.contract.photosReadOf', '{read} of {total} photos', { read: read.read, total: read.total })
+                            : tn('web.contract.photosRead', read.read, { one: '{count} photo', other: '{count} photos' })}
+                        </>
+                      )}
+                    </p>
+                  )}
+                  {g.reasons.length > 0 && !standIn && (
+                    // A list, not a table: each check reads as a line on a phone,
+                    // and the grader's codes are written as words.
+                    <ul className="mt-3 divide-y divide-[var(--separator)]">
+                      {g.reasons.map((r, i) => (
+                        <li key={i} className="py-3 first:pt-1 last:pb-0">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-body text-[var(--label)]">{criterionLabel(r.criterion)}</span>
+                            <GradeBadge grade={r.bandForCriterion} />
+                          </div>
+                          <p className="mt-0.5 text-subhead leading-relaxed text-[var(--label-secondary)]">{r.observation}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {contract.disputeNote && g.status === 'resolved' && (
+                    <Notice tone="red" className="mt-3">
+                      {t('web.contract.disputeNote', 'The farmer questioned the grade: “{note}”', { note: contract.disputeNote })}
+                    </Notice>
+                  )}
+                </div>
+              );
+            })}
             <p className="mt-4 text-footnote text-[var(--label-secondary)]">
               {t(
                 'web.contract.gradeExplain',
@@ -1166,7 +1197,7 @@ export function ContractDetailPage() {
           ) : (
             <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
               {photos.map((p, i) => (
-                <li key={p.id}>
+                <li key={p.id} className="relative">
                   <a
                     href={p.url}
                     target="_blank"
@@ -1175,12 +1206,24 @@ export function ContractDetailPage() {
                   >
                     <img
                       src={p.url}
-                      alt={t('web.contract.photoAlt', 'Pickup photo {n}, opens in a new tab', { n: i + 1 })}
+                      alt={
+                        readByAi.has(p.id)
+                          ? t('web.contract.photoReadAlt', 'Pickup photo {n}, read by the AI, opens in a new tab', { n: i + 1 })
+                          : t('web.contract.photoAlt', 'Pickup photo {n}, opens in a new tab', { n: i + 1 })
+                      }
                       loading="lazy"
                       decoding="async"
                       className="aspect-square w-full object-cover"
                     />
                   </a>
+                  {readByAi.has(p.id) && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--tint-fill)] text-[var(--on-tint)] shadow-[var(--shadow-thumb)]"
+                    >
+                      <Glyph name="check" strokeWidth={2.5} className="h-3 w-3" />
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>

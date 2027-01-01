@@ -578,10 +578,8 @@
   "web.contract.loadLabel": "this contract",
   "web.contract.lotCode": "Lot {code}",
   "web.contract.gradeTitle": "Quality check",
-  "web.contract.gradeSub": "the AI explains every grade",
   "web.contract.howSure": "How sure",
   "web.contract.checkNo": "Check {n}",
-  "web.contract.mockGrade": "practice grade",
   "web.contract.disputeNote": "The farmer questioned the grade: “{note}”",
   "web.contract.gradeExplain": "The farmer gets this grade, the amount and the main reason on their phone. They have a set time to question it.",
   "web.contract.photosTitle": "Pickup photos",
@@ -3693,5 +3691,13 @@
   "web.phone.simKiosk": "This is a demo phone. Each visitor gets a new number.",
   "web.phone.startOver": "Start over",
   "web.phone.startOverBody": "A new number and no messages. Signs this browser out of the website too.",
-  "web.phone.startOverGo": "Start over with a new number"
+  "web.phone.startOverGo": "Start over with a new number",
+  "web.common.standinGrade": "Stand-in grade · not read from the photo",
+  "web.contract.gradeByAi": "AI",
+  "web.contract.photosReadOf": "{read} of {total} photos",
+  "web.contract.photoReadAlt": "Pickup photo {n}, read by the AI, opens in a new tab",
+  "web.contract.photosRead.one": "{count} photo",
+  "web.contract.photosRead.other": "{count} photos",
+  "web.publicTrace.standinShort": "stand-in grade",
+  "web.contract.gradeReusedFrom": "same photos, read {when}"
 }
