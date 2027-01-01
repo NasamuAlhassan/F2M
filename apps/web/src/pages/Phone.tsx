@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Handset, WaveBars, type SoftKey } from '../components/handset';
 import { Glyph } from '../components/engrave';
@@ -7,12 +7,29 @@ import { intlLocale } from '../api';
 import { blobToWav } from '../lib/wav';
 import { beep, listen, playClip, sayAloud, stopSound, unlockSound, type Listening } from '../lib/handsetAudio';
 import { useT, type Translate } from '../lib/i18n';
+import { browserStores, clearSimKeys, isKiosk, startIdleCountdown, type IdleCountdown } from '../lib/kiosk';
 import { formatMsisdn, normalizeGh, phoneProblem } from '../lib/phone';
+import { signOut } from '../lib/session';
+import { hasStoredSession } from '../lib/supabase';
 import { SkipLink } from '../components/SkipLink';
 import { LangSwitch } from '../components/LangSwitch';
 import { OfflineBar } from '../components/OfflineBar';
 import { usePublicConfig } from '../components/publicConfig';
-import { AlertMark, backLinkCls, btnCls, btnGhostCls, btnTintedCls, EmptyState, FieldError, inputCls, pillCls, textLinkCls } from '../components/ui';
+import {
+  AlertMark,
+  backLinkCls,
+  btnCls,
+  btnGhostCls,
+  btnLargeCls,
+  btnTintedCls,
+  EmptyState,
+  FieldError,
+  inputCls,
+  pillCls,
+  pillSolidCls,
+  textLinkCls,
+  toast,
+} from '../components/ui';
 import { pillItemCls, SegmentedControl } from '../components/SlidingPill';
 import { useScrolled } from '../lib/useScrolled';
 
@@ -92,6 +109,14 @@ function rememberRegistered(msisdn: string): void {
   } catch {
     // Storage blocked: the in-memory set holds for this visit.
   }
+}
+
+/** Starting over: this page forgets its numbers, in memory and in storage (every f2m_sim_ key, lib/kiosk.ts). */
+function forgetSandbox(): void {
+  delete memorySims.farmer;
+  delete memorySims.driver;
+  memoryRegistered.clear();
+  clearSimKeys(browserStores());
 }
 
 /** A finished USSD session that typed a name and confirmed with 1 was a
@@ -303,7 +328,145 @@ const disclosureCls =
 /** A hint under the handset: Footnote, --label-secondary (4.69 on the grey page). */
 const handsetHintCls = 'mt-3 w-full max-w-[330px] text-center text-footnote text-[var(--label-secondary)]';
 
+/**
+ * The page around the phone: it can start the phone over with a new SIM, and
+ * at a booth (`?kiosk=1`) it does so for each visitor, by the New visitor
+ * button or after three quiet minutes with a ten-second countdown (lib/kiosk.ts).
+ * Starting over ends any call or menu, forgets every f2m_sim_ key, signs out
+ * any web login on this browser, and mounts the phone again from scratch.
+ */
 export function PhonePage() {
+  const { t } = useT();
+  const [params, setParams] = useSearchParams();
+  const kiosk = isKiosk(params);
+  const queryClient = useQueryClient();
+  const [visit, setVisit] = useState(0);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  // The booth goes back to the phone it was set up with, whoever the last visitor switched to.
+  const [boothPersona] = useState<Persona>(() => (params.get('as') === 'driver' ? 'driver' : 'farmer'));
+  const endLineRef = useRef<(() => void) | null>(null);
+  const idleRef = useRef<IdleCountdown | null>(null);
+  const resettingRef = useRef(false);
+
+  const startOver = useCallback(async () => {
+    if (resettingRef.current) return;
+    resettingRef.current = true;
+    try {
+      endLineRef.current?.();
+      forgetSandbox();
+      queryClient.removeQueries({ queryKey: ['handset-calls'] });
+      queryClient.removeQueries({ queryKey: ['handset-sms'] });
+      if (hasStoredSession()) {
+        // A weak signal must not hold the next visitor up: after a few seconds the phone starts over anyway.
+        await Promise.race([signOut().catch(() => undefined), new Promise((resolve) => window.setTimeout(resolve, 4000))]);
+        // As the account sheet does: nothing of the last person stays cached for the next.
+        queryClient.clear();
+      }
+      if (kiosk) setParams({ as: boothPersona, kiosk: '1' }, { replace: true });
+      setVisit((v) => v + 1);
+      window.scrollTo({ top: 0 });
+      toast(t('web.phone.freshPhone', 'New phone, new number'));
+    } finally {
+      resettingRef.current = false;
+    }
+  }, [queryClient, kiosk, setParams, boothPersona, t]);
+
+  // The keyboard and screen reader land at the top of the new phone, not on a button that went away.
+  const prevVisit = useRef(visit);
+  useEffect(() => {
+    if (prevVisit.current === visit) return;
+    prevVisit.current = visit;
+    document.getElementById('main')?.focus({ preventScroll: true });
+  }, [visit]);
+
+  const startOverRef = useRef(startOver);
+  useEffect(() => {
+    startOverRef.current = startOver;
+  });
+
+  // The quiet-booth timer: any touch, key or scroll wheel, or the call moving on, counts as someone there.
+  useEffect(() => {
+    if (!kiosk) return;
+    const timer = startIdleCountdown({ onCountdown: setCountdown, onReset: () => void startOverRef.current() });
+    idleRef.current = timer;
+    const bump = (e: Event) => {
+      // A tap on the countdown is handled by the countdown itself, so it never lands on the phone below.
+      if (e.type === 'pointerdown' && (e.target as Element | null)?.closest?.('[data-kiosk-countdown]')) return;
+      timer.bump();
+    };
+    const events = ['pointerdown', 'keydown', 'wheel'] as const;
+    for (const name of events) window.addEventListener(name, bump, { capture: true, passive: true });
+    return () => {
+      timer.stop();
+      idleRef.current = null;
+      setCountdown(null);
+      for (const name of events) window.removeEventListener(name, bump, { capture: true });
+    };
+  }, [kiosk]);
+  const onActivity = useCallback(() => idleRef.current?.bump(), []);
+
+  return (
+    <>
+      <PhoneScreen key={visit} kiosk={kiosk} onStartOver={() => void startOver()} endLineRef={endLineRef} onActivity={onActivity} />
+      {countdown !== null && <StillThere seconds={countdown} onStay={onActivity} />}
+    </>
+  );
+}
+
+/**
+ * The booth's last ten seconds: a full-screen notice that any tap dismisses.
+ * The tap is caught here, so it never presses a key on the phone underneath.
+ */
+function StillThere({ seconds, onStay }: { seconds: number; onStay: () => void }) {
+  const { t } = useT();
+  const titleId = useId();
+  const bodyId = useId();
+  const stayRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    stayRef.current?.focus();
+  }, []);
+  return (
+    <div
+      data-kiosk-countdown
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      aria-describedby={bodyId}
+      onClick={onStay}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-gutter"
+    >
+      <div className="certificate w-full max-w-sm p-6 text-center sm:p-8">
+        <p aria-hidden="true" className="serial text-[72px] leading-none text-[var(--tint-strong)]">
+          {seconds}
+        </p>
+        <h2 id={titleId} className="mt-3 text-title2 text-[var(--label)]">
+          {t('web.phone.stillThere', 'Still there?')}
+        </h2>
+        <p id={bodyId} className="mt-1 text-subhead text-[var(--label-secondary)]">
+          {t('web.phone.stillThereBody', 'A new phone for the next visitor in {n} seconds.', { n: seconds })}
+        </p>
+        <button ref={stayRef} type="button" className={`mt-5 ${btnLargeCls}`}>
+          {t('web.phone.stillHere', 'I’m still here')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PhoneScreen({
+  kiosk,
+  onStartOver,
+  endLineRef,
+  onActivity,
+}: {
+  /** At a booth (?kiosk=1): no way off the phone, a New visitor button, no other test numbers. */
+  kiosk: boolean;
+  onStartOver: () => void;
+  /** Set by the phone to whatever ends its menu or call right now, for starting over. */
+  endLineRef: RefObject<(() => void) | null>;
+  /** The call moved on: someone is using the phone. */
+  onActivity: () => void;
+}) {
   const i18n = useT();
   const { t, code } = i18n;
   useEffect(() => {
@@ -739,6 +902,25 @@ export function PhonePage() {
     }
   }, []);
 
+  // Starting over ends whatever is on the line first, as End or Reject would, so the server lets go of it too.
+  useEffect(() => {
+    endLineRef.current = () => {
+      if (mode === 'ringing') void reject();
+      else if (mode !== 'idle' || sessionRef.current) void hangUp();
+    };
+  });
+
+  // The call or menu moving on counts as someone at the booth (a spoken answer taps nothing).
+  // Not the first render: a phone that has just started over is not a visitor.
+  const activitySeen = useRef(false);
+  useEffect(() => {
+    if (!activitySeen.current) {
+      activitySeen.current = true;
+      return;
+    }
+    onActivity();
+  }, [mode, screen, recording, onActivity]);
+
   /** Where speech goes: the Record step of the call that is up (its callbackUrl
    *  carries the callId). Nothing is ever sent without a call, so a listing is
    *  always read back and confirmed before it goes on the market. */
@@ -1080,11 +1262,23 @@ export function PhonePage() {
     </button>
   );
 
-  const portalLink = (
+  // Not at a booth: the next visitor would find the last one's web pages.
+  const portalLink = kiosk ? null : (
     <Link to="/login" className={pillCls}>
       {t('web.phone.website', 'Website')}
     </Link>
   );
+
+  /** Switches the phone in hand, keeping the rest of the address (?kiosk=1). */
+  const holdAs = (p: Persona) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('as', p);
+        return next;
+      },
+      { replace: true },
+    );
 
   const header = (
     // The page's bar (D-060): clear at the top, .bar-material once scrolled.
@@ -1095,15 +1289,18 @@ export function PhonePage() {
       className={`bar-material bar-clear relative z-20 pt-[env(safe-area-inset-top)] lg:sticky lg:top-0 ${scrolled ? 'is-scrolled' : ''}`}
     >
       <div className="mx-auto flex min-h-12 max-w-[1100px] flex-wrap items-center gap-x-3 gap-y-2 px-gutter py-1 sm:gap-x-4 sm:gap-y-3 lg:min-h-[52px]">
-        <Link
-          to="/"
-          // Green text on a bar is --tint-strong (6.10 opaque, 5.10 under glass).
-          className={`${backLinkCls} mb-0! shrink-0 text-[var(--tint-strong)]!`}
-          aria-label={t('web.landing.home', 'Farm to Market, home')}
-        >
-          <Glyph name="chevronLeft" strokeWidth={2} className="h-[22px] w-[22px]" />
-          <span className="max-sm:sr-only">{t('web.phone.homeShort', 'Home')}</span>
-        </Link>
+        {/* A booth keeps its visitor on the phone: away from it, nothing starts over for the next one. */}
+        {!kiosk && (
+          <Link
+            to="/"
+            // Green text on a bar is --tint-strong (6.10 opaque, 5.10 under glass).
+            className={`${backLinkCls} mb-0! shrink-0 text-[var(--tint-strong)]!`}
+            aria-label={t('web.landing.home', 'Farm to Market, home')}
+          >
+            <Glyph name="chevronLeft" strokeWidth={2} className="h-[22px] w-[22px]" />
+            <span className="max-sm:sr-only">{t('web.phone.homeShort', 'Home')}</span>
+          </Link>
+        )}
         <div className="mr-auto min-w-0">
           <h1 className="text-headline text-[var(--label)]">{t('web.phone.title', 'Demo phone')}</h1>
           <p className="text-footnote text-[var(--label-secondary-strong)]">
@@ -1124,7 +1321,7 @@ export function PhonePage() {
                 key={p}
                 type="button"
                 aria-pressed={persona === p}
-                onClick={() => setParams({ as: p }, { replace: true })}
+                onClick={() => holdAs(p)}
                 className={pillItemCls(persona === p)}
               >
                 {p === 'farmer' ? t('web.phone.farmer', 'Farmer') : t('web.phone.driver', 'Driver')}
@@ -1132,12 +1329,18 @@ export function PhonePage() {
             ))}
           </SegmentedControl>
         )}
+        {kiosk && (
+          <button type="button" onClick={onStartOver} className={`${pillSolidCls} shrink-0 px-4`}>
+            <Glyph name="plus" strokeWidth={2} className="h-4 w-4" />
+            {t('web.phone.newVisitor', 'New visitor')}
+          </button>
+        )}
         <div className="hidden items-center gap-2 sm:flex">
           <LangSwitch compact />
           {!simOff && ringerBtn}
           {portalLink}
         </div>
-        {/* Below sm the language, ringer and website sit behind this. */}
+        {/* Below sm the language, ringer and website (not at a booth) sit behind this. */}
         <details
           className="relative shrink-0 sm:hidden"
           onKeyDown={(e) => {
@@ -1417,7 +1620,8 @@ export function PhonePage() {
                   </li>
                 ))}
               </ol>
-              {persona === 'farmer' ? (
+              {/* At a booth, tabs opened for one visitor would be waiting for the next: the Farmer / Driver switch is at the top. */}
+              {kiosk ? null : persona === 'farmer' ? (
                 <>
                   <p className="mt-3 text-subhead leading-relaxed text-[var(--label-secondary)]">
                     {t('web.phone.tryThen', 'Then watch the same lot from the other side:')}
@@ -1455,7 +1659,9 @@ export function PhonePage() {
             <p className="mt-2 text-subhead leading-relaxed text-[var(--label-secondary)]">
               {override
                 ? t('web.phone.simOther', 'This phone is using another test number until you switch back or reload.')
-                : t('web.phone.simHelp', 'This is a demo phone. Its number belongs to this browser only.')}
+                : kiosk
+                  ? t('web.phone.simKiosk', 'This is a demo phone. Each visitor gets a new number.')
+                  : t('web.phone.simHelp', 'This is a demo phone. Its number belongs to this browser only.')}
             </p>
             {override && (
               <button
@@ -1467,6 +1673,8 @@ export function PhonePage() {
                 {t('web.phone.simBack', 'Use this browser’s number')}
               </button>
             )}
+            {/* Not at a booth: a visitor must never type in a real person's number there. */}
+            {!kiosk && (
             <details className="group mt-3">
               <summary className={disclosureCls}>
                 {t('web.phone.otherNumber', 'Use another test number')}
@@ -1513,6 +1721,29 @@ export function PhonePage() {
                 <FieldError id={otherErrorId} message={otherError} />
               </form>
             </details>
+            )}
+            {/* Anyone can hand the phone on: a new number, no messages, and no web login left behind. */}
+            {!kiosk && (
+              <details className="group">
+                <summary className={disclosureCls}>
+                  {t('web.phone.startOver', 'Start over')}
+                  <Glyph
+                    name="chevron"
+                    strokeWidth={2}
+                    className="h-4 w-4 shrink-0 text-[var(--label-tertiary)] transition-[rotate] duration-[var(--dur-base)] group-open:rotate-180 motion-reduce:transition-none"
+                  />
+                </summary>
+                <p className="mt-2 text-subhead leading-relaxed text-[var(--label-secondary)]">
+                  {t('web.phone.startOverBody', 'A new number and no messages. Signs this browser out of the website too.')}
+                </p>
+                <button type="button" onClick={onStartOver} className={`mt-3 ${btnGhostCls}`}>
+                  <span className="inline-flex items-center gap-2">
+                    <Glyph name="return" strokeWidth={2} className="h-5 w-5" />
+                    {t('web.phone.startOverGo', 'Start over with a new number')}
+                  </span>
+                </button>
+              </details>
+            )}
           </section>
 
           <section aria-labelledby="messages-label" className="certificate p-4 sm:p-5">

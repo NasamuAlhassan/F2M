@@ -3641,5 +3641,14 @@
   "web.landing.demoPhoneLink": "Demo phone",
   "web.phone.website": "Website",
   "web.landing.tabTitleGhana": "sell crops from any phone, in your language (Ghana)",
-  "web.landing.menu": "Menu"
+  "web.landing.menu": "Menu",
+  "web.phone.freshPhone": "New phone, new number",
+  "web.phone.stillThere": "Still there?",
+  "web.phone.stillThereBody": "A new phone for the next visitor in {n} seconds.",
+  "web.phone.stillHere": "I’m still here",
+  "web.phone.newVisitor": "New visitor",
+  "web.phone.simKiosk": "This is a demo phone. Each visitor gets a new number.",
+  "web.phone.startOver": "Start over",
+  "web.phone.startOverBody": "A new number and no messages. Signs this browser out of the website too.",
+  "web.phone.startOverGo": "Start over with a new number"
 }
