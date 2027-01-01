@@ -133,6 +133,42 @@ the mock provider; no money moves until a licensed provider is added
 between instances, so the "payment fails" and "payment stuck" test numbers
 only behave on a single always-on server.
 
+## Demo mode (stage, booth, judges)
+
+For a live demo on the hosted site. Two settings on the **server** project:
+
+| Name | Value |
+|---|---|
+| `DEMO_MODE` | `true` |
+| `DEMO_PRESENTER_KEY` | a passphrase of 12+ characters, for the presenter panel only |
+
+With `DEMO_MODE=true` the server **refuses to start** unless `PAYMENT_PROVIDER`,
+`NOTIFY_PROVIDER` and `VOICE_PROVIDER` are all `mock` and `SIMULATOR_ENABLED=true`:
+a demo can never move real money, text a real phone or ring one. If one of them is
+changed while running, every demo shortcut switches off and the `[settings]`
+warning says why. Then:
+
+- every page shows a green **Simulation** bar that cannot be closed;
+- payments, texts and calls go out right after each change instead of at the next sweep
+  (set `MOCK_PAYMENT_DELAY_MS=500` to make mock payments settle faster still);
+- prices from deals, offers, asks and requests are stored as practice (`sim`) and never
+  reach the price board or the price guide;
+- `/demo/panel` opens for whoever has the presenter key, and the test clock
+  (`/api/dev/sweep`) and claim decisions (`/api/dev/claims/:id/resolve`) need the key
+  too (header `x-presenter-key`). Without a key they refuse everyone. The phone
+  simulator's own routes stay open.
+
+**Reset scene wipes this database's people.** On the hosted site it deletes every
+farmer, buyer, driver, account, listing, order, payment, message, rating, inspector,
+price reporter and their reports, verification, consent and deletion request, real or
+made up (`apps/server/src/demo/reset.ts` lists every table). It keeps crops, regions,
+units, grading rubrics, vehicle rates, published market prices, imported official
+prices, forecasts and the switches. Supabase logins stay, without profiles: their owners
+sign up again. It only works with `DEMO_MODE=true` and the key.
+
+After the summit set `DEMO_MODE=false` (or remove it) and redeploy. Switching
+`SIMULATOR_ENABLED` off as well closes `/api/dev` and `/api/demo` entirely.
+
 ## Several instances at once
 
 Serverless means any two requests may run on different instances at the same

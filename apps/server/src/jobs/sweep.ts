@@ -186,9 +186,11 @@ export type SweepTick = { ran: false } | { ran: true; lane: 'fast' } | { ran: tr
  * going somewhere. `sweepOnce` stays the plain, whole pass for tests and the
  * simulator's clock.
  */
-export async function sweepTick(lane: 'slow' | 'fast'): Promise<SweepTick> {
+export async function sweepTick(lane: 'slow' | 'fast', opts: { waitMs?: number } = {}): Promise<SweepTick> {
   if (lane === 'fast') {
-    const fast = await withLease(SWEEP_LEASE, LEASE_MS, fastLaneOnce);
+    // The timers' fast lane never waits (its next turn is seconds away). Demo mode's kick after a
+    // request (demo/kick.ts) waits a little, in short steps, rather than lose its one turn.
+    const fast = await withLease(SWEEP_LEASE, LEASE_MS, fastLaneOnce, { waitMs: opts.waitMs ?? 0, retryEveryMs: 250 });
     return fast.ran ? { ran: true, lane } : { ran: false };
   }
   const slow = await withLease(
@@ -211,9 +213,17 @@ export async function sweepTick(lane: 'slow' | 'fast'): Promise<SweepTick> {
         await setSetting(SLOW_SWEEP_LAST_RAN, String(Date.now())).catch(() => {});
       }
     },
-    { waitMs: SLOW_WAIT_MS },
+    { waitMs: opts.waitMs ?? SLOW_WAIT_MS },
   );
   return slow.ran ? { ran: true, lane, result: slow.value } : { ran: false };
+}
+
+/**
+ * Other work that must never run beside a sweep (resetting the demo scene, demo/reset.ts): the
+ * same lease, waited for like the slow lane waits. `{ ran: false }` when a sweep kept it.
+ */
+export async function withSweepLease<T>(fn: () => Promise<T>, opts: { waitMs?: number } = {}): Promise<{ ran: true; value: T } | { ran: false }> {
+  return withLease(SWEEP_LEASE, LEASE_MS, fn, { waitMs: opts.waitMs ?? SLOW_WAIT_MS });
 }
 
 export function startSweepJobs(log: FastifyBaseLogger): NodeJS.Timeout[] {

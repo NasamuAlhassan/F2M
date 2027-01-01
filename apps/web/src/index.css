@@ -1610,3 +1610,52 @@ img[src*='/images/crops/'] {
     bottom: calc(76px + env(safe-area-inset-bottom));
   }
 }
+
+/* Demo mode's "Simulation" bar (components/DemoBanner.tsx): on top of every page and
+   never over anything. Unlayered on purpose, to beat the bars' own top-0 and safe-area padding.
+   The bar takes the notch; each page's own bar (every one is .bar-material) sticks just under it. */
+html[data-demo] {
+  --demo-bar-h: calc(28px + env(safe-area-inset-top));
+}
+html[data-demo] .demo-bar {
+  box-sizing: border-box;
+  height: var(--demo-bar-h);
+}
+html[data-demo] .bar-material {
+  padding-top: 0;
+}
+/* A full-height page fills what is left under the bar, so a short page does not scroll by 28px. */
+html[data-demo] .min-h-dvh {
+  min-height: calc(100dvh - var(--demo-bar-h));
+}
+html[data-demo] .bar-material.sticky {
+  top: var(--demo-bar-h);
+}
+/* The strips that stick under a page's bar move down with it. */
+html[data-demo] .sticky[class*='top-[calc(var(--navbar-h)+env(safe-area-inset-top))]'] {
+  top: calc(var(--navbar-h) + var(--demo-bar-h));
+}
+@media (max-width: 63.99rem) {
+  html[data-demo] .sticky[class*='top-[calc(var(--navbar-h)+env(safe-area-inset-top)+8px)]'] {
+    top: calc(var(--navbar-h) + var(--demo-bar-h) + 8px);
+  }
+}
+@media (min-width: 64rem) {
+  html[data-demo] .bar-material.lg\:sticky {
+    top: var(--demo-bar-h);
+  }
+  html[data-demo] .lg\:sticky[class*='lg:top-[calc(var(--toolbar-h)+16px)]'] {
+    top: calc(var(--toolbar-h) + 16px + var(--demo-bar-h));
+  }
+  html[data-demo] .sticky[class*='lg:top-[60px]'] {
+    top: calc(60px + var(--demo-bar-h));
+  }
+  html[data-demo] .sticky[class*='lg:top-[calc(var(--toolbar-h)+8px)]'] {
+    top: calc(var(--toolbar-h) + 8px + var(--demo-bar-h));
+  }
+}
+@media print {
+  html[data-demo] .demo-bar {
+    position: static;
+  }
+}

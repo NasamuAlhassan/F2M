@@ -3,7 +3,7 @@ import { db } from '../db/client';
 import { buyers, contracts, farmers, priceObservations, priceReporters, type PriceObservationStatus, type PriceSource } from '../db/schema';
 import { t } from '../i18n';
 import { haversineKm } from './geo';
-import { estimatePrices, SOURCE_WEIGHT, weightedQuantile } from './priceIntel';
+import { estimatePrices, PRACTICE_DATASET_NAMES, SOURCE_WEIGHT, weightedQuantile } from './priceIntel';
 import { getFetches } from './sourceFetches';
 import { getRegion, listCommodities, listRegions, listUnits } from './registries';
 import { formatGhs } from './types';
@@ -78,7 +78,7 @@ export const OFFICIAL_DATASETS: Record<string, { fetchSource: string; creditKey:
   fpma: { fetchSource: 'fpma', creditKey: 'price.board.credit.fpma' },
 };
 /** Made-up data from the practice simulation: weight 0, shown only as 'practice'. */
-export const PRACTICE_DATASETS = new Set(['sim', 'practice']);
+export const PRACTICE_DATASETS = new Set<string>(PRACTICE_DATASET_NAMES);
 
 const DAY = 24 * 60 * 60 * 1000;
 

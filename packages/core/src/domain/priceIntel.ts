@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, gte, inArray, isNull, ne, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, ne, notInArray, or } from 'drizzle-orm';
+import { demoModeSafe } from '../config';
 import { db } from '../db/client';
 import { lots, demands, priceObservations, type PriceObservation, type PriceObservationStatus, type PriceSource } from '../db/schema';
 import { t } from '../i18n';
@@ -36,6 +37,13 @@ const OTHER_REGION_FACTOR = 0.6;
 /** A price above GHS 1,000/kg is a typo, not a price. */
 const MAX_PRICE_PER_KG = 100_000;
 
+/** Made-up data: the practice simulation's prices, and trades made in demo mode. The board gives them no weight (priceBoard.ts). */
+export const PRACTICE_DATASET_NAMES = ['sim', 'practice'] as const;
+/** The dataset a trade made in demo mode is stored under. */
+export const SIM_DATASET = 'sim';
+/** Prices that come from trading on F2M itself: a deal, a listing's ask, an offer, a buyer's request. */
+const TRADING_SOURCES = ['deal', 'ask', 'offer', 'request'] as const satisfies readonly PriceSource[];
+
 export interface RecordPriceInput {
   commodityId: string;
   regionCode?: string | null;
@@ -66,13 +74,16 @@ export async function recordPrice(input: RecordPriceInput): Promise<PriceObserva
   if (!Number.isFinite(input.pricePerKg) || input.pricePerKg <= 0 || input.pricePerKg > MAX_PRICE_PER_KG) {
     throw new DomainError('That price per kg is outside what we record', 'INVALID_PRICE');
   }
+  // Demo mode runs on the real site (docs/DEMO.md): what made-up people at a booth agree, ask or
+  // offer is practice, weighted zero everywhere, and never evidence of what a crop fetches.
+  const practice = demoModeSafe() && (TRADING_SOURCES as readonly string[]).includes(input.source);
   const values = {
     commodityId: input.commodityId,
     regionCode: input.regionCode ?? null,
     market: input.market ?? null,
     pricePerKg: Math.round(input.pricePerKg),
     source: input.source,
-    dataset: input.dataset ?? null,
+    dataset: practice ? SIM_DATASET : (input.dataset ?? null),
     refId: input.refId ?? null,
     reporterKey: input.reporterKey ?? null,
     status: input.status ?? ('accepted' as const),
@@ -196,6 +207,12 @@ async function loadObservations(commodityId: string | string[], since: number): 
           // A held or rejected report is never evidence, and the private MoFA file never speaks here.
           eq(priceObservations.status, 'accepted'),
           or(isNull(priceObservations.dataset), ne(priceObservations.dataset, 'mofa-srid')),
+          // Nor does a trade made in practice (demo mode's booth): it is not what anyone paid.
+          or(
+            isNull(priceObservations.dataset),
+            notInArray(priceObservations.dataset, [...PRACTICE_DATASET_NAMES]),
+            notInArray(priceObservations.source, [...TRADING_SOURCES]),
+          ),
         ),
       )
       // The id settles a tie in time, so one crop's rows come in the same order whether read alone or with other crops'.

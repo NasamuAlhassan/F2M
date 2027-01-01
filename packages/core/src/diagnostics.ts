@@ -19,6 +19,8 @@ export interface DiagnosticCheck {
   status: 'ok' | 'warn' | 'fail' | 'off';
   detail: string;
   ms: number;
+  /** Set when the check failed because nothing answered in time (a host asleep or waking up looks like this). */
+  timedOut?: true;
 }
 
 export interface DiagnosticReport {
@@ -37,7 +39,13 @@ async function check(name: string, run: () => Promise<Outcome>): Promise<Diagnos
     return { name, ...(await run()), ms: Date.now() - started };
   } catch (err) {
     const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
-    return { name, status: 'fail', detail: timedOut ? `no answer within ${TIMEOUT_MS / 1000} s` : String(err instanceof Error ? err.message : err).slice(0, 300), ms: Date.now() - started };
+    return {
+      name,
+      status: 'fail',
+      detail: timedOut ? `no answer within ${TIMEOUT_MS / 1000} s` : String(err instanceof Error ? err.message : err).slice(0, 300),
+      ms: Date.now() - started,
+      ...(timedOut ? { timedOut: true as const } : {}),
+    };
   }
 }
 
@@ -167,6 +175,15 @@ async function grading(): Promise<Outcome> {
 async function assist(): Promise<Outcome> {
   if (config.LLM_PROVIDER !== 'openai-compatible') return { status: 'off', detail: 'off: every feature runs on its own rules' };
   return modelHost('assist', config.LLM_BASE_URL, config.LLM_API_KEY, config.LLM_MODEL);
+}
+
+/**
+ * The three model hosts a demo leans on, asked at once: the language Space (hearing,
+ * translation, spoken prompts), the AI assist and photo grading. The same checks as the full
+ * report; asking is also what wakes a sleeping Space, so the presenter runs this before going on.
+ */
+export async function warmupChecks(): Promise<DiagnosticCheck[]> {
+  return Promise.all([check('language space', languageSpace), check('ai assist', assist), check('photo grading', grading)]);
 }
 
 export async function runDiagnostics(): Promise<DiagnosticReport> {

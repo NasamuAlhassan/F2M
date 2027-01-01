@@ -13,6 +13,8 @@ export interface PublicConfig {
   payments?: 'mock' | 'manual';
   /** `npm run sim`: made-up people, picked on the sign-in page with no password. */
   sim?: boolean;
+  /** Stage and booth mode (DEMO_MODE): the "Simulation" bar on every page, and the presenter panel. */
+  demo?: boolean;
 }
 
 /**
@@ -52,7 +54,7 @@ export function useDemoPhone(): 'on' | 'off' | 'unknown' {
 export function useMoneyLine(): string | null {
   const { t } = useT();
   const config = usePublicConfig();
-  if (config?.sim) return t('web.footer.sim', 'Simulation · made-up people, no real money');
+  if (config?.sim || config?.demo) return t('web.footer.sim', 'Simulation · made-up people, no real money');
   const payments = config?.payments;
   if (payments === 'mock') return t('web.footer.prototype', 'Prototype · all payments are simulated');
   if (payments === 'manual') return t('web.footer.pilotByHand', 'Pilot · mobile money, checked by hand');
