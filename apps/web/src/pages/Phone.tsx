@@ -264,7 +264,7 @@ const NO_STEP: CallStep = { digits: 'none', record: false, digitsUrl: null, reco
 
 /** The server writes absolute callback URLs from its public base, which in a
  *  demo is a tunnel. The simulator posts to the same path and query on its own
- *  origin, so the dev proxy carries it and the token rides along. */
+ *  origin, so the dev proxy carries it. (No token is in them while the simulator is on.) */
 function toPath(url: string): string {
   const u = new URL(url, window.location.origin);
   return `${u.pathname}${u.search}`;

@@ -66,3 +66,27 @@ export function paymentClaim(paymentId: string, status: 'successful' | 'failed',
     if (rows.length === 0) throw new DomainError('This payment has already been settled', 'PAYMENT_TAKEN', 409);
   };
 }
+
+/**
+ * Money is sent on the manual rail only for money that came in on it. After a switch from the
+ * mock rail, an order the mock funded would otherwise put a real "send GHS X" task in front
+ * of a reviewer for money that was never collected. `jobId` null is the order's own hold; a
+ * job id is that job's transport fee. The mock rail moves no money, so it is always allowed.
+ * A refusal is logged and the payout skipped: the order waits for a person, while the
+ * receipt or grade that led here still stands.
+ */
+export async function collectedOn(rail: string, contractId: string, jobId: string | null, tx: DbLike = db): Promise<boolean> {
+  if (rail === 'mock') return true;
+  const held = (await tx
+    .select({ provider: payments.provider })
+    .from(payments)
+    .where(and(
+      eq(payments.contractId, contractId),
+      eq(payments.direction, 'collection'),
+      eq(payments.status, 'successful'),
+      jobId ? eq(payments.jobId, jobId) : isNull(payments.jobId),
+    )));
+  if (held.some((p) => p.provider === rail)) return true;
+  console.error(`[payouts] ${jobId ? `job ${jobId}` : `order ${contractId}`}: not collected on the ${rail} rail, so no payout is sent`);
+  return false;
+}

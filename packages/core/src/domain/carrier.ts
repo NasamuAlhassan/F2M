@@ -9,10 +9,14 @@ import { config } from '../config';
  * simulator is for a closed test group by definition.
  */
 
-/** An absolute callback URL for the carrier, carrying the token when one is set. */
+/**
+ * An absolute callback URL for the carrier, carrying the token when one is set and
+ * the simulator is off. While it is on, the same answers go to anyone who calls the
+ * open wires and the practice phone, and the token is not checked anyway.
+ */
 export function carrierCallbackUrl(pathAndQuery: string): string {
   const url = new URL(pathAndQuery, config.PUBLIC_BASE_URL);
-  if (config.CARRIER_WEBHOOK_TOKEN) url.searchParams.set('token', config.CARRIER_WEBHOOK_TOKEN);
+  if (config.CARRIER_WEBHOOK_TOKEN && !config.simulatorEnabled) url.searchParams.set('token', config.CARRIER_WEBHOOK_TOKEN);
   return url.toString();
 }
 

@@ -261,6 +261,11 @@ export function configWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
       "SIMULATOR_ENABLED=true with PAYMENT_PROVIDER=manual: real money is recorded while /ussd and /voice still accept anyone as any phone and /api/dev/sms shows anyone's texts. Set SIMULATOR_ENABLED=false before real farmers use it.",
     );
   }
+  if (config.PAYMENT_PROVIDER !== 'mock' && config.GRADING_PROVIDER === 'mock') {
+    out.push(
+      `PAYMENT_PROVIDER=${config.PAYMENT_PROVIDER} with GRADING_PROVIDER=mock: the stand-in grader may not decide a grade when real money moves, so orders wait after pickup until an inspector grades them. Set GRADING_PROVIDER=hf.`,
+    );
+  }
   if (config.NOTIFY_PROVIDER === 'at' && config.AT_USERNAME !== 'sandbox' && !config.AT_SENDER_ID) {
     out.push('NOTIFY_PROVIDER=at without AT_SENDER_ID: Ghana has no default sender, so live SMS will not be delivered until an approved sender ID is set.');
   }

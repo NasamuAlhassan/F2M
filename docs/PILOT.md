@@ -8,12 +8,14 @@ the record, the ledger and every message exactly as on a live rail.
 
 | Variable | Value |
 |---|---|
-| `PAYMENT_PROVIDER` | `manual` |
+| `PAYMENT_PROVIDER` | `manual`. Start on an empty database: an order the mock rail funded before the switch gets no payout on the manual rail (the server logs `[payouts] … not collected on the manual rail`) and waits for a person |
 | `MANUAL_PAY_TO_NUMBER` | the MoMo number buyers send to (required) |
 | `MANUAL_PAY_TO_NAME` | the name that number is registered under (shown to buyers) |
 | `MANUAL_PAYMENT_DUE_HOURS` | hours before an unrecorded payment is shown as overdue (default 48). It never fails by itself |
 | `ADMIN_USER_IDS` | the reviewers' Supabase user ids: they record payments and decide claims (see supabase/README.md) |
 | `SIMULATOR_ENABLED` | `false`. While it is on, `/ussd` and `/voice` accept anyone as any phone, `/api/dev/sms` shows anyone's texts, and anyone can upload a practice recording. The server warns at start if it is on with manual payments |
+| `GRADING_PROVIDER` | `hf` (with its key). The stand-in grader's verdict comes from the photo bytes, which the uploader can choose, so with manual payments it is refused and an order waits after pickup until an inspector grades it |
+| `CARRIER_WEBHOOK_TOKEN` | a new long random string, made when the simulator goes off. A value set while it was on may have been sent to callers, so do not reuse it |
 
 ## The loop
 

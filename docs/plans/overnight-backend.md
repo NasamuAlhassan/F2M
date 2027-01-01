@@ -261,3 +261,4 @@ The owner shared three outside reviews. Every figure they quote comes from our o
   - The farmer has 10 minutes to dispute a grade; the buyer has 24 hours to claim.
   - Simulator on, plus open sign-up, on a public address: a real number that signed up can be impersonated today.
 - **Checked after all of this:** `npm run check` is clean, and 99 test files with 1,470 tests pass on a single worker. That includes the web session's new `headers.test.ts`.
+- **Pushed:** the headers, the rate limit, the listing fix and the clarified comments went out as `2a5f115`, merged to main as `f8651f5` (the owner approved in the web session's chat). Both deploys succeeded. This section's edits are in that commit.

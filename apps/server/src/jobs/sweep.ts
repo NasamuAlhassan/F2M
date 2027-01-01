@@ -61,8 +61,18 @@ export interface SweepResult {
  * Each step stands on its own: one that throws (a database hiccup in the
  * matching, a bug in one clock) must not take the steps after it down, least of
  * all the SMS and payment steps at the end. Every step runs; if any failed, the
- * first failure is thrown once they all have, so it is still logged as a failed sweep.
+ * failures are thrown once they all have (sweepFailure), so it is still logged as a failed sweep.
  */
+/**
+ * What a pass with failed steps throws: one failure as it was; several as one error naming
+ * each, so a step that fails every minute cannot hide a later one in the log or diagnostics.
+ */
+export function sweepFailure(failures: unknown[]): unknown {
+  if (failures.length === 1) return failures[0];
+  const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  return new AggregateError(failures, `${failures.length} sweep steps failed: ${failures.map(text).join(' | ')}`);
+}
+
 export async function sweepOnce(now = Date.now(), opts: { alerts?: boolean } = {}): Promise<SweepResult> {
   const failures: unknown[] = [];
   const step = async <T>(run: () => Promise<T>, otherwise: T): Promise<T> => {
@@ -103,7 +113,7 @@ export async function sweepOnce(now = Date.now(), opts: { alerts?: boolean } = {
   const smsDelivered = await step(() => sendPendingNotifications(), 0);
   await step(async () => void (await placePendingVoiceCalls()), undefined);
   await step(async () => void (await expireStaleVoiceCalls(now)), undefined);
-  if (failures.length > 0) throw failures[0];
+  if (failures.length > 0) throw sweepFailure(failures);
   return {
     expiredOffers,
     expiredDemands,
@@ -156,11 +166,17 @@ export const SLOW_SWEEP_LAST_RAN = 'sweep.slow.last';
 /** Set while the latest slow pass had a step that failed; cleared by the next clean pass. */
 export const SLOW_SWEEP_FAILED = 'sweep.slow.failed';
 
-/** The fast lane once: payment checks, then SMS and calls. */
+/** The fast lane once: payment checks, then SMS and calls, each on its own like the slow lane's steps. */
 export async function fastLaneOnce(): Promise<void> {
-  await pollPaymentsOnce();
-  await sendPendingNotifications();
-  await placePendingVoiceCalls();
+  const failures: unknown[] = [];
+  for (const run of [() => pollPaymentsOnce(), () => sendPendingNotifications(), () => placePendingVoiceCalls()]) {
+    try {
+      await run();
+    } catch (err) {
+      failures.push(err);
+    }
+  }
+  if (failures.length > 0) throw sweepFailure(failures);
 }
 
 export type SweepTick = { ran: false } | { ran: true; lane: 'fast' } | { ran: true; lane: 'slow'; result: SweepResult };

@@ -1,5 +1,7 @@
 # Secrets never enter the image — they ride `fly secrets set` instead.
 .env
+.env.*
+!.env.example
 _env.crash
 
 # Rebuilt inside the container.
