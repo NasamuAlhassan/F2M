@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { demoModeSafe } from '../config';
 
 /**
  * Practice scope: work that builds the made-up demo world (apps/server/src/demo/world.ts) runs inside
@@ -23,4 +24,22 @@ export function asPractice<T>(fn: () => Promise<T>): Promise<T> {
 
 export function inPractice(): boolean {
   return scope.getStore() === true;
+}
+
+/**
+ * True only inside `npm run sim`. Never on a real deployment, even if the variable is set
+ * there by mistake: the sign-in page would become a list of people that does not exist.
+ */
+export const simMode = (env: NodeJS.ProcessEnv = process.env): boolean => env.F2M_SIM === '1' && env.NODE_ENV !== 'production' && !env.VERCEL;
+
+/**
+ * Whether made-up practice prices (datasets 'sim' and 'practice') may count in F2M's estimates,
+ * trends, charts and board: only on the practice server (`npm run sim`) and in demo mode, where
+ * every page says "simulation", and inside the practice scope, which builds the made-up world.
+ * Anywhere else they never count, whatever their source. Whenever this is true, every price answer
+ * says so (`simulated: true`), so screens label what they show "Practice". Asked on every read:
+ * tests and a presenter switch modes while the process runs.
+ */
+export function practicePricesCount(): boolean {
+  return simMode() || demoModeSafe() || inPractice();
 }

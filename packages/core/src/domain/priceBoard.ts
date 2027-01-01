@@ -3,6 +3,7 @@ import { db } from '../db/client';
 import { buyers, contracts, farmers, priceObservations, priceReporters, type PriceObservationStatus, type PriceSource } from '../db/schema';
 import { t } from '../i18n';
 import { haversineKm } from './geo';
+import { practicePricesCount } from './practice';
 import { estimatePrices, PRACTICE_DATASET_NAMES, SOURCE_WEIGHT, weightedQuantile } from './priceIntel';
 import { getFetches } from './sourceFetches';
 import { getRegion, listCommodities, listRegions, listUnits } from './registries';
@@ -820,7 +821,8 @@ export async function buildBoard(opts: { regionCode?: string | null; locale?: st
   const fetches = new Map((await getFetches()).map((f) => [f.source, f]));
   const regionPoints = listRegions().map((r) => ({ code: r.code, name: t('en', r.nameKey), lat: r.lat, lng: r.lng }));
   const place = regionCode ? t(locale, getRegion(regionCode).nameKey) : t(locale, 'price.board.place.national');
-  const simulated = opts.simulated ?? false;
+  // Wherever practice prices may count (the practice server, demo mode) every F2M line is labelled practice, whatever the caller said.
+  const simulated = (opts.simulated ?? false) || practicePricesCount();
 
   // Every crop's estimate in one query.
   const estimates = await estimatePrices(listCommodities().map((c) => c.id), { regionCode, now });

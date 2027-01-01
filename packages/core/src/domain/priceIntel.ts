@@ -5,7 +5,7 @@ import { lots, demands, priceObservations, type PriceObservation, type PriceObse
 import { t } from '../i18n';
 import { publishLive } from './events';
 import { DomainError } from './errors';
-import { inPractice, PRACTICE_DATASET } from './practice';
+import { inPractice, PRACTICE_DATASET, practicePricesCount } from './practice';
 import { getCommodityByCode, getCommodityById, getUnit, listCommodities } from './registries';
 import { formatGhs } from './types';
 
@@ -38,7 +38,10 @@ const OTHER_REGION_FACTOR = 0.6;
 /** A price above GHS 1,000/kg is a typo, not a price. */
 const MAX_PRICE_PER_KG = 100_000;
 
-/** Made-up data: the practice simulation's prices, and trades made in demo mode. The board gives them no weight (priceBoard.ts). */
+/**
+ * Made-up data: the practice simulation's prices, and trades made in demo mode. The board gives them no weight
+ * (priceBoard.ts); estimates, trends and charts read them only on the practice server and in demo mode (practicePriceRule).
+ */
 export const PRACTICE_DATASET_NAMES = ['sim', 'practice'] as const;
 /** The dataset a trade made in demo mode is stored under. */
 export const SIM_DATASET = 'sim';
@@ -198,6 +201,17 @@ export interface PriceEstimate {
   scope: 'region' | 'national';
 }
 
+/**
+ * Which practice rows (PRACTICE_DATASET_NAMES) may be read as prices, as a query condition. Made-up prices count only
+ * where every page says "simulation" (practicePricesCount: the practice server and demo mode, whose answers then say
+ * `simulated: true`); anywhere else none does, whatever its source. Even there a trade made in practice (demo mode's
+ * booth) never counts: it is not what anyone paid.
+ */
+export function practicePriceRule() {
+  const notPractice = or(isNull(priceObservations.dataset), notInArray(priceObservations.dataset, [...PRACTICE_DATASET_NAMES]));
+  return practicePricesCount() ? or(notPractice, notInArray(priceObservations.source, [...TRADING_SOURCES])) : notPractice;
+}
+
 async function loadObservations(commodityId: string | string[], since: number): Promise<PriceObservation[]> {
   return (await db
       .select()
@@ -209,12 +223,7 @@ async function loadObservations(commodityId: string | string[], since: number): 
           // A held or rejected report is never evidence, and the private MoFA file never speaks here.
           eq(priceObservations.status, 'accepted'),
           or(isNull(priceObservations.dataset), ne(priceObservations.dataset, 'mofa-srid')),
-          // Nor does a trade made in practice (demo mode's booth): it is not what anyone paid.
-          or(
-            isNull(priceObservations.dataset),
-            notInArray(priceObservations.dataset, [...PRACTICE_DATASET_NAMES]),
-            notInArray(priceObservations.source, [...TRADING_SOURCES]),
-          ),
+          practicePriceRule(),
         ),
       )
       // The id settles a tie in time, so one crop's rows come in the same order whether read alone or with other crops'.
@@ -739,7 +748,7 @@ export async function latestByMarket(commodityId: string, now = Date.now()): Pro
   const rows = (await db
       .select()
       .from(priceObservations)
-      .where(and(eq(priceObservations.commodityId, commodityId), eq(priceObservations.source, 'market'), eq(priceObservations.status, 'accepted'), gte(priceObservations.observedAt, now - MAX_AGE_DAYS * DAY)))
+      .where(and(eq(priceObservations.commodityId, commodityId), eq(priceObservations.source, 'market'), eq(priceObservations.status, 'accepted'), gte(priceObservations.observedAt, now - MAX_AGE_DAYS * DAY), practicePriceRule()))
       .orderBy(desc(priceObservations.observedAt)));
   const seen = new Set<string>();
   const out: Awaited<ReturnType<typeof latestByMarket>> = [];

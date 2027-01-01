@@ -15,11 +15,11 @@ import {
   notFound,
   recordAdviceFeedback,
   setAdviceSwitch,
+  practicePricesCount,
   type AdviceResult,
 } from '@ftm/core';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { simMode } from '../../simMode';
 
 const reviewerOf = (req: FastifyRequest) => `admin:${req.login.authUserId}`;
 
@@ -32,7 +32,8 @@ const localeQuery = z.object({ locale: z.string().max(8).default('en'), limit: z
  * lot, an offer, a price or a payment. A language that has not been reviewed is served in English.
  */
 export async function adviceRoutes(app: FastifyInstance): Promise<void> {
-  const envelope = (result: AdviceResult) => ({ generatedAt: Date.now(), simulated: simMode(), ...result });
+  // simulated: practice prices may be behind the advice (the practice server, demo mode).
+  const envelope = (result: AdviceResult) => ({ generatedAt: Date.now(), simulated: practicePricesCount(), ...result });
 
   app.get('/farmer/advice', { preHandler: [app.authFarmer] }, async (req) => {
     const q = localeQuery.parse(req.query);

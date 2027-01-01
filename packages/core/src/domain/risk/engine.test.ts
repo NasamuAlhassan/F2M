@@ -3,7 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { db } from '../../db/client';
-import { buyers, contracts, farmers, flagEvents, lots, matches, payments, riskFlags, supportCases, voiceCalls } from '../../db/schema';
+import { config } from '../../config';
+import { buyers, contracts, farmers, flagEvents, lots, matches, payments, priceObservations, riskFlags, supportCases, voiceCalls } from '../../db/schema';
+import { getCommodityByCode } from '../registries';
 import { giveUpFunding } from '../combined';
 import { registerLot } from '../lots';
 import { declineOffer, expireOffers } from '../matching';
@@ -157,6 +159,35 @@ describe('end to end through the gatherers', () => {
     const rows = (await allFlags()).filter((r) => r.rule === 'R10_shared_number');
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ subjectKind: 'contract', subjectId: order.id, severity: 'urgent', category: 'trust' });
+  });
+
+  it('R1 never takes practice prices for the usual price, except on the practice server and in demo mode', async () => {
+    const farmer = await makeFarmer();
+    const lot = await makeLot(farmer, { perUnit: 900_000 });
+    const maize = getCommodityByCode('MAIZE').id;
+    // Ten made-up market reports from five made-up reporters: a strong pool, if practice counted.
+    await db.insert(priceObservations).values(
+      Array.from({ length: 10 }, (_, i) => ({
+        commodityId: maize,
+        regionCode: 'ASHANTI',
+        pricePerKg: 400 + i,
+        source: 'market' as const,
+        dataset: 'sim',
+        refId: `practice-r1-${i}`,
+        reporterKey: `demo-market:${i % 5}`,
+        status: 'accepted' as const,
+        observedAt: Date.now() - (i + 1) * HOUR,
+      })),
+    );
+    vi.stubEnv('F2M_SIM', '');
+    expect((await gatherRiskFacts()).priceFar.find((f) => f.lotId === lot.id)).toBeUndefined();
+    const demoMode = config.demoMode;
+    config.demoMode = true;
+    try {
+      expect((await gatherRiskFacts()).priceFar.find((f) => f.lotId === lot.id)?.pool).toHaveLength(10);
+    } finally {
+      config.demoMode = demoMode;
+    }
   });
 });
 

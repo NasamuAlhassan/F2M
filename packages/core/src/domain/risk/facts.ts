@@ -19,8 +19,9 @@ import {
   type Contract,
   type Lot,
 } from '../../db/schema';
+import { practicePricesCount } from '../practice';
 import { isWashTrade } from '../priceBoard';
-import { SOURCE_WEIGHT } from '../priceIntel';
+import { PRACTICE_DATASET_NAMES, SOURCE_WEIGHT } from '../priceIntel';
 import { getCommodityById, getUnitById, listUnits } from '../registries';
 import {
   R1_MAX_POOL_AGE_DAYS,
@@ -171,10 +172,14 @@ class Loader {
             reporterKey: priceObservations.reporterKey,
             refId: priceObservations.refId,
             observedAt: priceObservations.observedAt,
+            dataset: priceObservations.dataset,
           })
           .from(priceObservations)
           .where(and(eq(priceObservations.status, 'accepted'), gte(priceObservations.observedAt, this.now - PRICE_LOOKBACK_DAYS * DAY)))
-      ).filter((o) => o.source !== 'reference' && o.observedAt <= this.now),
+      )
+        // Made-up practice prices are evidence of nothing, except on the practice server and in demo mode (domain/practice.ts).
+        .filter((o) => practicePricesCount() || !o.dataset || !(PRACTICE_DATASET_NAMES as readonly string[]).includes(o.dataset))
+        .filter((o) => o.source !== 'reference' && o.observedAt <= this.now),
     );
   /** farmerId -> organisation ids the farmer is an active member of, or represents. */
   groupsOf = () =>

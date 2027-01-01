@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { allJournalsBalanced, buildBoard, db, REPO_ROOT, schema } from '@ftm/core';
+import { allJournalsBalanced, buildBoard, config, db, REPO_ROOT, schema } from '@ftm/core';
 import { testLoginToken } from '@ftm/core/testing';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -121,8 +121,21 @@ describe('the demo world (small)', () => {
       expect(crop.headline?.pricePerKg ?? null, crop.commodityCode).toBeNull();
     }
 
-    const overview = await get<{ crops: Array<{ commodityCode: string; spark: number[] }> }>('/api/prices/overview');
-    expect(overview.crops.filter((c) => c.spark.length >= 8).length).toBeGreaterThanOrEqual(10);
+    // The practice market fills the charts where the world lives, in demo mode, and the answer says it is practice.
+    type Overview = { simulated: boolean; crops: Array<{ commodityCode: string; spark: number[] }> };
+    const demoMode = config.demoMode;
+    config.demoMode = true;
+    try {
+      const overview = await get<Overview>('/api/prices/overview');
+      expect(overview.simulated).toBe(true);
+      expect(overview.crops.filter((c) => c.spark.length >= 8).length).toBeGreaterThanOrEqual(10);
+    } finally {
+      config.demoMode = demoMode;
+    }
+    // On a real server they are evidence of nothing: not one chart point comes from them.
+    const realOverview = await get<Overview>('/api/prices/overview');
+    expect(realOverview.simulated).toBe(false);
+    expect(realOverview.crops.every((c) => c.spark.length === 0)).toBe(true);
   });
 
   it('fills the order pages of buyers, farmers and drivers', async () => {

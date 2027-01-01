@@ -13,6 +13,7 @@ import {
   priceOutlook,
   priceSeries,
   priceTrend,
+  practicePricesCount,
   submitReport,
   supplyDemandByRegion,
   estimatePrice,
@@ -24,7 +25,6 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { simMode } from '../../simMode';
 
 // `locale`: the language for the sentences (trendText, outlook.text). The figures and the
 // `trend.direction` code are in every answer, for a screen that words them itself.
@@ -62,7 +62,8 @@ export async function priceRoutes(app: FastifyInstance): Promise<void> {
         trendText: trendText(o.trend, locale),
       };
     });
-    return { generatedAt: now, crops: rows };
+    // simulated: practice prices may be in these figures (the practice server, demo mode), so screens say "Practice".
+    return { generatedAt: now, simulated: practicePricesCount(), crops: rows };
   });
 
   // The daily price board (docs/plans/intelligence.md, section 4): one row per crop, a headline only when
@@ -70,7 +71,7 @@ export async function priceRoutes(app: FastifyInstance): Promise<void> {
   // from the evidence on every read. Public, like the notice board at the market gate.
   app.get('/prices/board', async (req) => {
     const { regionCode, locale } = regionQuery.parse(req.query);
-    const board = await buildBoard({ regionCode, locale, simulated: simMode() });
+    const board = await buildBoard({ regionCode, locale, simulated: practicePricesCount() });
     return { generatedAt: board.generatedAt, simulated: board.simulated, regionCode: board.regionCode, crops: board.crops };
   });
 
@@ -123,7 +124,7 @@ export async function priceRoutes(app: FastifyInstance): Promise<void> {
         };
       }),
     );
-    return { generatedAt: now, simulated: simMode(), crops };
+    return { generatedAt: now, simulated: practicePricesCount(), crops };
   });
 
   // One crop in depth: this week's picture, the long history, the seasons, the markets.
@@ -163,6 +164,7 @@ export async function priceRoutes(app: FastifyInstance): Promise<void> {
         disclaimer: t(locale, outlook.disclaimerKey),
       },
       whereItIs: await supplyDemandByRegion(commodity.id, now),
+      simulated: practicePricesCount(),
       generatedAt: now,
     };
   });
@@ -188,6 +190,7 @@ export async function priceRoutes(app: FastifyInstance): Promise<void> {
         });
     return {
       ...g,
+      simulated: practicePricesCount(),
       message: guidanceText(g, q.locale),
       trendText: trendText(g.trend, q.locale),
       ageDays: g.estimate ? Math.max(0, Math.round((Date.now() - g.estimate.newestAt) / DAY)) : null,
