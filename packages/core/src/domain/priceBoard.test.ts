@@ -376,6 +376,9 @@ describe('a reporter\'s weight', () => {
 });
 
 describe('the sentences', () => {
+  // The sentences name the year only for dates outside the current one, so pin the clock to the
+  // year the sample dates are in rather than depending on when the suite runs.
+  const NOW = Date.UTC(2026, 11, 15);
   const crop = (over: Record<string, unknown>) =>
     ({ commodityName: 'Maize', status: 'none', headline: null, change: null, lastConfirmed: null, lines: { observed: null, official: null, estimate: null }, nearest: null, series: [], ...over }) as never;
 
@@ -385,6 +388,7 @@ describe('the sentences', () => {
       crop({ status: r.status, headline: { ...r.headline!, pricePerUnit: null }, change: { pct: 0.05, fromDay: '2026-12-08' } }),
       'en',
       'Ashanti',
+      NOW,
     );
     expect(text).toContain('Maize, Ashanti');
     expect(text).toContain('3 reports from 3 people');
@@ -394,7 +398,9 @@ describe('the sentences', () => {
 
   it('says "not enough yet" for a range and "last confirmed" for a stale crop', () => {
     expect(boardSentence(crop({ status: 'thin', headline: { low: 9000, high: 11000, nReports: 2, nReporters: 2, unattributed: 0 } }), 'en', 'Ashanti')).toContain('not enough yet for one price');
-    expect(boardSentence(crop({ status: 'stale', lastConfirmed: { day: '2026-11-30', pricePerKg: 10100 } }), 'en', 'Ashanti')).toContain('Last confirmed 30 Nov: GHS 101.00 per kg');
+    expect(boardSentence(crop({ status: 'stale', lastConfirmed: { day: '2026-11-30', pricePerKg: 10100 } }), 'en', 'Ashanti', NOW)).toContain('Last confirmed 30 Nov: GHS 101.00 per kg');
+    const nextYear = Date.UTC(2027, 0, 5);
+    expect(boardSentence(crop({ status: 'stale', lastConfirmed: { day: '2026-11-30', pricePerKg: 10100 } }), 'en', 'Ashanti', nextYear)).toContain('Last confirmed 30 Nov 2026: GHS 101.00 per kg');
   });
 
   it('credits a published source, with its date, and calls an old record old', () => {
