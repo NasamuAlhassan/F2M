@@ -41,8 +41,9 @@ The presenter opens `/demo/panel` on their own laptop or phone and types the key
 ## Guests: looking around without an account
 
 In demo mode the sign-in page and the landing page show **Look around as a buyer / farmer /
-driver**. One press makes a made-up person just for that visitor: a buyer; a farmer with one
-maize listing (the demo feed mill usually bids on it within seconds); or a driver with a van.
+driver**. One press makes a made-up person just for that visitor: a buyer in Kumasi; a farmer with one
+listing of their own crop and amount (maize, groundnut or cowpea: a demo buyer's standing request
+bids on it within a second); or a driver with a van.
 No phone number or password is asked for. Judges with a link can start here.
 
 - The guest has a number in the demo world's fake range (`+233 60 555 4000` to `9999`),

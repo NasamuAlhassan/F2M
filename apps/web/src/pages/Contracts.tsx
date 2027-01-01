@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+﻿import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, cropWord, intlLocale, sellerName, sellerNameInline, shortDate, type ContractListRow } from '../api';
 import { POLL } from '../poll';
@@ -231,6 +231,13 @@ export function ContractsPage() {
       case 'go_to_pickup':
         return line(t('web.contracts.nextGoPickup', 'The driver is on the way to the farm.'));
       case 'review_grade':
+        // A model's REJECT waits through the farmer's window with the buyer's money held.
+        if (c.finalGrade === 'REJECT')
+          return line(
+            d && !d.past
+              ? t('web.contracts.nextRejectPendingDue', 'AI marked it Reject. Your money stays held while {farmer} may ask for an inspector. {line}.', { farmer, line: d.line })
+              : t('web.contracts.nextRejectPending', 'AI marked it Reject. Your money stays held while {farmer} may ask for an inspector.', { farmer }),
+          );
         return line(
           d && !d.past
             ? t('web.contracts.nextReviewGradeDue', '{farmer} can question the grade. {line}.', { farmer, line: d.line })

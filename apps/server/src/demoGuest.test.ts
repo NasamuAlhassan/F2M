@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { config, db, schema } from '@ftm/core';
+import { acceptOfferThread, config, db, getCommodityByCode, listNotificationsForPhone, quoteTransport, registerFarmer, registerLot, schema } from '@ftm/core';
 import { testBuyerToken } from '@ftm/core/testing';
 import { eq, like, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { FastifyRequest } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildServer } from './buildServer';
-import { GUEST_REMOVAL_TABLES, GUEST_SESSION_MS, signGuestToken, sweepGuests } from './demo/guest';
+import { listOpenOrders } from './demo/fastForward';
+import { GUEST_REMOVAL_TABLES, GUEST_SESSION_MS, guestListing, signGuestToken, sweepGuests } from './demo/guest';
 import { demoKickIdle } from './demo/kick';
 import { isDemoPhone } from './demo/world';
 import { sweepOnce } from './jobs/sweep';
@@ -134,6 +135,57 @@ describe('a guest', () => {
     expect(JSON.stringify(profile.json())).toContain('van');
   });
 
+  it('a guest farmer lists their own crop and amount, not the same twenty bags of maize as every guest before', async () => {
+    // From the guest's own id: the same guest always gets the same listing.
+    expect(guestListing('demo-guest-a')).toEqual(guestListing('demo-guest-a'));
+    const seen = Array.from({ length: 300 }, (_, i) => guestListing(`demo-guest-${i}`));
+    // Crops a demo buyer has a standing request for, at the grade it asks (demo/world.ts openMarket),
+    // so an offer still comes at once; amounts within the demo world's own sizes for that crop.
+    const wants: Record<string, { band: string; unit: string; units: [number, number] }> = {
+      MAIZE: { band: 'B', unit: 'BAG_50KG', units: [20, 70] },
+      GROUNDNUT: { band: 'A', unit: 'BAG_50KG', units: [10, 36] },
+      COWPEA: { band: 'B', unit: 'BAG_100KG', units: [4, 14] },
+    };
+    expect(new Set(seen.map((l) => l.crop))).toEqual(new Set(Object.keys(wants)));
+    for (const l of seen) {
+      const w = wants[l.crop]!;
+      expect(l).toMatchObject({ band: w.band, unit: w.unit });
+      expect(l.units).toBeGreaterThanOrEqual(w.units[0]);
+      expect(l.units).toBeLessThanOrEqual(w.units[1]);
+    }
+    expect(new Set(seen.map((l) => `${l.crop} ${l.units}`)).size).toBeGreaterThan(30);
+
+    // A guest farmer's listing is exactly theirs.
+    demoOn();
+    const session = await guest('farmer');
+    const want = guestListing(claimsOf(session.token).sub);
+    const { account } = await me(session.token);
+    const [lot] = await db.select().from(schema.lots).where(eq(schema.lots.farmerId, account!.id));
+    expect(lot!.commodityId).toBe(getCommodityByCode(want.crop).id);
+    expect(lot).toMatchObject({ unitQty: want.units, declaredBand: want.band });
+  });
+
+  it('a guest buyer is in Kumasi, near the farms: a van from Kofi’s Techiman is a fair sum, not GHS 1,219', async () => {
+    demoOn();
+    const session = await guest('buyer');
+    const { account } = await me(session.token);
+    const [row] = await db.select().from(schema.buyers).where(eq(schema.buyers.id, account!.id));
+    expect(row).toMatchObject({ regionCode: 'ASHANTI', gpsLat: 6.66, gpsLng: -1.6 });
+
+    // The stage's sale: the guest buys twenty bags of maize from a farmer where Kofi farms (demo/people.ts).
+    const farmer = await registerFarmer({ phone: '+233207498402', name: 'Techiman Farmer', regionCode: 'BONO_EAST', district: 'Techiman', gpsLat: 7.59, gpsLng: -1.939 });
+    const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'MAIZE', unitCode: 'BAG_50KG', unitQty: 20, declaredBand: 'B' });
+    const bid = await call('POST', `/api/lots/${lot.id}/bids`, session.token, { units: 20, pricePerUnit: 20_600 });
+    expect(bid.statusCode, bid.body).toBeLessThan(300);
+    const { contract } = await acceptOfferThread((bid.json() as { offer: { id: string } }).offer.id, 'farmer', farmer.id);
+    // The rate card is unchanged (van: GHS 40 and GHS 4 a km, straight line): only the distance is nearer.
+    const van = await quoteTransport(contract!.id, 'van');
+    expect(van.vehicleClass).toMatchObject({ baseFee: 4000, perKmRate: 400 });
+    expect(van.distanceKm).toBeGreaterThan(90);
+    expect(van.distanceKm).toBeLessThan(120);
+    expect(van.quoteAmount).toBeLessThan(55_000); // about GHS 480 on a GHS 4,120 sale
+  });
+
   it('has a session of at most two hours, and an expired or over-long token is refused', async () => {
     demoOn();
     const before = Date.now();
@@ -183,6 +235,29 @@ describe('a guest', () => {
     expect(again.statusCode).toBe(403);
     // A farmer guest is not a buyer either.
     expect((await call('GET', '/api/market/lots', session.token)).statusCode).toBe(401);
+  });
+
+  it('a guest buyer goes by their own name, with no business name: on the farmer’s texts and the stage card', async () => {
+    demoOn();
+    const session = await guest('buyer');
+    const { account } = await me(session.token);
+    expect(account!.name).toMatch(/^Guest buyer \d{4}$/);
+    expect((await db.select().from(schema.buyers).where(eq(schema.buyers.id, account!.id)))[0]!.company).toBeNull();
+
+    // The guest bids on a farmer's maize: the farmer's text names the guest.
+    const farmer = await registerFarmer({ phone: '+233207498401', name: 'Texted Farmer', regionCode: 'BONO_EAST' });
+    const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'MAIZE', unitCode: 'BAG_50KG', unitQty: 20, declaredBand: 'B' });
+    const bid = await call('POST', `/api/lots/${lot.id}/bids`, session.token, { units: 20, pricePerUnit: 20_000 });
+    expect(bid.statusCode, bid.body).toBeLessThan(300);
+    const texts = (await listNotificationsForPhone(farmer.phone)).map((n) => n.message);
+    expect(texts.some((m) => m.includes(`${account!.name} offers`)), texts.join('\n')).toBe(true);
+    expect(texts.join('\n')).not.toContain('Looking around');
+
+    // Accepted, it is an order; the presenter's list (the stage card) names the guest as the buyer.
+    const { offer } = bid.json() as { offer: { id: string } };
+    const { contract } = await acceptOfferThread(offer.id, 'farmer', farmer.id);
+    const listed = (await listOpenOrders(200)).find((o) => o.id === contract!.id);
+    expect(listed).toMatchObject({ farmer: 'Texted Farmer', buyer: account!.name });
   });
 });
 

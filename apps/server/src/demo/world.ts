@@ -42,6 +42,7 @@ import {
   driverAtPickup,
   driverDeparted,
   fileClaim,
+  finishVoiceCall,
   getCommodityByCode,
   getContract,
   getJob,
@@ -102,7 +103,7 @@ export const isDemoPhone = (phone: string | null | undefined): boolean => typeof
 
 // ── Crops ──────────────────────────────────────────────────────────────────
 
-interface CropSpec {
+export interface CropSpec {
   unit: string;
   /** Usual price, pesewas per kg (the seed's reference figures). */
   base: number;
@@ -112,7 +113,8 @@ interface CropSpec {
   drift: number;
 }
 
-const CROPS: Record<string, CropSpec> = {
+/** The demo world's crops: their unit, usual price and sale sizes (guests list from these too: demo/guest.ts). */
+export const CROPS: Record<string, CropSpec> = {
   MAIZE: { unit: 'BAG_50KG', base: 400, units: [20, 70], drift: 0.05 },
   TOMATO: { unit: 'CRATE', base: 620, units: [6, 20], drift: 0.18 },
   YAM: { unit: 'HUNDRED', base: 360, units: [2, 6], drift: -0.08 },
@@ -984,6 +986,15 @@ class World {
         .set({ status: 'failed', outcome: JSON.stringify({ result: reason }), updatedAt: Date.now() })
         .where(and(eq(schema.voiceCalls.status, 'pending'), like(schema.voiceCalls.phone, `${DEMO_PHONE_PREFIX}%`)));
     }
+    // A made-up farmer never picks up. Left ringing, a call from the world's past would be dialled
+    // again by the sweep after a reset, and ring over the presenter on the Demo phone: it ends
+    // here, unanswered, at the world's time.
+    const phones = this.farmers.map((f) => f.row.phone);
+    const ringing = await db
+      .select({ id: schema.voiceCalls.id })
+      .from(schema.voiceCalls)
+      .where(and(inArray(schema.voiceCalls.status, ['pending', 'placing']), inArray(schema.voiceCalls.phone, phones)));
+    for (const call of ringing) await finishVoiceCall(call.id, 'no_answer', { result: 'no_answer' });
   }
 
   private dayStart(daysAgo: number): number {
@@ -1036,9 +1047,9 @@ function along(from: Point, to: Point, share: number): Point {
   return { lat: from.lat + (to.lat - from.lat) * share, lng: from.lng + (to.lng - from.lng) * share };
 }
 
-/** The band the offline grader gives one stored picture (providers/grading/mockProvider.ts). */
-function mockBand(stored: Buffer): Band | 'REJECT' {
+/** The band the offline grader gives one stored picture (providers/grading/mockProvider.ts): never REJECT. */
+function mockBand(stored: Buffer): Band {
   const hash = crypto.createHash('sha256').update(stored.toString('base64')).digest();
   const roll = (hash[0]! / 255) * 100;
-  return roll < 25 ? 'A' : roll < 70 ? 'B' : roll < 95 ? 'C' : 'REJECT';
+  return roll < 25 ? 'A' : roll < 70 ? 'B' : 'C';
 }

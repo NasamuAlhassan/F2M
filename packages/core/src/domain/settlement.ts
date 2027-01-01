@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+﻿import { and, eq, inArray, sql } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import {
@@ -22,7 +22,7 @@ import { DomainError, eachOnItsOwn, notFound } from './errors';
 import { collectedOn, type PaymentClaim } from './payments';
 import { ACCOUNTS, postJournal } from './ledger';
 import { refundHold } from './paymentFlow';
-import { liveTransport } from './gradingFlow';
+import { endWaitingReject, liveTransport, rejectWaitsUntil } from './gradingFlow';
 import { inspectionsForContract } from './inspections';
 import { getJobForContract, initiateJobRelease } from './logistics';
 import { queueSms } from './notifications';
@@ -686,8 +686,15 @@ export async function sweepSettlement(now = Date.now()): Promise<{ autoReceived:
   // out is theirs, and one that fails must not stop the orders after it from being worked.
   const items = eachOnItsOwn();
   for (const c of (await db.select().from(contracts).where(eq(contracts.state, 'GRADED')))) {
-    // Graded REJECT and still here: the refund was cut off before grading became one step. Finish it.
     if (c.finalGrade === 'REJECT') {
+      // A model's REJECT waits through the farmer's window (the owner's rule, 2027-01-01); once it
+      // closes with no dispute, the buyer is refunded and both sides are told.
+      const waitsUntil = await rejectWaitsUntil(c);
+      if (waitsUntil !== null) {
+        if (now >= waitsUntil) await items.run(() => endWaitingReject(c.id), { stillDue: async () => (await contractRow(c.id)).state === 'GRADED' });
+        continue;
+      }
+      // Any other REJECT still here: the refund was cut off before grading became one step. Finish it.
       await items.run(() => refundHold(c.id, { reason: 'grade_reject' }), { stillDue: async () => (await contractRow(c.id)).state === 'GRADED' });
       continue;
     }

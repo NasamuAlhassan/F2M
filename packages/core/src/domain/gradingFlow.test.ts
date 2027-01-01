@@ -3,15 +3,17 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { config } from '../config';
 import { db } from '../db/client';
-import { demands, lots, type Grading } from '../db/schema';
+import { contracts, demands, inspections, lots, type Grading } from '../db/schema';
 import { MockPaymentProvider, setPaymentProvider } from '../providers/payment/index';
 import { setGradingProvider, type GradingResult } from '../providers/grading/index';
 import { acceptFor, testBuyer } from '../testing/fixtures';
 import { getContract } from './contracts';
 import { createDemand } from './demands';
 import { registerFarmer } from './farmers';
-import { agreeGrading, confirmPickup, disputeGrading, graderOf, listGradingsForContract, photosHash, runGrading } from './gradingFlow';
-import { confirmReceipt } from './settlement';
+import { agreeGrading, confirmPickup, disputeGrading, ghanaClock, graderOf, listGradingsForContract, photosHash, rejectWaitsUntil, runGrading } from './gradingFlow';
+import { confirmReceipt, sweepSettlement } from './settlement';
+import { listBuyerNotifications } from './buyerNotifications';
+import { listNotificationsForPhone } from './notifications';
 import { allJournalsBalanced, contractEscrowBalance } from './ledger';
 import { getLot, registerLot } from './lots';
 import { pollPaymentsOnce } from './paymentFlow';
@@ -21,14 +23,17 @@ import { getTrace } from './trace';
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** A grading provider whose next verdicts are scripted. */
+/**
+ * A grading provider whose next verdicts are scripted: the stand-in's, or with `model` a real
+ * model's. The stand-in never rejects (providers/grading/mockProvider.ts), so a REJECT is a model's.
+ */
 const verdicts: GradingResult[] = [];
-function scriptVerdict(gradeBand: string, confidence = 0.9) {
+function scriptVerdict(gradeBand: string, confidence = 0.9, model?: string) {
   verdicts.push({
     gradeBand,
     confidence,
     reasons: [{ criterion: 'rot', observation: `scripted ${gradeBand} verdict`, bandForCriterion: gradeBand }],
-    provider: 'mock',
+    ...(model ? { provider: 'hf' as const, model } : { provider: 'mock' as const }),
   });
 }
 
@@ -160,20 +165,83 @@ describe('grading flow (M5)', () => {
     await expect((() => disputeGrading(contractId, farmer.id))()).rejects.toThrow(/final/);
   });
 
-  it('refunds the buyer outright on a REJECT grade', async () => {
-    const { farmer, lot, contractId } = await fundedContract('0281000333');
+  // The owner's rule (2027-01-01): a model's REJECT no longer refunds at once. It waits through the
+  // farmer's grade window with the money held, so a machine's reading alone never ends a sale.
+  it('holds the buyer’s money through the farmer’s window on a real model’s REJECT, then the sweep refunds', async () => {
+    const { farmer, lot, buyer, contractId } = await fundedContract('0281000333');
     await confirmPickup(contractId, { type: 'farmer', id: farmer.id });
     await addPhoto({ contractId, buffer: await photoBuffer({ r: 30, g: 30, b: 30 }), actor: { type: 'buyer', id: 'test' } });
 
-    scriptVerdict('REJECT', 0.95);
-    await runGrading(contractId);
+    const escrowBefore = await contractEscrowBalance(contractId);
+    scriptVerdict('REJECT', 0.95, 'vision/model');
+    const grading = await runGrading(contractId);
+    expect(grading).toMatchObject({ provider: 'hf', model: 'vision/model', gradeBand: 'REJECT' });
+    await pollPaymentsOnce();
 
-    const contract = await getContract(contractId);
-    expect(contract.state).toBe('CANCELLED_REFUNDED');
-    expect(contract.finalAmount).toBe(0);
-    expect(await contractEscrowBalance(contractId)).toBe(0); // hold fully refunded
+    // Held: nothing refunded, nothing paid out, the lot not relisted yet.
+    const held = await getContract(contractId);
+    expect(held).toMatchObject({ state: 'GRADED', finalGrade: 'REJECT', finalAmount: 0, advanceAmount: null });
+    expect(await contractEscrowBalance(contractId)).toBe(escrowBefore);
+    expect(await allJournalsBalanced()).toBe(true);
+    expect((await getLot(lot.id)).status).not.toBe('registered');
+    const until = held.gradedAt! + config.DISPUTE_WINDOW_MINUTES * 60_000;
+    expect(await rejectWaitsUntil(held)).toBe(until);
+
+    // Both sides are told it waits, and until when.
+    const sms = (await listNotificationsForPhone(farmer.phone))[0]!;
+    expect(sms.templateKey).toBe('sms.rejectPending');
+    expect(sms.message).toContain(`by ${ghanaClock(until)}`);
+    expect(sms.message).toContain('ask for an inspector');
+    const notice = (await listBuyerNotifications(buyer.id)).find((n) => n.contractId === contractId)!;
+    expect(notice.templateKey).toBe('notif.rejectPending');
+    expect(notice.message).toContain(ghanaClock(until));
+
+    // The sweep leaves it alone while the window is open.
+    await sweepSettlement();
+    expect((await getContract(contractId)).state).toBe('GRADED');
+
+    // The window closes with no dispute: the sweep refunds the buyer in full.
+    await db.update(contracts).set({ gradedAt: Date.now() - config.DISPUTE_WINDOW_MINUTES * 60_000 - 60_000 }).where(eq(contracts.id, contractId));
+    await sweepSettlement();
+    const ended = await getContract(contractId);
+    expect(ended).toMatchObject({ state: 'CANCELLED_REFUNDED', endReasonKey: 'grade_reject' });
+    expect(await contractEscrowBalance(contractId)).toBe(0);
     expect(await allJournalsBalanced()).toBe(true);
     expect((await getLot(lot.id)).status).toBe('registered'); // produce back on the market
+    expect((await listNotificationsForPhone(farmer.phone))[0]!.templateKey).toBe('sms.rejected');
+    expect((await listBuyerNotifications(buyer.id)).find((n) => n.contractId === contractId)!.templateKey).toBe('notif.rejected');
+  });
+
+  it('refunds at once when the farmer accepts a model’s REJECT inside the window', async () => {
+    const { farmer, contractId } = await fundedContract('0281000334');
+    await confirmPickup(contractId, { type: 'farmer', id: farmer.id });
+    await addPhoto({ contractId, buffer: await photoBuffer({ r: 60, g: 130, b: 200 }), actor: { type: 'buyer', id: 'test' } });
+    scriptVerdict('REJECT', 0.95, 'vision/model');
+    await runGrading(contractId);
+
+    await agreeGrading(contractId, farmer.id);
+    expect(await getContract(contractId)).toMatchObject({ state: 'CANCELLED_REFUNDED', endReasonKey: 'grade_reject' });
+    expect(await contractEscrowBalance(contractId)).toBe(0);
+    expect(await allJournalsBalanced()).toBe(true);
+  });
+
+  it('a farmer who disputes a model’s REJECT has asked for an inspector, and the model waits for them', async () => {
+    const { farmer, contractId } = await fundedContract('0281000335');
+    await confirmPickup(contractId, { type: 'farmer', id: farmer.id });
+    await addPhoto({ contractId, buffer: await photoBuffer({ r: 180, g: 220, b: 20 }), actor: { type: 'buyer', id: 'test' } });
+    const escrowBefore = await contractEscrowBalance(contractId);
+    scriptVerdict('REJECT', 0.95, 'vision/model');
+    await runGrading(contractId);
+
+    await disputeGrading(contractId, farmer.id, 'the grain was dry');
+    expect((await getContract(contractId)).state).toBe('DISPUTED');
+    const asked = await db.select().from(inspections).where(eq(inspections.contractId, contractId));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ requestedByKind: 'farmer', status: 'requested' });
+    expect(asked[0]!.appealDueAt).not.toBeNull();
+    await expect(runGrading(contractId)).rejects.toMatchObject({ code: 'INSPECTION_PENDING' });
+    expect(await contractEscrowBalance(contractId)).toBe(escrowBefore);
+    expect(await allJournalsBalanced()).toBe(true);
   });
 
   it('with real money, the stand-in grader never decides a grade, not even as the fallback', async () => {

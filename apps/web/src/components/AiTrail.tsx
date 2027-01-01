@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+﻿import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { api, dateTime, ghs } from '../api';
 import { firstName, LANGUAGE_NAME, type DealView } from '../lib/deal';
@@ -39,6 +39,8 @@ export interface AiTrailData {
     midPerKg: number;
     highPerKg: number;
     sample: boolean;
+    /** Made-up practice prices may count in the range (demo mode): labelled "Practice". */
+    practice: boolean;
     askingPerKg: number | null;
     position: 'below' | 'within' | 'above' | null;
     decidedBy: 'farmer';
@@ -52,8 +54,8 @@ export interface AiTrailData {
     grader: Pick<Grader, 'kind' | 'model' | 'readAt' | 'reused'>;
     confidence: number | null;
     reasons: Array<{ criterion: string; observation: string; band: string }>;
-    decidedBy: 'farmer' | 'inspector';
-    decision: 'open' | 'accepted' | 'questioned' | 'regraded' | 'final';
+    decidedBy: 'farmer' | 'inspector' | null;
+    decision: 'open' | 'accepted' | 'questioned' | 'regraded' | 'final' | 'refunded' | 'closedEarly';
     openUntil: number | null;
   } | null;
 }
@@ -117,11 +119,14 @@ function StandinChip() {
   );
 }
 
-/** "Decided by …": every decision on a sale is a person's. */
-function Decided({ children }: { children: ReactNode }) {
+/**
+ * "Decided by …": who made the call. A check where a person decided; another sign where nobody did
+ * (a reject refunds at once), or where the delivery ended the farmer's time to answer.
+ */
+function Decided({ children, icon = 'check' }: { children: ReactNode; icon?: 'check' | 'return' | 'clock' }) {
   return (
     <p className="mt-2 flex items-start gap-1.5 text-footnote text-[var(--label-secondary-strong)]">
-      <Glyph name="check" strokeWidth={2} className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--tint)]" />
+      <Glyph name={icon} strokeWidth={2} className={`mt-px h-3.5 w-3.5 shrink-0 ${icon === 'check' ? 'text-[var(--tint)]' : 'text-[var(--label-secondary-strong)]'}`} />
       <span>{children}</span>
     </p>
   );
@@ -249,6 +254,12 @@ export function AiTrail({ view, sample }: { view: DealView; sample: boolean }) {
             <span className="stamp inline-flex items-center bg-[var(--bg-cell-nested)] px-2 py-0.5 text-footnote font-semibold text-[var(--label-secondary-strong)]">
               {t('web.trail.estimate', 'estimate')}
             </span>
+            {/* Made-up practice prices count here (demo mode, the practice server): said, as the price board says it. */}
+            {price.practice && (
+              <span className="stamp inline-flex items-center bg-[var(--bg-cell-nested)] px-2 py-0.5 text-footnote font-semibold text-[var(--accent-text)]">
+                {t('web.trail.practice', 'Practice')}
+              </span>
+            )}
           </p>
           {/* The estimate's band, and where the asking price sat against it. */}
           <div aria-hidden="true" className="relative mt-3 h-2 rounded-full bg-[var(--fill-strong)]">
@@ -315,6 +326,36 @@ export function AiTrail({ view, sample }: { view: DealView; sample: boolean }) {
   // 4. The grade.
   const grade = data.grade;
   if (grade) {
+    /** Who decided the grade, as it happened: a person, the inspector, nobody (a reject), or the delivery's timing. */
+    const decidedText = (): string => {
+      switch (grade.decision) {
+        case 'final':
+          return t('web.trail.decidedInspector', 'The inspector’s grade is final');
+        case 'refunded':
+          return t('web.trail.refunded', 'No one decided: a reject refunds the buyer at once');
+        case 'closedEarly':
+          return farmer
+            ? t('web.trail.closedEarlyBy', 'Delivered before {farmer}’s time to question it ran out', { farmer })
+            : t('web.trail.closedEarlyYou', 'Delivered before your time to question it ran out');
+        case 'open':
+          // A model's REJECT waits through the farmer's window: they may ask for an inspector.
+          if (grade.band === 'REJECT')
+            return farmer
+              ? t('web.trail.rejectOpenBy', 'AI marked reject · {farmer} may ask for an inspector until {time}', { farmer, time: dateTime(grade.openUntil, code) })
+              : t('web.trail.rejectOpenYou', 'AI marked reject · you may ask for an inspector until {time}', { time: dateTime(grade.openUntil, code) });
+          return farmer
+            ? t('web.trail.openBy', '{farmer} can question it until {time}', { farmer, time: dateTime(grade.openUntil, code) })
+            : t('web.trail.openYou', 'You can question it until {time}', { time: dateTime(grade.openUntil, code) });
+        case 'questioned':
+          return farmer ? t('web.trail.questionedBy', '{farmer} asked for a second look', { farmer }) : t('web.trail.questionedYou', 'You asked for a second look');
+        case 'regraded':
+          return t('web.trail.regraded', 'Second look after the farmer asked. This grade is final.');
+        case 'accepted':
+          if (grade.band === 'REJECT')
+            return farmer ? t('web.trail.rejectStoodBy', '{farmer} let the reject stand: no inspector asked', { farmer }) : t('web.trail.rejectStoodYou', 'You let the reject stand: no inspector asked');
+          return farmer ? t('web.trail.acceptedBy', '{farmer} let the grade stand', { farmer }) : t('web.trail.acceptedYou', 'You let the grade stand');
+      }
+    };
     const standin = grade.grader.kind === 'standin';
     const inspector = grade.grader.kind === 'inspector';
     steps.push({
@@ -365,30 +406,22 @@ export function AiTrail({ view, sample }: { view: DealView; sample: boolean }) {
               ))}
             </ul>
           )}
-          <Decided>
-            {grade.decision === 'final'
-              ? t('web.trail.decidedInspector', 'The inspector’s grade is final')
-              : grade.decision === 'open'
-                ? farmer
-                  ? t('web.trail.openBy', '{farmer} can question it until {time}', { farmer, time: dateTime(grade.openUntil, code) })
-                  : t('web.trail.openYou', 'You can question it until {time}', { time: dateTime(grade.openUntil, code) })
-                : grade.decision === 'questioned'
-                  ? farmer
-                    ? t('web.trail.questionedBy', '{farmer} asked for a second look', { farmer })
-                    : t('web.trail.questionedYou', 'You asked for a second look')
-                  : grade.decision === 'regraded'
-                    ? t('web.trail.regraded', 'Second look after the farmer asked. This grade is final.')
-                    : farmer
-                      ? t('web.trail.acceptedBy', '{farmer} let the grade stand', { farmer })
-                      : t('web.trail.acceptedYou', 'You let the grade stand')}
-          </Decided>
+          <Decided icon={grade.decision === 'refunded' ? 'return' : grade.decision === 'closedEarly' ? 'clock' : 'check'}>{decidedText()}</Decided>
         </>
       ),
     });
   }
 
   return (
-    <ListSection header={t('web.trail.title', 'AI at work')} footer={t('web.trail.footer', 'AI and F2M rules suggest. A person decides every step.')}>
+    <ListSection
+      header={t('web.trail.title', 'AI at work')}
+      // A reject's refund is the one step no person decides: the footer does not claim otherwise.
+      footer={
+        data.grade?.decision === 'refunded'
+          ? t('web.trail.footerRefunded', 'AI and F2M rules suggest. A person decides every step but one: a reject refunds the buyer at once.')
+          : t('web.trail.footer', 'AI and F2M rules suggest. A person decides every step.')
+      }
+    >
       <details open={open} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)} className="group">
         <summary className="flex min-h-[var(--row-min)] cursor-pointer list-none items-center gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden">
           <span className="sr-only">{t('web.trail.toggle', 'What AI and F2M rules did on this sale')}</span>

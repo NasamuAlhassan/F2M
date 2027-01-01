@@ -1,6 +1,8 @@
-import {
+﻿import {
   addPhoto,
+  allJournalsBalanced,
   confirmPickup,
+  contractEscrowBalance,
   db,
   disputeGrading,
   getContract,
@@ -161,6 +163,68 @@ describe('the finding', () => {
     await send('POST', `/api/admin/inspections/${row.id}/assign`, admin(), { inspectorId: inspector.id });
     await send('POST', `/api/inspector/jobs/${row.id}/report`, inspector.token, { gradeBand: 'REJECT', observations: 'Mould through three bags' });
     expect((await getContract(o.order.id)).state).toBe('CANCELLED_REFUNDED');
+  });
+
+  /** Picked up and graded REJECT by a real model: under the owner's rule (2027-01-01) it waits for the farmer. */
+  async function aiRejected(o: Awaited<ReturnType<typeof paidOrder>>, shade: number) {
+    // Its own photo: a real reading of the shared one would be reused by the other tests' grades.
+    await confirmPickup(o.order.id, { type: 'farmer', id: o.farmer.id });
+    const photo = await sharp({ create: { width: 640, height: 480, channels: 3, background: { r: 20, g: shade, b: 200 } } }).jpeg().toBuffer();
+    await addPhoto({ contractId: o.order.id, buffer: photo, actor: { type: 'buyer', id: o.buyer.id } });
+    setGradingProvider({
+      name: 'hf',
+      grade: async () => ({ gradeBand: 'REJECT', confidence: 0.9, reasons: [{ criterion: 'mould', observation: 'Mould on the grain', bandForCriterion: 'REJECT' }], provider: 'hf', model: 'test/vision-model' }),
+    });
+    try {
+      await runGrading(o.order.id);
+    } finally {
+      setGradingProvider({
+        name: 'mock',
+        grade: async () => ({ gradeBand: 'C', confidence: 0.6, reasons: [{ criterion: 'moisture', observation: 'looks damp', bandForCriterion: 'C' }], provider: 'mock' }),
+      });
+    }
+    await pollPaymentsOnce();
+    expect(await getContract(o.order.id)).toMatchObject({ state: 'GRADED', finalGrade: 'REJECT', advanceAmount: null });
+  }
+
+  it("an AI's REJECT the farmer disputes goes to an inspector: their REJECT refunds the buyer", async () => {
+    const o = await paidOrder();
+    await aiRejected(o, 90);
+    // On the web, asking for an inspector on a waiting reject is the farmer's dispute.
+    const asked = await send('POST', `/api/deals/${o.order.id}/inspection`, o.farmerToken, {});
+    expect(asked.statusCode).toBe(201);
+    expect((await getContract(o.order.id)).state).toBe('DISPUTED');
+    await expect(runGrading(o.order.id)).rejects.toMatchObject({ code: 'INSPECTION_PENDING' });
+
+    const inspector = await appoint('auth-inspector-8');
+    await send('POST', `/api/admin/inspections/${asked.json().inspection.id}/assign`, admin(), { inspectorId: inspector.id });
+    const sent = await send('POST', `/api/inspector/jobs/${asked.json().inspection.id}/report`, inspector.token, { gradeBand: 'REJECT', observations: 'Mould through three bags' });
+    expect(sent.json()).toEqual({ ok: true, appliedAsGrade: true });
+    expect(await getContract(o.order.id)).toMatchObject({ state: 'CANCELLED_REFUNDED', endReasonKey: 'grade_reject' });
+    expect(await contractEscrowBalance(o.order.id)).toBe(0);
+    expect(await allJournalsBalanced()).toBe(true);
+  });
+
+  it("an AI's REJECT the farmer disputes by phone, then an inspector grades B: the sale goes on with B", async () => {
+    const o = await paidOrder();
+    await aiRejected(o, 170);
+    const screens = await dial(o.farmer.phone, ['3', '1']);
+    expect(screens.at(-1)).toContain('Reject');
+    expect(screens.at(-1)).toContain('2. Ask for an inspector');
+    expect(screens.at(-1)!.length - 4).toBeLessThanOrEqual(182); // fits one USSD screen
+    expect((await dial(o.farmer.phone, ['3', '1', '2'])).at(-1)).toMatch(/^END .*inspector/);
+    expect((await getContract(o.order.id)).state).toBe('DISPUTED');
+
+    const inspector = await appoint('auth-inspector-9');
+    const row = (await db.select().from(schema.inspections).where(eq(schema.inspections.contractId, o.order.id)))[0]!;
+    expect(row).toMatchObject({ requestedByKind: 'farmer', channel: 'ussd' });
+    await send('POST', `/api/admin/inspections/${row.id}/assign`, admin(), { inspectorId: inspector.id });
+    await send('POST', `/api/inspector/jobs/${row.id}/report`, inspector.token, { gradeBand: 'B', observations: 'Sound grain, a little dust' });
+    await pollPaymentsOnce();
+    const after = await getContract(o.order.id);
+    expect(after).toMatchObject({ state: 'GRADED', finalGrade: 'B' });
+    expect(after.advanceAmount).toBeGreaterThan(0);
+    expect(await allJournalsBalanced()).toBe(true);
   });
 
   it('closes with the order: no report on a dead sale, no numbers left with the inspector', async () => {

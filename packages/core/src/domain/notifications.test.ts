@@ -1,9 +1,9 @@
-import { and, eq, inArray } from 'drizzle-orm';
+﻿import { and, eq, inArray } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { config } from '../config';
 import { db } from '../db/client';
-import { demands, lots } from '../db/schema';
+import { contracts, demands, lots } from '../db/schema';
 import { setGradingProvider } from '../providers/grading/index';
 import { MockNotifyProvider, setNotifyProvider } from '../providers/notify/index';
 import { MockPaymentProvider, setPaymentProvider } from '../providers/payment/index';
@@ -11,7 +11,7 @@ import { acceptFor, openOfferFor, testBuyer } from '../testing/fixtures';
 import { createDemand } from './demands';
 import { registerFarmer } from './farmers';
 import { agreeGrading, confirmPickup, runGrading } from './gradingFlow';
-import { confirmReceipt } from './settlement';
+import { confirmReceipt, sweepSettlement } from './settlement';
 import { getLot, registerLot } from './lots';
 import { listNotificationsForPhone, queueSms, sendPendingNotifications } from './notifications';
 import { pollPaymentsOnce } from './paymentFlow';
@@ -159,6 +159,19 @@ describe('SMS outbox (M11)', () => {
     });
     await runGrading(order.id);
 
+    // The owner's rule (2027-01-01): the AI's REJECT waits through her window first. She hears
+    // the reason, that nothing is paid yet, and until when she can ask for an inspector.
+    const first = (await listNotificationsForPhone(farmer.phone))[0]!;
+    expect(first.templateKey).toBe('sms.rejectPending');
+    expect(first.message).toContain('Reject: wet rot present');
+    expect(first.message).toContain('ask for an inspector');
+    expect((await getLot(lot.id)).status).not.toBe('registered');
+    // The grade call rings too, so she can answer by voice.
+    expect((await listVoiceCallsForPhone(farmer.phone)).some((c) => c.flow === 'grade' && c.contractId === order.id)).toBe(true);
+
+    // Her window closes with no dispute: the buyer is refunded and she is told plainly.
+    (await db.update(contracts).set({ gradedAt: Date.now() - config.DISPUTE_WINDOW_MINUTES * 60_000 - 60_000 }).where(eq(contracts.id, order.id)));
+    await sweepSettlement();
     const inbox = await listNotificationsForPhone(farmer.phone);
     expect(inbox[0]!.templateKey).toBe('sms.rejected');
     expect(inbox[0]!.message).toContain('rejected at grading: wet rot present');

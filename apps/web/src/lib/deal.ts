@@ -429,5 +429,5 @@ export function feeHeldForNextDriver(jobState: string | null | undefined, timeli
 /** Kept here for the deal pages' imports; it lives in api.ts. */
 export { cropWord } from '../api';
 
-/** "Ama Atinga" → "Ama"; a company stays whole. */
-export const firstName = (name: string): string => name.trim().split(/\s+/)[0] ?? name;
+/** "Ama Atinga" → "Ama"; a company stays whole, and so does a demo guest's made-up name (names.ts). */
+export { firstName } from './names';

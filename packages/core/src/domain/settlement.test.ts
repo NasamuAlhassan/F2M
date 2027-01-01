@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+﻿import { and, eq, inArray, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { config } from '../config';
@@ -48,13 +48,17 @@ const PRICE = 70_000; // GHS 700 a bag
 const TOTAL = UNITS * PRICE;
 const ADVANCE = Math.round((TOTAL * config.FARMER_ADVANCE_PERCENT) / 100);
 
+/**
+ * The next grade, scripted: the stand-in's, except a REJECT, which only a real model (or an
+ * inspector) can give: the stand-in never rejects (providers/grading/mockProvider.ts).
+ */
 const verdicts: GradingResult[] = [];
 function scriptVerdict(gradeBand: string) {
   verdicts.push({
     gradeBand,
     confidence: 0.9,
     reasons: [{ criterion: 'moisture', observation: `scripted ${gradeBand}`, bandForCriterion: gradeBand }],
-    provider: 'mock',
+    ...(gradeBand === 'REJECT' ? { provider: 'hf' as const, model: 'test/vision-model' } : { provider: 'mock' as const }),
   });
 }
 
@@ -96,8 +100,14 @@ beforeEach(async () => {
         .where(and(eq(demands.commodityId, millet.id), inArray(demands.status, ['open', 'partially_matched']))));
 });
 
+/**
+ * A pickup photo of its own for each order: a real model's reading of the same photos would be reused
+ * on the next order's first grade (gradingFlow.ts savedReading), and the scripted verdict skipped.
+ */
+let photoSeq = 0;
 async function photo(): Promise<Buffer> {
-  return sharp({ create: { width: 1200, height: 900, channels: 3, background: { r: 190, g: 170, b: 90 } } })
+  // A width of its own (under the 1024 px a stored photo is cut to), so no two are the same bytes.
+  return sharp({ create: { width: 800 + photoSeq++, height: 600, channels: 3, background: { r: 190, g: 170, b: 90 } } })
     .jpeg()
     .toBuffer();
 }
@@ -190,9 +200,17 @@ describe('the farmer’s advance at grading', () => {
     expect(await allJournalsBalanced()).toBe(true);
   });
 
-  it('pays no advance on REJECT and refunds the buyer in full', async () => {
+  it('pays no advance on REJECT and refunds the buyer in full once the farmer’s window closes', async () => {
     const refundsBefore = await buyerRefunds();
     const { farmer, contractId } = await gradedOrder('REJECT');
+    // The owner's rule (2027-01-01): a model's REJECT waits through the farmer's window, money held.
+    expect((await getContract(contractId)).state).toBe('GRADED');
+    expect(await farmerPayoutRows(contractId)).toHaveLength(0);
+    expect(await buyerRefunds() - refundsBefore).toBe(0);
+    expect(await allJournalsBalanced()).toBe(true);
+    (await db.update(contracts).set({ gradedAt: Date.now() - config.DISPUTE_WINDOW_MINUTES * 60_000 - 60_000 }).where(eq(contracts.id, contractId)));
+    await sweepSettlement();
+    await pollPaymentsOnce();
     expect((await getContract(contractId)).state).toBe('CANCELLED_REFUNDED');
     expect(await farmerPayoutRows(contractId)).toHaveLength(0);
     expect(await farmerGot(farmer.id)).toBe(0);

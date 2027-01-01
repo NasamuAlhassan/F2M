@@ -682,3 +682,16 @@ A review found that when the vision model was slow or down, an order took the st
 - If the first host fails, a second real vision model is tried once inside the same time budget (the Hugging Face router with `HF_TOKEN`, `GRADING_FALLBACK_*`).
 - A real model's reading of the same photos under the same rubric is reused, dated and named, instead of asking again or falling back. A re-grade after a dispute always asks afresh.
 - Calls to the language Space carry `HF_TOKEN` when it is set, so ZeroGPU counts them against the account.
+
+## D-069 · 2027-01-01 · An AI's reject waits for the farmer's window
+
+The owner's decision. Until now a REJECT from the AI grader cancelled the sale and refunded the buyer at once, so a machine's reading alone ended the sale and moved the money, and the farmer had no chance to ask for an inspector.
+
+- A real model's REJECT on the first grade no longer refunds at once. The buyer's money stays held and nothing is paid out (no advance) through the farmer's grade window (`DISPUTE_WINDOW_MINUTES`, the window every grade gets).
+- The farmer is told by text, a call and the phone menu that the AI marked it reject, with the reason, and that they can ask for an inspector until a stated time (GMT). On the web they ask on the sale page. The buyer is told their money stays held until then.
+- Asking is the farmer's dispute, and it requests an inspector as their appeal, so the model does not re-grade ahead of the inspector. An inspector's REJECT refunds the buyer (the farmer keeps any advance already sent, as before). Any other grade from the inspector continues the sale with that grade.
+- Accepting the reject inside the window refunds the buyer at once. If the window closes with no dispute, the sweep refunds the buyer (reason `grade_reject`) and the order ends `CANCELLED_REFUNDED`, as before, only later. Demo mode's **Skip ahead** moves this window like the others.
+- An inspector's REJECT still refunds at once. A model's re-grade after a dispute is final by the existing rules, so its REJECT also still refunds at once.
+- The AI trail says "AI marked reject · the farmer may ask for an inspector until …", then who decided: the farmer let it stand, asked for an inspector, or the inspector's grade.
+- Why: AI suggests, a person decides. A machine's reading alone must not end a sale or move money.
+- Rejected: keeping the instant refund.

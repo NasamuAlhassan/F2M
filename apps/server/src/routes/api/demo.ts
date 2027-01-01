@@ -1,4 +1,5 @@
-import { config } from '@ftm/core';
+import { config, DomainError, normalizePhone } from '@ftm/core';
+import { z } from 'zod';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { fastForwardOrder, listOpenOrders } from '../../demo/fastForward';
 import { presenterOnly } from '../../demo/presenter';
@@ -30,8 +31,22 @@ export async function demoRoutes(app: FastifyInstance, opts: { seed?: () => Prom
   };
   const guarded = { preHandler: [mockMoneyOnly, presenterOnly] };
 
-  // The orders still in motion, each with the clock it waits on.
-  app.get('/demo/orders', guarded, async () => ({ orders: await listOpenOrders() }));
+  // The orders still in motion, each with the clock it waits on. The stage asks for its own only:
+  // its Demo phone's farmer and its buyer (either alone when only one is known).
+  app.get('/demo/orders', guarded, async (req) => {
+    const q = z
+      .object({ farmerPhone: z.string().trim().min(1).max(20).optional(), buyerId: z.string().trim().min(1).max(64).optional() })
+      .parse(req.query ?? {});
+    let farmerPhone: string | undefined;
+    if (q.farmerPhone !== undefined) {
+      try {
+        farmerPhone = normalizePhone(q.farmerPhone);
+      } catch {
+        throw new DomainError('Not a Ghana phone number', 'VALIDATION', 400);
+      }
+    }
+    return { orders: await listOpenOrders(40, { farmerPhone, buyerId: q.buyerId }) };
+  });
 
   // One order's running clock moved to now, then one sweep through the lease, which acts on it
   // exactly as it would have when the clock ran out by itself.

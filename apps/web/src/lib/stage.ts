@@ -51,3 +51,59 @@ export function stepFrom(buyerPath: string | null, orderState: string | null): n
   }
   return step;
 }
+
+type SessionStoreLike = Pick<Storage, 'getItem' | 'setItem'>;
+
+function tabStore(): SessionStoreLike | null {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+  } catch {
+    return null; // storage blocked
+  }
+}
+
+/**
+ * Where the Demo phone on stage notes the number it is holding. The frames are this same site in the
+ * stage's own tab, so they share its sessionStorage: the stage reads it to follow its own farmer.
+ */
+export const STAGE_SIM_KEY = 'f2m.stage.sim';
+
+/** The Demo phone, on stage: the number it is holding now (the presenter may have typed another one). */
+export function rememberStageSim(msisdn: string, store: SessionStoreLike | null = tabStore()): void {
+  try {
+    store?.setItem(STAGE_SIM_KEY, msisdn);
+  } catch {
+    // storage blocked: the stage follows its buyer alone
+  }
+}
+
+/** The number the stage's Demo phone holds, or null if it has not said. */
+export function stageSim(store: SessionStoreLike | null = tabStore()): string | null {
+  try {
+    const v = store?.getItem(STAGE_SIM_KEY) ?? null;
+    return v && /^\+233\d{9}$/.test(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The orders the stage follows: its own story only, the Demo phone's farmer selling to the buyer
+ * signed in beside it. A booth visitor's order, or the demo world's, never moves the caption. Null
+ * when the stage knows neither side: then only the buyer's page and the presenter move it.
+ */
+export function stageOrdersQuery(farmerPhone: string | null, buyerId: string | null): string | null {
+  if (!farmerPhone && !buyerId) return null;
+  const q = new URLSearchParams();
+  if (farmerPhone) q.set('farmerPhone', farmerPhone);
+  if (buyerId) q.set('buyerId', buyerId);
+  return `/api/demo/orders?${q.toString()}`;
+}
+
+/**
+ * The Demo phone's ringer when it opens: off on stage, so a call never rings over the presenter
+ * (the ringer button stays in view to turn it on); on everywhere else, as a phone is.
+ */
+export function ringerMutedAtStart(onStage: boolean): boolean {
+  return onStage;
+}

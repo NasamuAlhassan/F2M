@@ -1,10 +1,10 @@
-import { acceptOfferThread, allJournalsBalanced, config, db, getContract, getJob, jobEscrowBalance, MockPaymentProvider, placeBid, pollPaymentsOnce, requestTransport, schema, setPaymentProvider } from '@ftm/core';
+import { acceptOfferThread, allJournalsBalanced, config, db, getCommodityByCode, getCommodityById, getContract, getJob, getUnit, jobEscrowBalance, MockPaymentProvider, pollPaymentsOnce, requestTransport, schema, setPaymentProvider } from '@ftm/core';
 import { openOfferFor, testLoginToken } from '@ftm/core/testing';
 import { eq, inArray, like, or } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildServer } from './buildServer';
-import { GUEST_SESSION_MS, sweepGuests } from './demo/guest';
+import { GUEST_SESSION_MS, guestListing, sweepGuests } from './demo/guest';
 import { demoKickIdle } from './demo/kick';
 import { isDemoPhone, seedDemoWorld, type DemoWorldSummary } from './demo/world';
 
@@ -155,11 +155,26 @@ describe('guests in the demo world', () => {
     expect(lots).toHaveLength(1);
     const lotId = lots[0]!.id;
 
-    // The feed mill (a demo buyer with a standing maize request) bids on it: the engine already
-    // has, from the mill's request, when the listing fits it; otherwise the mill bids by hand.
-    const mill = world.people.find((p) => p.role === 'buyer' && p.name === 'Yaw Opoku Agyei')!;
+    // Whichever crop the guest was given (demo/guest.ts guestListing), a demo buyer has a standing
+    // request that takes it, at its grade: every guest crop, so any guest farmer gets an offer.
+    const rank = (band: string) => ['A', 'B', 'C'].indexOf(band);
+    const open = await db.select().from(schema.demands).where(inArray(schema.demands.status, ['open', 'partially_matched']));
+    const kinds = new Map(Array.from({ length: 300 }, (_, i) => guestListing(`demo-guest-${i}`)).map((l) => [l.crop, l]));
+    for (const l of kinds.values()) {
+      const kgPerUnit = getUnit(getCommodityByCode(l.crop).id, l.unit).kgPerUnit;
+      expect(
+        open.some((d) => d.commodityId === getCommodityByCode(l.crop).id && rank(l.band) <= rank(d.minBand) && d.remainingKg >= kgPerUnit),
+        `a standing request for ${l.crop} grade ${l.band}`,
+      ).toBe(true);
+    }
+
+    // The engine has bid on it at once, from that buyer's request.
+    const lot = await lotRow(lotId);
     const waiting = await openOfferFor(farmer.id, lotId);
-    const offerId = waiting?.id ?? (await placeBid({ buyerId: mill.id, lotId, units: 10, pricePerUnit: 21_000 })).id;
+    expect(waiting, `an engine offer on the guest's ${getCommodityById(lot.commodityId).code}`).toBeDefined();
+    const buyer = world.people.find((p) => p.role === 'buyer' && p.id === waiting!.buyerId);
+    expect(buyer, 'a demo buyer made the offer').toBeDefined();
+    const offerId = waiting!.id;
     const { offers } = await call<{ offers: Array<{ id: string }> }>('GET', '/api/farmer/offers', farmer.token);
     expect(offers.map((o) => o.id)).toContain(offerId);
     const accepted = await call<{ contract: { id: string } | null }>('POST', `/api/farmer/offers/${offerId}/accept`, farmer.token);
@@ -168,7 +183,7 @@ describe('guests in the demo world', () => {
     await pollPaymentsOnce();
     expect((await getContract(accepted.contract!.id)).state).toBe('FUNDS_HELD');
     // The made-up buyer sees the same order.
-    await call('GET', `/api/deals/${accepted.contract!.id}`, testLoginToken(mill.authUserId, mill.phone));
+    await call('GET', `/api/deals/${accepted.contract!.id}`, testLoginToken(buyer!.authUserId, buyer!.phone));
   });
 
   it('a guest driver takes a made-up buyer’s order from a made-up farmer, and loads it', async () => {

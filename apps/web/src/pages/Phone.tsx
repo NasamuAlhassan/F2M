@@ -10,7 +10,9 @@ import { useT, type Translate } from '../lib/i18n';
 import { browserStores, clearSimKeys, isKiosk, startIdleCountdown, type IdleCountdown } from '../lib/kiosk';
 import { formatMsisdn, normalizeGh, phoneProblem } from '../lib/phone';
 import { signOut } from '../lib/session';
+import { rememberStageSim, ringerMutedAtStart } from '../lib/stage';
 import { hasStoredSession } from '../lib/supabase';
+import { ON_STAGE } from '../poll';
 import { SkipLink } from '../components/SkipLink';
 import { LangSwitch } from '../components/LangSwitch';
 import { OfflineBar } from '../components/OfflineBar';
@@ -483,6 +485,10 @@ function PhoneScreen({
   const sandbox = useMemo(() => sandboxNumber(persona), [persona]);
   const [override, setOverride] = useState<string | null>(null);
   const msisdn = override ?? sandbox;
+  // On stage, the number in hand is the stage's farmer: the caption follows only their sale.
+  useEffect(() => {
+    if (ON_STAGE && persona === 'farmer') rememberStageSim(msisdn);
+  }, [msisdn, persona]);
   const [otherDraft, setOtherDraft] = useState('');
   const [otherError, setOtherError] = useState<string | null>(null);
   const otherErrorId = useId();
@@ -493,7 +499,8 @@ function PhoneScreen({
 
   const [mode, setMode] = useState<Mode>('idle');
   const [screen, setScreen] = useState<string>('');
-  const [muted, setMuted] = useState(false);
+  // On stage the ringer starts off: a call must not ring over the presenter (the button stays in view).
+  const [muted, setMuted] = useState(() => ringerMutedAtStart(ON_STAGE));
   const [clock, setClock] = useState(() => new Date());
   const [busy, setBusy] = useState(false);
   const [wireError, setWireError] = useState<string | null>(null);
@@ -1342,6 +1349,8 @@ function PhoneScreen({
           {!simOff && ringerBtn}
           {portalLink}
         </div>
+        {/* On stage (a phone-wide frame) the ringer stays in view, off, for the presenter to turn on. */}
+        {ON_STAGE && !simOff && <div className="shrink-0 sm:hidden">{ringerBtn}</div>}
         {/* Below sm the language, ringer and website (not at a booth) sit behind this. */}
         <details
           className="relative shrink-0 sm:hidden"
@@ -1360,7 +1369,7 @@ function PhoneScreen({
           </summary>
           <div className="absolute right-0 top-full z-30 mt-2 flex w-64 max-w-[calc(100vw-2rem)] flex-col items-stretch gap-2 rounded-popover bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-raised)]">
             <LangSwitch />
-            {!simOff && ringerBtn}
+            {!simOff && !ON_STAGE && ringerBtn}
             {portalLink}
           </div>
         </details>

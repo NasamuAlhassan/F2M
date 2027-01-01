@@ -1,10 +1,14 @@
-import {
+﻿import {
   addPhoto,
+  disputeGrading,
   DomainError,
+  getContract,
   INSPECTION_BANDS,
+  inspectionsForContract,
   inspectorJobs,
   inspectorOpenOrder,
   mediaUrl,
+  rejectWaitsUntil,
   requestInspection,
   submitInspection,
 } from '@ftm/core';
@@ -28,6 +32,13 @@ export async function inspectionRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     const { reason } = z.object({ reason: z.string().max(300).optional() }).parse(req.body ?? {});
     const kind = req.user.kind as 'buyer' | 'farmer';
+    // A model's REJECT waiting on the farmer: their asking is the dispute, and the inspector's grade decides.
+    const order = await getContract(id).catch(() => null);
+    if (kind === 'farmer' && order?.farmerId === req.user.sub && (await rejectWaitsUntil(order)) !== null) {
+      await disputeGrading(id, req.user.sub, reason, 'web');
+      const asked = (await inspectionsForContract(id))[0]!;
+      return reply.code(201).send({ inspection: { id: asked.id, status: asked.status, dueAt: asked.dueAt }, already: false });
+    }
     const { inspection, already } = await requestInspection({ contractId: id, by: { kind, id: req.user.sub }, channel: 'web', reason });
     return reply.code(already ? 200 : 201).send({ inspection: { id: inspection.id, status: inspection.status, dueAt: inspection.dueAt }, already });
   });

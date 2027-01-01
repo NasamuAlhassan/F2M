@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+﻿import { and, desc, eq } from 'drizzle-orm';
 import { config } from '../config';
 import { db } from '../db/client';
 import { contracts, demands, lots, matches, offers, voiceListings, type Contract, type Grading, type Lot, type VoiceListing } from '../db/schema';
@@ -7,7 +7,8 @@ import { notFound } from './errors';
 import { finishedGradings, graderOf, type GraderView } from './gradingFlow';
 import { matchWhy, whyForOffer, type MatchWhy } from './matchWhy';
 import { estimatePrice, type Confidence } from './priceIntel';
-import { getTrace } from './trace';
+import { practicePricesCount } from './practice';
+import { getTrace, type TraceEvent } from './trace';
 import { scoreBreakdownSchema } from './types';
 
 /**
@@ -66,6 +67,11 @@ export interface TrailPrice {
   confidence: Confidence;
   /** Made-up sample figures, not market data: they never say a price is good or bad. */
   sample: boolean;
+  /**
+   * Made-up practice prices may count in this range (the practice server and demo mode:
+   * practicePricesCount), so the page labels it "Practice", as the price board does.
+   */
+  practice: boolean;
   /** The farmer's asking price, per kg; null when they let buyers offer. */
   askingPerKg: number | null;
   position: 'below' | 'within' | 'above' | null;
@@ -93,14 +99,17 @@ export interface TrailGrade {
   /** How sure the model was, 0..1; null for the stand-in and an inspector. */
   confidence: number | null;
   reasons: Array<{ criterion: string; observation: string; band: string }>;
-  /** The farmer may question a model's grade; an inspector's is final. */
-  decidedBy: 'farmer' | 'inspector';
+  /** The farmer may question a model's grade; an inspector's is final; nobody decides a REJECT's refund (null). */
+  decidedBy: 'farmer' | 'inspector' | null;
   /**
-   * open: the farmer can still question it (until `openUntil`); accepted: they let it stand;
-   * questioned: they asked for a second look, which is under way; regraded: the second look, final;
-   * final: an inspector's finding.
+   * open: the farmer can still question it (until `openUntil`); accepted: they let it stand, by
+   * agreeing or by letting their time run out; questioned: they asked for a second look, which is
+   * under way; regraded: the second look, final; final: an inspector's finding; refunded: a REJECT
+   * not from a model (a stand-in's, from before it stopped rejecting), which refunded the buyer at
+   * once, with nobody asked. A model's REJECT is open, then accepted or questioned; closedEarly: the goods were delivered
+   * (the buyer's receipt, or the driver's arrival) before the farmer's time to question it ran out.
    */
-  decision: 'open' | 'accepted' | 'questioned' | 'regraded' | 'final';
+  decision: 'open' | 'accepted' | 'questioned' | 'regraded' | 'final' | 'refunded' | 'closedEarly';
   openUntil: number | null;
 }
 
@@ -174,14 +183,15 @@ async function priceStep(lot: Lot): Promise<TrailPrice | null> {
     highPerKg: estimate.highPerKg,
     confidence: estimate.confidence,
     sample: estimate.confidence === 'reference',
+    practice: practicePricesCount(),
     askingPerKg: ask,
     position: ask === null ? null : ask < estimate.lowPerKg ? 'below' : ask > estimate.highPerKg ? 'above' : 'within',
     decidedBy: 'farmer',
   };
 }
 
-async function matchStep(contract: Contract, viewer: TrailViewer): Promise<TrailMatch> {
-  const accepted = (await getTrace(contract.lotId)).find((e) => e.type === 'CONTRACT_ACCEPTED' && e.payload?.contractId === contract.id);
+async function matchStep(contract: Contract, viewer: TrailViewer, trace: TraceEvent[]): Promise<TrailMatch> {
+  const accepted = trace.find((e) => e.type === 'CONTRACT_ACCEPTED' && e.payload?.contractId === contract.id);
   const agreedBy = accepted?.actorType === 'farmer' || accepted?.actorType === 'buyer' ? accepted.actorType : null;
   const at = contract.acceptedAt ?? contract.createdAt;
   const thread = (await db.select().from(offers).where(eq(offers.contractId, contract.id)))[0];
@@ -202,7 +212,7 @@ async function matchStep(contract: Contract, viewer: TrailViewer): Promise<Trail
   return { mark: 'rules', why, agreedBy, at };
 }
 
-function gradeStep(contract: Contract, grading: Grading | undefined, gradings: Grading[]): TrailGrade | null {
+function gradeStep(contract: Contract, grading: Grading | undefined, gradings: Grading[], trace: TraceEvent[]): TrailGrade | null {
   const grader = grading ? graderOf(grading) : null;
   if (!grading || !grader || grading.gradeBand === null) return null;
   const standin = grader.kind === 'standin';
@@ -221,11 +231,21 @@ function gradeStep(contract: Contract, grading: Grading | undefined, gradings: G
   })();
 
   const window = contract.gradedAt ? contract.gradedAt + config.DISPUTE_WINDOW_MINUTES * 60_000 : null;
+  // Delivered inside the window other than by the farmer's own "agree" (which hands a sale with no
+  // driver to the buyer at once: gradingFlow.ts agreeGrading): the delivery closed it, not the farmer.
+  const delivered = trace.find((e) => e.type === 'DELIVERED' && e.payload?.contractId === contract.id);
+  const closedEarly =
+    window !== null && contract.deliveredAt !== null && contract.deliveredAt < window && delivered?.payload?.via !== 'no_transport';
   let decision: TrailGrade['decision'];
   if (inspector) decision = 'final';
   else if (contract.state === 'DISPUTED' || grading.status === 'disputed') decision = 'questioned';
   else if (gradings.length > 1) decision = 'regraded';
+  // A model's REJECT waits through the farmer's window (the owner's rule, 2027-01-01): open until it
+  // closes, then "let it stand" (no inspector asked, or they accepted it). Any other REJECT refunded at once.
+  else if (grading.gradeBand === 'REJECT' && grader.kind !== 'ai') decision = 'refunded';
   else if (contract.state === 'GRADED' && window !== null && Date.now() < window) decision = 'open';
+  else if (grading.gradeBand === 'REJECT') decision = 'accepted';
+  else if (closedEarly) decision = 'closedEarly';
   else decision = 'accepted';
 
   return {
@@ -236,7 +256,7 @@ function gradeStep(contract: Contract, grading: Grading | undefined, gradings: G
     grader: { kind: grader.kind, model: grader.model, readAt: grader.readAt, reused: grader.reused },
     confidence: standin || inspector ? null : grading.confidence,
     reasons,
-    decidedBy: inspector ? 'inspector' : 'farmer',
+    decidedBy: inspector ? 'inspector' : decision === 'refunded' ? null : 'farmer',
     decision,
     openUntil: decision === 'open' ? window : null,
   };
@@ -252,6 +272,7 @@ export async function aiTrail(contractId: string, viewer: TrailViewer): Promise<
   const machine = voice !== null && (voice.recorded || voice.translated || voice.aiFilled.length > 0);
 
   const gradings = await finishedGradings(contract.id);
+  const trace = await getTrace(contract.lotId);
   return {
     listing: {
       // Words typed on the demo phone and read by the rules alone are the rules' work, not a model's.
@@ -262,7 +283,7 @@ export async function aiTrail(contractId: string, viewer: TrailViewer): Promise<
       decidedBy: 'farmer',
     },
     price: viewer === 'driver' ? null : await priceStep(lot),
-    match: await matchStep(contract, viewer),
-    grade: viewer === 'driver' ? null : gradeStep(contract, gradings[0], gradings),
+    match: await matchStep(contract, viewer, trace),
+    grade: viewer === 'driver' ? null : gradeStep(contract, gradings[0], gradings, trace),
   };
 }

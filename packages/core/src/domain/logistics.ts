@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, lt, or } from 'drizzle-orm';
+﻿import { and, desc, eq, gt, inArray, lt, or } from 'drizzle-orm';
 import { collectedOn, type PaymentClaim } from './payments';
 import { config } from '../config';
 import { db } from '../db/client';
@@ -686,7 +686,8 @@ export async function driverArrived(jobId: string, driverId: string): Promise<De
   const said = before.driverId === driverId && ['ARRIVED', 'DELIVERED', 'PAID'].includes(before.state);
   const job = said ? before : await transitionJob(jobId, 'ARRIVED', { type: 'driver', id: driverId });
   const contract = (await db.select().from(contracts).where(eq(contracts.id, job.contractId)))[0];
-  if (contract?.state === 'GRADED') await markDelivered(contract.id, 'driver');
+  // A REJECT waiting on the farmer's window is not delivered: it is refunded or re-graded first.
+  if (contract?.state === 'GRADED' && contract.finalGrade !== 'REJECT') await markDelivered(contract.id, 'driver');
   return job;
 }
 
@@ -700,7 +701,8 @@ export async function confirmJobDelivery(jobId: string, buyerId: string): Promis
   const job = await getJob(jobId);
   if (job.buyerId !== buyerId) throw new DomainError('Not your job', 'FORBIDDEN', 403);
   const contract = (await db.select().from(contracts).where(eq(contracts.id, job.contractId)))[0];
-  if (contract?.state === 'GRADED') await markDelivered(contract.id, 'driver');
+  // A REJECT waiting on the farmer's window is not delivered: it is refunded or re-graded first.
+  if (contract?.state === 'GRADED' && contract.finalGrade !== 'REJECT') await markDelivered(contract.id, 'driver');
   const now = (await db.select().from(contracts).where(eq(contracts.id, job.contractId)))[0];
   if (now?.state === 'DELIVERED') {
     await confirmReceipt(now.id, { type: 'buyer', id: buyerId });

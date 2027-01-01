@@ -57,7 +57,9 @@ export const FARMERS: FarmerSeed[] = [
   { key: 'kwaku', name: 'Kwaku Agyemang Duah', regionCode: 'ASHANTI', town: 'Akomadan', at: { lat: 7.404, lng: -1.951 }, crops: ['TOMATO', 'PEPPER'], landmark: 'Near the irrigation canal', locale: 'tw' },
   { key: 'akosua', name: 'Akosua Nyarko', regionCode: 'ASHANTI', town: 'Agogo', at: { lat: 6.8, lng: -1.082 }, crops: ['PLANTAIN', 'CASSAVA'], landmark: 'Past the hospital junction', locale: 'tw' },
   { key: 'sarpong', name: 'Yaw Sarpong Mensah', regionCode: 'ASHANTI', town: 'Mampong', at: { lat: 7.063, lng: -1.4 }, crops: ['MAIZE', 'SOYBEAN'], landmark: 'Opposite the district assembly', locale: 'en' },
-  { key: 'kofi', name: 'Kofi Boateng Asare', regionCode: 'BONO_EAST', town: 'Techiman', at: { lat: 7.59, lng: -1.939 }, crops: ['MAIZE', 'TOMATO'], landmark: 'By the Tuobodom road', locale: 'tw' },
+  // The stage farmer (docs/summit/rehearsal.md): English by default, so judges never read an unreviewed
+  // machine translation by surprise. The presenter can show the switch live: dial, 7 Language, 2 Twi.
+  { key: 'kofi', name: 'Kofi Boateng Asare', regionCode: 'BONO_EAST', town: 'Techiman', at: { lat: 7.59, lng: -1.939 }, crops: ['MAIZE', 'TOMATO'], landmark: 'By the Tuobodom road', locale: 'en' },
   { key: 'yawf', name: 'Yaw Frimpong Manu', regionCode: 'BONO_EAST', town: 'Kintampo', at: { lat: 8.056, lng: -1.731 }, crops: ['YAM', 'MAIZE'], landmark: 'Near the waterfalls road', locale: 'tw' },
   { key: 'abena', name: 'Abena Kyeremaa', regionCode: 'BONO_EAST', town: 'Nkoranza', at: { lat: 7.561, lng: -1.706 }, crops: ['MAIZE', 'CASSAVA'], landmark: 'Behind the Methodist church', locale: 'tw' },
   { key: 'kwabena', name: 'Kwabena Adu Gyamfi', regionCode: 'BONO_EAST', town: 'Atebubu', at: { lat: 7.752, lng: -0.983 }, crops: ['YAM', 'GROUNDNUT'], landmark: 'At the lorry station', locale: 'tw' },

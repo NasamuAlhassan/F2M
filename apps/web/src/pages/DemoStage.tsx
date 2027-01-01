@@ -6,7 +6,7 @@ import { usePublicConfig } from '../components/publicConfig';
 import { ThemeToggle } from '../components/ThemeSwitch';
 import { pillCls, Skeleton, StateBadge, toast } from '../components/ui';
 import { useT, type Translate } from '../lib/i18n';
-import { STAGE_POLL_MS, STAGE_STEPS, stepFrom, type StageStep } from '../lib/stage';
+import { STAGE_POLL_MS, STAGE_STEPS, stageOrdersQuery, stageSim, stepFrom, type StageStep } from '../lib/stage';
 import { hasStoredSession } from '../lib/supabase';
 import { useThemeChoice, type ThemeChoice } from '../lib/theme';
 import { call, keepKey, KeyForm, PanelError, readKey, type OpenOrder } from './DemoPanel';
@@ -19,8 +19,9 @@ import { NotFoundPage } from './NotFound';
  * seconds (poll.ts), and the "Simulation" bar runs once across the top.
  *
  * Above them, the caption the presenter talks to: "1 · Farmer lists by phone" and so on. It moves on
- * by itself from what it can see (the buyer's page, the newest order's state) and by hand with the
- * arrow or page keys, or a clicker, wherever the focus is.
+ * by itself from what it can see (the buyer's page, the state of the newest order between the Demo
+ * phone's farmer and the buyer beside it) and by hand with the arrow or page keys, or a clicker,
+ * wherever the focus is.
  *
  * Demo mode and the presenter key only, like the presenter panel: anywhere else it does not exist.
  * The buyer frame shows whoever is signed in on this browser; in demo mode a signed-out frame
@@ -116,10 +117,32 @@ function Stage({ presenterKey, onLock, onWrongKey }: { presenterKey: string; onL
   const [buyerPath, setBuyerPath] = useState<string | null>(null);
   const cols = usePhoneColumn();
 
-  // The key is checked here too, and the newest order made since the stage opened moves the caption.
+  // Whose story this is: the farmer whose number the Demo phone holds (it notes it, lib/stage.ts),
+  // and the buyer signed in on this browser, the buyer frame's person.
+  const [farmerPhone, setFarmerPhone] = useState<string | null>(stageSim);
+  const stageBuyer = useQuery({
+    queryKey: ['demo', 'stage', 'buyer'],
+    queryFn: async () => {
+      if (!hasStoredSession()) return null;
+      try {
+        const { account } = await api<{ account: { id: string; role: string } | null }>('/api/account/me');
+        return account?.role === 'buyer' ? account.id : null;
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return null;
+        throw err;
+      }
+    },
+    refetchInterval: STAGE_POLL_MS * 3,
+    retry: false,
+  });
+  const ordersPath = stageOrdersQuery(farmerPhone, stageBuyer.data ?? null);
+
+  // The key is checked here too, and the newest order of the stage's own story, made since it opened,
+  // moves the caption: never a booth visitor's order, or the demo world's. Knowing neither side yet,
+  // it follows none (the plain list still checks the key).
   const orders = useQuery({
-    queryKey: ['demo', 'orders', presenterKey, 'stage'],
-    queryFn: () => call<{ orders: OpenOrder[] }>(presenterKey, '/api/demo/orders'),
+    queryKey: ['demo', 'orders', presenterKey, 'stage', ordersPath],
+    queryFn: () => call<{ orders: OpenOrder[] }>(presenterKey, ordersPath ?? '/api/demo/orders'),
     refetchInterval: STAGE_POLL_MS,
     retry: false,
   });
@@ -128,7 +151,7 @@ function Stage({ presenterKey, onLock, onWrongKey }: { presenterKey: string; onL
     if (err instanceof PanelError && (err.status === 401 || err.status === 403)) onWrongKey();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per new error
   }, [orders.error]);
-  const newest = orders.data?.orders.find((o) => o.createdAt >= since) ?? null;
+  const newest = ordersPath ? (orders.data?.orders.find((o) => o.createdAt >= since) ?? null) : null;
 
   // An offer is not an order until the farmer says yes, so the offers of whoever is signed in on
   // this browser (the buyer frame's person) show the offer step. Nobody signed in: nothing to read.
@@ -148,9 +171,10 @@ function Stage({ presenterKey, onLock, onWrongKey }: { presenterKey: string; onL
   });
   const offered = (offers.data ?? []).some((o) => o.current.at >= since);
 
-  // Which page the buyer frame shows (same site, so it can be read).
+  // Which page the buyer frame shows (same site, so it can be read), and the number in the Demo phone.
   useEffect(() => {
     const id = window.setInterval(() => {
+      setFarmerPhone(stageSim());
       try {
         setBuyerPath(buyerRef.current?.contentWindow?.location.pathname ?? null);
       } catch {

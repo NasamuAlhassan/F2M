@@ -1,4 +1,4 @@
-import { config, db, DomainError, getCommodityById, getContract, liveTransport, schema, t, type Contract } from '@ftm/core';
+﻿import { config, db, DomainError, getCommodityById, getContract, liveTransport, rejectWaitsUntil, schema, t, type Contract } from '@ftm/core';
 import { and, desc, eq, gt, inArray, notInArray } from 'drizzle-orm';
 
 /**
@@ -21,7 +21,9 @@ const ENDED: Contract['state'][] = ['DECLINED', 'EXPIRED', 'CANCELLED', 'CANCELL
 
 /** When the order's grade-dispute window closes, or null when no such window applies. */
 async function disputeWindowEnd(c: Contract): Promise<number | null> {
-  if (c.state !== 'GRADED' || c.gradedAt === null || c.finalGrade === 'REJECT') return null;
+  if (c.state !== 'GRADED' || c.gradedAt === null) return null;
+  // A model's REJECT waits for the farmer whatever the transport: the sweep refunds when it closes.
+  if (c.finalGrade === 'REJECT') return rejectWaitsUntil(c);
   if (await liveTransport(c.id)) return null; // delivery comes when the driver arrives, not by the clock
   return c.gradedAt + config.DISPUTE_WINDOW_MINUTES * 60_000;
 }
@@ -107,12 +109,28 @@ export interface OpenOrder {
   createdAt: number;
 }
 
+/**
+ * Whose orders: the stage view (/demo/stage) follows only its own story, the farmer on its Demo
+ * phone selling to the buyer signed in beside it, never a booth visitor's or the demo world's order.
+ */
+export interface OrderFilter {
+  /** The farmer's phone, as +233XXXXXXXXX. */
+  farmerPhone?: string;
+  buyerId?: string;
+}
+
 /** The orders still in motion, newest first, each with the clock it waits on: the presenter panel's list. */
-export async function listOpenOrders(limit = 40): Promise<OpenOrder[]> {
+export async function listOpenOrders(limit = 40, only: OrderFilter = {}): Promise<OpenOrder[]> {
+  const conditions = [notInArray(schema.contracts.state, ENDED)];
+  if (only.farmerPhone) {
+    const farmer = db.select({ id: schema.farmers.id }).from(schema.farmers).where(eq(schema.farmers.phone, only.farmerPhone));
+    conditions.push(inArray(schema.contracts.farmerId, farmer));
+  }
+  if (only.buyerId) conditions.push(eq(schema.contracts.buyerId, only.buyerId));
   const rows = await db
     .select()
     .from(schema.contracts)
-    .where(notInArray(schema.contracts.state, ENDED))
+    .where(and(...conditions))
     .orderBy(desc(schema.contracts.createdAt))
     .limit(limit);
   if (rows.length === 0) return [];

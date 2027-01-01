@@ -1,4 +1,4 @@
-import {
+﻿import {
   acquireLease,
   addPhoto,
   agreeGrading,
@@ -19,6 +19,7 @@ import {
   placeBid,
   pollPaymentsOnce,
   recordPrice,
+  registerBuyer,
   registerFarmer,
   registerLot,
   releaseLease,
@@ -320,6 +321,35 @@ describe('skipping one order ahead', () => {
     expect(after.receiptDueAt).toBeGreaterThan(Date.now());
   });
 
+  it("ends the farmer's window on an AI's REJECT: the sweep refunds the buyer, as it would later", async () => {
+    demoOn();
+    const order = await fundedOrder();
+    await confirmPickup(order.contractId, { type: 'farmer', id: order.farmer.id });
+    // Its own photo: a real reading of the shared one would be reused by the other tests' grades.
+    const own = await sharp({ create: { width: 640, height: 480, channels: 3, background: { r: 30, g: 200, b: 90 } } }).jpeg().toBuffer();
+    await addPhoto({ contractId: order.contractId, buffer: own, actor: { type: 'buyer', id: order.buyer.id } });
+    setGradingProvider({
+      name: 'hf',
+      grade: async () => ({ gradeBand: 'REJECT', confidence: 0.9, reasons: [{ criterion: 'mould', observation: 'mould in two bags', bandForCriterion: 'REJECT' }], provider: 'hf', model: 'test/vision-model' }),
+    });
+    try {
+      await runGrading(order.contractId);
+    } finally {
+      setGradingProvider({
+        name: 'mock',
+        grade: async () => ({ gradeBand: 'B', confidence: 0.9, reasons: [{ criterion: 'moisture', observation: 'dry grain', bandForCriterion: 'B' }], provider: 'mock' }),
+      });
+    }
+    expect((await getContract(order.contractId)).state).toBe('GRADED'); // the owner's rule: it waits for the farmer
+    const listed = (await send('GET', '/api/demo/orders', { key: KEY })).json().orders as Array<{ id: string; clock: { kind: string } | null }>;
+    expect(listed.find((o) => o.id === order.contractId)?.clock?.kind).toBe('dispute window');
+
+    const res = await send('POST', `/api/demo/orders/${order.contractId}/skip`, { key: KEY });
+    expect(res.json()).toMatchObject({ moved: ['dispute window'] });
+    expect(await getContract(order.contractId)).toMatchObject({ state: 'CANCELLED_REFUNDED', endReasonKey: 'grade_reject' });
+    expect(await allJournalsBalanced()).toBe(true);
+  });
+
   it("ends a claim's answer time: the claim goes to a person for review, never decided by the skip", async () => {
     demoOn();
     const order = await deliveredOrder();
@@ -355,6 +385,37 @@ describe('skipping one order ahead', () => {
     expect(row).toMatchObject({ state: 'DELIVERED', farmer: 'Millet Farmer', clock: { kind: 'receipt window' } });
     const settled = (await db.select().from(schema.contracts).where(eq(schema.contracts.state, 'SETTLED'))).map((c) => c.id);
     expect((res.json().orders as Array<{ id: string }>).some((o) => settled.includes(o.id))).toBe(false);
+  });
+});
+
+describe('the stage’s own story', () => {
+  it('lists only the orders between the stage’s farmer (the Demo phone’s number) and its buyer', async () => {
+    demoOn();
+    const stage = await fundedOrder();
+    const otherFarmer = await fundedOrder(); // the same buyer, another farmer
+    const anotherBuyer = await registerBuyer({ phone: phone(), name: 'Booth Buyer', regionCode: 'ASHANTI' });
+    const lot = await registerLot({ farmerId: stage.farmer.id, commodityCode: 'MILLET', unitCode: 'BAG_100KG', unitQty: UNITS, declaredBand: 'B' });
+    await placeBid({ buyerId: anotherBuyer.id, lotId: lot.id, units: UNITS, pricePerUnit: PRICE });
+    const boothOrder = await acceptFor(stage.farmer.id, lot.id); // the same farmer, a booth visitor's order: the newest
+
+    const ids = async (query: string) => {
+      const res = await send('GET', `/api/demo/orders${query}`, { key: KEY });
+      expect(res.statusCode, res.body).toBe(200);
+      return (res.json().orders as Array<{ id: string }>).map((o) => o.id);
+    };
+    // The panel still sees every order.
+    expect(await ids('')).toEqual(expect.arrayContaining([stage.contractId, otherFarmer.contractId, boothOrder.id]));
+    // The stage: its farmer (the number as the Demo phone has it, or as typed) and its buyer, both.
+    const local = `0${stage.farmer.phone.slice(4)}`;
+    for (const number of [stage.farmer.phone, local]) {
+      expect(await ids(`?farmerPhone=${encodeURIComponent(number)}&buyerId=${stage.buyer.id}`)).toEqual([stage.contractId]);
+    }
+    // Only one of them known: that one.
+    expect(await ids(`?buyerId=${stage.buyer.id}`)).toEqual(expect.arrayContaining([stage.contractId, otherFarmer.contractId]));
+    expect(await ids(`?buyerId=${stage.buyer.id}`)).not.toContain(boothOrder.id);
+    expect(await ids(`?farmerPhone=${encodeURIComponent(stage.farmer.phone)}`)).toEqual([boothOrder.id, stage.contractId]);
+    // A number that is not one: refused, never read as "everyone".
+    expect((await send('GET', '/api/demo/orders?farmerPhone=hello', { key: KEY })).statusCode).toBe(400);
   });
 });
 

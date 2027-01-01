@@ -1,4 +1,4 @@
-import {
+﻿import {
   advanceFor,
   agreeGrading,
   orderTotal,
@@ -8,7 +8,9 @@ import {
   getContract,
   getFarmerByPhone,
   finishedGradings,
+  ghanaClock,
   graderOf,
+  rejectWaitsUntil,
   t,
   type I18nText,
 } from '@ftm/core';
@@ -27,6 +29,15 @@ async function gradeSay(ctx: IvrCtx): Promise<I18nText[]> {
   const commodity = getCommodityById(contract.commodityId);
   const grading = (await finishedGradings(contract.id))[0];
   const reasons = grading?.reasons ? (JSON.parse(grading.reasons) as Array<{ observation: string }>) : [];
+  // A model's REJECT waits for her (the owner's rule, 2027-01-01): she hears the reason, that nothing
+  // is paid yet, and until when she can ask for an inspector.
+  const until = await rejectWaitsUntil(contract);
+  if (until !== null) {
+    return [
+      { key: 'voice.grade.introReject', params: { commodity: t(ctx.locale, commodity.nameKey), reason: reasons[0]?.observation ?? '', time: ghanaClock(until) } },
+      { key: 'voice.grade.menuReject' },
+    ];
+  }
   // A stand-in's "reason" is rubric text, not something seen in the photos: she hears that it is a
   // stand-in grade and that an inspector can check it, and no reason.
   const standin = grading ? graderOf(grading)?.kind === 'standin' : false;
@@ -54,6 +65,17 @@ async function gradeDigits(digits: string, ctx: IvrCtx): Promise<IvrResult> {
   const contract = await getContract(contractId);
   if (!['GRADED', 'DELIVERED'].includes(contract.state)) return { end: [{ key: 'voice.common.gone' }], outcome: { result: 'gone' } };
 
+  if ((await rejectWaitsUntil(contract)) !== null) {
+    if (digits === '1') {
+      await agreeGrading(contractId, farmer.id);
+      return { end: [{ key: 'voice.grade.rejectAccepted' }], outcome: { result: 'agreed' } };
+    }
+    if (digits === '2') {
+      await disputeGrading(contractId, farmer.id);
+      return { end: [{ key: 'voice.grade.inspectorAsked' }], outcome: { result: 'disputed' } };
+    }
+    return again('grade_main');
+  }
   if (digits === '1') {
     await agreeGrading(contractId, farmer.id);
     return {
