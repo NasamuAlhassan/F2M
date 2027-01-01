@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { allJournalsBalanced, AVAILABLE_LOCALES, buildBoard, config, db, getMediaStore, REPO_ROOT, SAMPLE_PHOTOS, schema } from '@ftm/core';
+import { allJournalsBalanced, AVAILABLE_LOCALES, buildBoard, config, db, expireStaleVoiceCalls, getMediaStore, placePendingVoiceCalls, REPO_ROOT, SAMPLE_PHOTOS, schema } from '@ftm/core';
 import { testLoginToken } from '@ftm/core/testing';
 import { inArray, like } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -206,7 +206,14 @@ describe('the demo world (small)', () => {
 
     // Nothing was said in any language: no spoken listing, no transcript, no call answered.
     expect(await db.select().from(schema.voiceListings)).toEqual([]);
-    for (const c of calls) expect(['pending', 'placing', 'failed'], c.status).toContain(c.status);
+    // Every call is in the world's past and closed: a made-up farmer never answered, and none is left
+    // pending or ringing, so after a reset the sweep does not dial it again on the Demo phone.
+    for (const c of calls) expect(['no_answer', 'failed'], c.status).toContain(c.status);
+    // The sweep's call steps, as after a reset, an hour on: nothing of the world's is dialled again.
+    await expireStaleVoiceCalls(Date.now() + 60 * 60_000);
+    await placePendingVoiceCalls();
+    const ringing = (await db.select().from(schema.voiceCalls)).filter((c) => localeOf.has(c.phone) && (c.status === 'pending' || c.status === 'placing'));
+    expect(ringing).toEqual([]);
   });
 
   it('shows real produce photos on its maize, tomato, yam, rice and onion listings, and grades none of them', async () => {

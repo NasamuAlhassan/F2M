@@ -42,6 +42,7 @@ import {
   driverAtPickup,
   driverDeparted,
   fileClaim,
+  finishVoiceCall,
   getCommodityByCode,
   getContract,
   getJob,
@@ -985,6 +986,15 @@ class World {
         .set({ status: 'failed', outcome: JSON.stringify({ result: reason }), updatedAt: Date.now() })
         .where(and(eq(schema.voiceCalls.status, 'pending'), like(schema.voiceCalls.phone, `${DEMO_PHONE_PREFIX}%`)));
     }
+    // A made-up farmer never picks up. Left ringing, a call from the world's past would be dialled
+    // again by the sweep after a reset, and ring over the presenter on the Demo phone: it ends
+    // here, unanswered, at the world's time.
+    const phones = this.farmers.map((f) => f.row.phone);
+    const ringing = await db
+      .select({ id: schema.voiceCalls.id })
+      .from(schema.voiceCalls)
+      .where(and(inArray(schema.voiceCalls.status, ['pending', 'placing']), inArray(schema.voiceCalls.phone, phones)));
+    for (const call of ringing) await finishVoiceCall(call.id, 'no_answer', { result: 'no_answer' });
   }
 
   private dayStart(daysAgo: number): number {
