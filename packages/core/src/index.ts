@@ -203,6 +203,7 @@ export * from './domain/drivers';
 export * from './domain/driverStrikes';
 export * from './domain/tracking';
 export * from './domain/pilotSummary';
+export * from './domain/impactSummary';
 export * from './domain/logistics';
 export { transitionJob, type JobActor, type JobTransitionExtra } from './state/deliveryJobMachine';
 export * from './providers/asr/index';

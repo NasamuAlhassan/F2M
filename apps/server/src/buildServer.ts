@@ -41,6 +41,7 @@ import { adviceRoutes } from './routes/api/advice';
 import { priceRoutes } from './routes/api/prices';
 import { streamRoutes } from './routes/api/stream';
 import { publicRoutes } from './routes/api/public';
+import { impactRoutes } from './routes/api/impact';
 import { registryRoutes } from './routes/api/registries';
 import { cronRoutes } from './routes/cron';
 import { SECURITY_HEADERS, WindowLimiter, WRITES_PER_MINUTE } from './rateLimit';
@@ -303,6 +304,7 @@ export async function buildServer(opts: { logger?: boolean; logStream?: { write(
   await app.register(aiRoutes, { prefix: '/api' });
   await app.register(farmerPortalRoutes, { prefix: '/api' });
   await app.register(publicRoutes, { prefix: '/api' });
+  await app.register(impactRoutes, { prefix: '/api' });
   await app.register(adminRoutes, { prefix: '/api' });
   await app.register(adminPriceRoutes, { prefix: '/api' });
   await app.register(adminFlagRoutes, { prefix: '/api' });
