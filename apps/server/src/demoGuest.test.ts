@@ -3,13 +3,14 @@ import { config, db, schema } from '@ftm/core';
 import { testBuyerToken } from '@ftm/core/testing';
 import { eq, like, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { FastifyRequest } from 'fastify';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildServer } from './buildServer';
 import { GUEST_REMOVAL_TABLES, GUEST_SESSION_MS, signGuestToken, sweepGuests } from './demo/guest';
 import { demoKickIdle } from './demo/kick';
 import { isDemoPhone } from './demo/world';
 import { sweepOnce } from './jobs/sweep';
-import { GUESTS_PER_ADDRESS, MAX_GUESTS } from './routes/api/guest';
+import { clientAddress, GUEST_WINDOW_MS, GUESTS_PER_ADDRESS, MAX_GUESTS } from './routes/api/guest';
 
 /**
  * "Look around as a guest" (demo/guest.ts): a private made-up person and a short signed session,
@@ -42,8 +43,18 @@ const demoOn = () => {
 /** Each test comes from its own address, so the per-address limit only bites where it is tested. */
 const nextAddress = () => `198.51.100.${++address}`;
 
-const start = (role: string, from = nextAddress()) =>
-  app.inject({ method: 'POST', url: '/api/demo/guest', payload: { role }, headers: { 'x-forwarded-for': from } });
+/**
+ * A visit as the hosted site sends it: on Vercel, whose edge writes the visitor's address in
+ * X-Vercel-Forwarded-For. (Off Vercel no forwarded header counts: see the limits below.)
+ */
+const start = async (role: string, from = nextAddress()) => {
+  vi.stubEnv('VERCEL', '1');
+  try {
+    return await app.inject({ method: 'POST', url: '/api/demo/guest', payload: { role }, headers: { 'x-vercel-forwarded-for': from } });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+};
 
 const call = (method: 'GET' | 'POST', url: string, token: string, payload?: unknown) =>
   app.inject({ method, url, payload: payload as object | undefined, headers: { authorization: `Bearer ${token}` } });
@@ -186,6 +197,37 @@ describe('limits', () => {
     expect(refused.json().error.code).toBe('RATE_LIMITED');
     // Someone else is not held up.
     expect((await start('buyer')).statusCode).toBe(201);
+  });
+
+  it('suits a booth: thirty visits per address in ten minutes, two hundred guests at most', () => {
+    // A booth's visitors share the venue's Wi-Fi, and may share the hosted site's proxy too.
+    expect(GUESTS_PER_ADDRESS).toBe(30);
+    expect(GUEST_WINDOW_MS).toBe(10 * 60_000);
+    expect(MAX_GUESTS).toBe(200);
+  });
+
+  it('off Vercel, counts the connection, never a forwarded header a visitor can write', async () => {
+    demoOn();
+    // Every injected request connects from the same place; each claims another address.
+    for (let i = 0; i < GUESTS_PER_ADDRESS; i += 1) {
+      const res = await app.inject({ method: 'POST', url: '/api/demo/guest', payload: { role: 'buyer' }, headers: { 'x-forwarded-for': `203.0.113.${i}`, 'x-vercel-forwarded-for': `203.0.114.${i}`, 'x-real-ip': `203.0.115.${i}` } });
+      expect(res.statusCode, res.body).toBe(201);
+    }
+    const refused = await app.inject({ method: 'POST', url: '/api/demo/guest', payload: { role: 'buyer' }, headers: { 'x-forwarded-for': '203.0.113.250' } });
+    expect(refused.statusCode).toBe(429);
+  });
+
+  it('on Vercel, keys on the address its edge writes; elsewhere on the connection', () => {
+    const req = (headers: Record<string, string>, ip = '10.0.0.9') => ({ headers, ip }) as unknown as FastifyRequest;
+    const hosted = { VERCEL: '1' } as NodeJS.ProcessEnv;
+    // Vercel's own header first, its first entry when there are several.
+    expect(clientAddress(req({ 'x-vercel-forwarded-for': '41.66.1.2, 76.76.21.9', 'x-forwarded-for': '9.9.9.9' }), hosted)).toBe('41.66.1.2');
+    // The others it writes too, in its absence.
+    expect(clientAddress(req({ 'x-real-ip': '41.66.1.3' }), hosted)).toBe('41.66.1.3');
+    expect(clientAddress(req({ 'x-forwarded-for': '41.66.1.4, 10.1.1.1' }), hosted)).toBe('41.66.1.4');
+    expect(clientAddress(req({}), hosted)).toBe('10.0.0.9');
+    // Off Vercel any of them could be written by the visitor: only the connection counts.
+    expect(clientAddress(req({ 'x-vercel-forwarded-for': '41.66.1.2', 'x-real-ip': '41.66.1.3', 'x-forwarded-for': '41.66.1.4' }), {} as NodeJS.ProcessEnv)).toBe('10.0.0.9');
   });
 
   it(`stops at ${MAX_GUESTS} guests alive, whatever the addresses`, async () => {

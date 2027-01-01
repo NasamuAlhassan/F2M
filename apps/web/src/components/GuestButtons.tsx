@@ -23,7 +23,7 @@ function label(role: GuestRole, t: Translate): string {
 
 function failure(err: unknown, t: Translate): string {
   const code = err instanceof GuestError ? err.code : 'UNAVAILABLE';
-  if (code === 'RATE_LIMITED') return t('web.guest.errTooMany', 'You have started a few visits already. Try again in a few minutes.');
+  if (code === 'RATE_LIMITED') return t('web.guest.errTooMany', 'Many visits have started from this network. Try again in a few minutes.');
   if (code === 'DEMO_FULL') return t('web.guest.errFull', 'The demo is full right now. Try again in a few minutes.');
   if (code === 'OFF') return t('web.guest.errOff', 'Looking around is not open on this copy of F2M.');
   return t('web.guest.errGeneric', 'That did not work. Check your connection and try again.');

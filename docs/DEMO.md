@@ -51,7 +51,9 @@ No phone number or password is asked for. Judges with a link can start here.
   guest with everything they did. Listings and requests of the demo world get their kilos back.
   **Reset scene** removes guests too.
 - A guest can act only as themselves: no reviewer, inspector or price-reporter desks.
-- Each address may start 8 guests in 10 minutes, and at most 200 guests exist at once.
+- Each address may start 30 guests in 10 minutes, and at most 200 guests exist at once. A booth's
+  visitors share the venue Wi-Fi, and visitors through the hosted web may all reach the server as
+  one address (the web's proxy), so 30 is sized for a queue of people, not one person.
 - With demo mode off, the buttons are hidden, the server refuses to make guests (404) and any
   guest session stops working (401).
 
