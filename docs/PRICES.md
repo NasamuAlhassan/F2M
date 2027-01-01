@@ -95,3 +95,13 @@ averages (so inflation is not mistaken for season), then averages by calendar
 month; it appears only with four or more years of history, and only when the
 expected move over two months is at least 5%. On the real WFP data, maize
 peaks in July and bottoms in October, matching Ghana's lean season and harvest.
+
+## How well do the outlooks forecast?
+
+`npm run prices:evaluate -w @ftm/core -- data/wfp/wfp_food_prices_gha.csv`
+backtests seven forecasting methods, F2M's own estimate and seasonal outlook
+among them, against "same as last month" on the WFP file, with the last 12
+months held out and the protocol fixed before they were scored. No method beat
+"same as last month" on the held-out year, so the product is unchanged: the
+outlook stays behind its skill gate. Full results, data card and how to
+reproduce: [research/price-forecast-evaluation.md](research/price-forecast-evaluation.md).

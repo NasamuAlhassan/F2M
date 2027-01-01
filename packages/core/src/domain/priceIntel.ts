@@ -254,7 +254,7 @@ export async function estimatePrices(
 }
 
 /** estimatePrice, from one crop's observations (loadObservations, oldest first; older rows are left out here). */
-function estimateFrom(observations: PriceObservation[], now: number, regionCode: string | null | undefined): PriceEstimate | null {
+export function estimateFrom(observations: PriceObservation[], now: number, regionCode: string | null | undefined): PriceEstimate | null {
   const all = observations.filter((o) => o.observedAt >= now - MAX_AGE_DAYS * DAY && o.observedAt <= now);
   const live = all.filter((o) => o.source !== 'reference');
   const pool = live.length > 0 ? live : all; // placeholders only as a last resort
