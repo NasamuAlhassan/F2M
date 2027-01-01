@@ -12,7 +12,8 @@ import { NotFoundPage } from './NotFound';
 
 /**
  * The presenter's controls for a live demo (docs/DEMO.md): wake the model hosts and see their
- * lights, run the sweep, skip one order ahead, start the scene again. For the one person on
+ * lights, run the sweep, skip one order ahead, give the simulated inspector's grade on an order
+ * that waits for one (a disputed grade), start the scene again. For the one person on
  * stage, so plain English like the reviewer's desk, and as few words as will do.
  *
  * Demo mode only: anywhere else it is a page that does not exist. The key is asked once and
@@ -38,8 +39,14 @@ export interface OpenOrder {
   farmer: string;
   buyer: string;
   clock: { kind: string; at: number } | null;
+  /** An inspector was asked for and has not reported (absent from an older server). */
+  inspection?: boolean;
   createdAt: number;
 }
+
+/** The grades the simulated inspector can give: the presenter chooses, as a person would. */
+const INSPECTOR_BANDS = ['A', 'B', 'C', 'REJECT'] as const;
+type InspectorBand = (typeof INSPECTOR_BANDS)[number];
 
 export class PanelError extends Error {
   constructor(
@@ -68,16 +75,21 @@ export function keepKey(key: string | null): void {
 }
 
 /** A presenter call. Not the shared api(): a 401 here is a wrong key, never a lost login. */
-export async function call<T>(key: string, path: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {
+export async function call<T>(key: string, path: string, method: 'GET' | 'POST' = 'GET', body?: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { method, headers: { 'x-presenter-key': key }, signal: AbortSignal.timeout(method === 'GET' ? 15_000 : 60_000) });
+    res = await fetch(path, {
+      method,
+      headers: { 'x-presenter-key': key, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(method === 'GET' ? 15_000 : 60_000),
+    });
   } catch {
     throw new PanelError('No answer from the server', 0, 'NETWORK');
   }
-  const body = (await res.json().catch(() => null)) as { error?: { message?: string; code?: string } } | null;
-  if (!res.ok) throw new PanelError(body?.error?.message ?? `The server answered ${res.status}`, res.status, body?.error?.code);
-  return body as T;
+  const answer = (await res.json().catch(() => null)) as { error?: { message?: string; code?: string } } | null;
+  if (!res.ok) throw new PanelError(answer?.error?.message ?? `The server answered ${res.status}`, res.status, answer?.error?.code);
+  return answer as T;
 }
 
 const LIGHT: Record<Light, { dot: string; word: string }> = {
@@ -87,6 +99,9 @@ const LIGHT: Record<Light, { dot: string; word: string }> = {
   off: { dot: 'bg-[var(--border-control)]', word: 'Off (stand-in)' },
 };
 const HOST_WORDS: Record<string, string> = { 'language space': 'Voice & languages', 'ai assist': 'AI assist', 'photo grading': 'Photo grading' };
+
+/** "A", "B", "C", "Reject": the grade as the panel says it. */
+const bandWord = (band: InspectorBand): string => (band === 'REJECT' ? 'Reject' : band);
 
 /** "23 h", "12 min", "now". */
 function timeLeft(at: number, now: number): string {
@@ -202,6 +217,7 @@ export function KeyForm({ onKey }: { onKey: (key: string) => void }) {
 function Controls({ presenterKey, onWrongKey }: { presenterKey: string; onWrongKey: () => void }) {
   const qc = useQueryClient();
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmReject, setConfirmReject] = useState<string | null>(null);
   const guard = (err: unknown) => {
     if (err instanceof PanelError && (err.status === 401 || err.status === 403)) onWrongKey();
   };
@@ -245,6 +261,21 @@ function Controls({ presenterKey, onWrongKey }: { presenterKey: string; onWrongK
     mutationFn: (id: string) => call<{ moved: string[]; state: string | null; tick: { ran: boolean } }>(presenterKey, `/api/demo/orders/${id}/skip`, 'POST'),
     onSuccess: (r) => {
       toast(r.moved.length ? `Skipped: ${r.moved.join(', ')}` : 'Nothing to skip: waiting for a person', r.moved.length ? 'success' : 'info');
+      refresh();
+    },
+    onError: (err) => {
+      guard(err);
+      toast((err as Error).message, 'error');
+    },
+  });
+
+  // The simulated inspector's report: it grades a disputed order exactly as a real inspector's would.
+  const inspect = useMutation({
+    mutationFn: (v: { id: string; gradeBand: InspectorBand }) =>
+      call<{ state: string; appliedAsGrade: boolean }>(presenterKey, `/api/demo/orders/${v.id}/inspect`, 'POST', { gradeBand: v.gradeBand }),
+    onSuccess: (r, v) => {
+      setConfirmReject(null);
+      toast(r.appliedAsGrade ? `Inspector graded it ${bandWord(v.gradeBand)}` : 'Inspector reported: kept as evidence', 'success');
       refresh();
     },
     onError: (err) => {
@@ -337,10 +368,29 @@ function Controls({ presenterKey, onWrongKey }: { presenterKey: string; onWrongK
                     <>
                       <Glyph name="clock" className="h-4 w-4 shrink-0" /> {o.clock.kind} · {timeLeft(o.clock.at, now)}
                     </>
+                  ) : o.inspection ? (
+                    'Waiting for the inspector'
                   ) : (
                     'Waiting for a person'
                   )}
                 </span>
+                {o.inspection && (
+                  <span role="group" aria-label="Simulated inspector's grade" className="flex items-center gap-1.5">
+                    <Glyph name="scale" className="h-4 w-4 shrink-0 text-[var(--label-secondary)]" />
+                    {INSPECTOR_BANDS.map((band) => (
+                      <button
+                        key={band}
+                        type="button"
+                        className={btnTintedCls}
+                        aria-label={`Inspector grades it ${bandWord(band)}`}
+                        disabled={inspect.isPending && inspect.variables?.id === o.id}
+                        onClick={() => (band === 'REJECT' ? setConfirmReject(o.id) : inspect.mutate({ id: o.id, gradeBand: band }))}
+                      >
+                        {bandWord(band)}
+                      </button>
+                    ))}
+                  </span>
+                )}
                 <button
                   type="button"
                   className={`${btnTintedCls} inline-flex items-center gap-1.5`}
@@ -366,6 +416,18 @@ function Controls({ presenterKey, onWrongKey }: { presenterKey: string; onWrongK
           error={reset.error ? (reset.error as Error).message : null}
           onConfirm={() => reset.mutate()}
           onClose={() => setConfirmReset(false)}
+        />
+      )}
+      {confirmReject && (
+        <ConfirmSheet
+          title="Inspector rejects it?"
+          body="The sale ends. The buyer gets back what is still held, and the farmer keeps any advance already sent."
+          confirm="Reject"
+          tone="danger"
+          busy={inspect.isPending}
+          error={inspect.error ? (inspect.error as Error).message : null}
+          onConfirm={() => inspect.mutate({ id: confirmReject, gradeBand: 'REJECT' })}
+          onClose={() => setConfirmReject(null)}
         />
       )}
     </div>
