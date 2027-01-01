@@ -51,3 +51,11 @@ export function stepFrom(buyerPath: string | null, orderState: string | null): n
   }
   return step;
 }
+
+/**
+ * The Demo phone's ringer when it opens: off on stage, so a call never rings over the presenter
+ * (the ringer button stays in view to turn it on); on everywhere else, as a phone is.
+ */
+export function ringerMutedAtStart(onStage: boolean): boolean {
+  return onStage;
+}

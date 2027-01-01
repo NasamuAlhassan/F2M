@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inStageFrame, STAGE_PATH, stagePace, stepFrom } from './stage';
+import { inStageFrame, ringerMutedAtStart, STAGE_PATH, stagePace, stepFrom } from './stage';
 
 describe('the stage view', () => {
   const framed = (path: string) => ({ self: {}, top: { location: { pathname: path } } });
@@ -37,5 +37,10 @@ describe('the stage view', () => {
     expect(stepFrom('/deals/abc', 'PICKUP_CONFIRMED')).toBe(4);
     expect(stepFrom('/market', 'DELIVERED')).toBe(5);
     expect(stepFrom('/marketing', null)).toBe(0);
+  });
+
+  it('starts the Demo phone with its ringer off on stage, on everywhere else', () => {
+    expect(ringerMutedAtStart(true)).toBe(true);
+    expect(ringerMutedAtStart(false)).toBe(false);
   });
 });
