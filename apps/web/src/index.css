@@ -1624,6 +1624,10 @@ html[data-demo] .demo-bar {
 html[data-demo] .bar-material {
   padding-top: 0;
 }
+/* A full-height page fills what is left under the bar, so a short page does not scroll by 28px. */
+html[data-demo] .min-h-dvh {
+  min-height: calc(100dvh - var(--demo-bar-h));
+}
 html[data-demo] .bar-material.sticky {
   top: var(--demo-bar-h);
 }
@@ -1642,6 +1646,12 @@ html[data-demo] .sticky[class*='top-[calc(var(--navbar-h)+env(safe-area-inset-to
   }
   html[data-demo] .lg\:sticky[class*='lg:top-[calc(var(--toolbar-h)+16px)]'] {
     top: calc(var(--toolbar-h) + 16px + var(--demo-bar-h));
+  }
+  html[data-demo] .sticky[class*='lg:top-[60px]'] {
+    top: calc(60px + var(--demo-bar-h));
+  }
+  html[data-demo] .sticky[class*='lg:top-[calc(var(--toolbar-h)+8px)]'] {
+    top: calc(var(--toolbar-h) + 8px + var(--demo-bar-h));
   }
 }
 @media print {
