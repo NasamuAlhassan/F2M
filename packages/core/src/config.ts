@@ -50,7 +50,9 @@ const envSchema = z
 
     // 'hf' = an open vision model over an OpenAI-compatible API (the name predates other hosts).
     GRADING_PROVIDER: z.enum(['mock', 'hf']).default('mock'),
-    HF_TOKEN: z.string().optional(),
+    // Hugging Face: the router's key for grading there, and sent to the language Space (when it is on
+    // Hugging Face) so its ZeroGPU time counts against this account rather than the anonymous allowance.
+    HF_TOKEN: blankIsUnset(z.string().optional()),
     // Where grading runs. Default: Hugging Face's router (HF_TOKEN). On the AI assist's host
     // (e.g. Groq, model qwen/qwen3.8-27b) it uses LLM_API_KEY unless GRADING_API_KEY is set.
     GRADING_BASE_URL: z.string().default('https://router.huggingface.co/v1'),
