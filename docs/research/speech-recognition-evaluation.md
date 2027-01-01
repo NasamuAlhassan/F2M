@@ -24,7 +24,7 @@ about one word in three wrong (a word missed, added or changed), and about one l
 - **Sample:** 200 clips per language, chosen by a fixed seed (the 200 smallest sha256("2027:" + id)
   keys), so the same clips come back every time. Run 1 stopped before writing its id list; the
   ids can be regenerated from the seed, and the notebook now saves them for each language.
-- **Decoding:** greedy CTC, no language model, exactly as the voice line runs.
+- **Decoding:** greedy CTC, no language model (how the hosted Space decodes was not checked).
 - **Scoring:** corpus word and character error rates (jiwer 3.0.5), each with a 95% bootstrap
   interval over clips (1,000 resamples).
 - **Runs:** Dagbani and Akan in run 1 (Kaggle, CPU, torch 2.11, transformers 4.57.6). Ewe failed
