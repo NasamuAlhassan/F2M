@@ -175,7 +175,8 @@ export async function createGuest(role: GuestRole, now = Date.now()): Promise<Gu
     let id: string;
     if (role === 'buyer') {
       name = `Guest buyer ${tag}`;
-      const row = await registerBuyer({ phone, name, company: 'Looking around', regionCode: place.regionCode });
+      // No business name: texts, menus and the stage card say "Guest buyer 1234", never a made-up firm.
+      const row = await registerBuyer({ phone, name, regionCode: place.regionCode });
       made.buyers.push(row.id);
       await db.update(schema.buyers).set({ gpsLat: place.lat, gpsLng: place.lng }).where(eq(schema.buyers.id, row.id));
       id = row.id;

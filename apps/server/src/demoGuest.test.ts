@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { config, db, schema } from '@ftm/core';
+import { acceptOfferThread, config, db, listNotificationsForPhone, registerFarmer, registerLot, schema } from '@ftm/core';
 import { testBuyerToken } from '@ftm/core/testing';
 import { eq, like, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { FastifyRequest } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildServer } from './buildServer';
+import { listOpenOrders } from './demo/fastForward';
 import { GUEST_REMOVAL_TABLES, GUEST_SESSION_MS, signGuestToken, sweepGuests } from './demo/guest';
 import { demoKickIdle } from './demo/kick';
 import { isDemoPhone } from './demo/world';
@@ -183,6 +184,29 @@ describe('a guest', () => {
     expect(again.statusCode).toBe(403);
     // A farmer guest is not a buyer either.
     expect((await call('GET', '/api/market/lots', session.token)).statusCode).toBe(401);
+  });
+
+  it('a guest buyer goes by their own name, with no business name: on the farmer’s texts and the stage card', async () => {
+    demoOn();
+    const session = await guest('buyer');
+    const { account } = await me(session.token);
+    expect(account!.name).toMatch(/^Guest buyer \d{4}$/);
+    expect((await db.select().from(schema.buyers).where(eq(schema.buyers.id, account!.id)))[0]!.company).toBeNull();
+
+    // The guest bids on a farmer's maize: the farmer's text names the guest.
+    const farmer = await registerFarmer({ phone: '+233207498401', name: 'Texted Farmer', regionCode: 'BONO_EAST' });
+    const lot = await registerLot({ farmerId: farmer.id, commodityCode: 'MAIZE', unitCode: 'BAG_50KG', unitQty: 20, declaredBand: 'B' });
+    const bid = await call('POST', `/api/lots/${lot.id}/bids`, session.token, { units: 20, pricePerUnit: 20_000 });
+    expect(bid.statusCode, bid.body).toBeLessThan(300);
+    const texts = (await listNotificationsForPhone(farmer.phone)).map((n) => n.message);
+    expect(texts.some((m) => m.includes(`${account!.name} offers`)), texts.join('\n')).toBe(true);
+    expect(texts.join('\n')).not.toContain('Looking around');
+
+    // Accepted, it is an order; the presenter's list (the stage card) names the guest as the buyer.
+    const { offer } = bid.json() as { offer: { id: string } };
+    const { contract } = await acceptOfferThread(offer.id, 'farmer', farmer.id);
+    const listed = (await listOpenOrders(200)).find((o) => o.id === contract!.id);
+    expect(listed).toMatchObject({ farmer: 'Texted Farmer', buyer: account!.name });
   });
 });
 
