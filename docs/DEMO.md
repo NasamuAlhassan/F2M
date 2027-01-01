@@ -38,6 +38,35 @@ The presenter opens `/demo/panel` on their own laptop or phone and types the key
 | **Skip ahead** (on an order) | moves that order's own clock to now (offer expiry, dispute window, 24-hour receipt window or claim answer time) and runs the sweep. Other orders are not touched. |
 | **Reset scene** | deletes every person, listing, order, payment and message and starts fresh. Crops, regions and published prices stay. **On the hosted site this removes real sign-ups too.** |
 
+## Guests: looking around without an account
+
+In demo mode the sign-in page and the landing page show **Look around as a buyer / farmer /
+driver**. One press makes a made-up person just for that visitor: a buyer; a farmer with one
+maize listing (the demo feed mill usually bids on it within seconds); or a driver with a van.
+No phone number or password is asked for. Judges with a link can start here.
+
+- The guest has a number in the demo world's fake range (`+233 60 555 4000` to `9999`),
+  never a real one, and the Simulation bar says "You: Guest buyer 1234".
+- The session is signed by the server and lasts **two hours**. After that the sweep removes the
+  guest with everything they did. Listings and requests of the demo world get their kilos back.
+  **Reset scene** removes guests too.
+- A guest can act only as themselves: no reviewer, inspector or price-reporter desks.
+- Each address may start 8 guests in 10 minutes, and at most 200 guests exist at once.
+- With demo mode off, the buttons are hidden, the server refuses to make guests (404) and any
+  guest session stops working (401).
+
+## The stage view (projector)
+
+`/demo/stage`, same presenter key as the panel. The left half is the farmer's Demo phone, the
+right half the buyer's own pages (market, offer, deal), both shown large. Pages on the stage
+refresh every **2 seconds**. On top is a caption for the audience, "1 · Farmer lists by phone" to
+"6 · Delivered and paid". It moves forward by itself when the buyer opens a listing, makes an
+offer, or the order moves on. **← →** or a clicker's page keys move it by hand. **Start over**
+reloads both halves and goes back to step 1.
+
+The buyer half shows whoever is signed in on that browser. Sign the buyer in first, or press
+**Look around as a buyer** in it. The sun/moon button sets light or dark for the whole screen.
+
 ## Before you start (10 minutes ahead)
 
 1. **Wake the models.** Open `/demo/panel` and wait for three green lights (press
