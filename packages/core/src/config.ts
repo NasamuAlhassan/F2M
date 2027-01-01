@@ -15,6 +15,23 @@ try {
 /** A blank line in .env (`NAME=`) means "not set", not "set to nothing". */
 const blankIsUnset = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (v === '' ? undefined : v), schema);
 
+/**
+ * Why a demo-mode server must not start (or, when settings were changed while it runs, must not
+ * act as one). DEMO_MODE is the stage and booth setting: every page says "simulation", money
+ * moves at once and the presenter can skip ahead in time. None of that may ever touch a real
+ * payment, a real text or a real call, so it is refused unless every one of them is the mock
+ * and the simulator is on. Empty when demo mode is off or safe.
+ */
+export function demoConflicts(s: { demo: boolean; payments: string; notify: string; voice: string; simulator: boolean }): string[] {
+  if (!s.demo) return [];
+  const out: string[] = [];
+  if (s.payments !== 'mock') out.push(`DEMO_MODE=true requires PAYMENT_PROVIDER=mock (it is "${s.payments}"): a demo never moves real money`);
+  if (s.notify !== 'mock') out.push(`DEMO_MODE=true requires NOTIFY_PROVIDER=mock (it is "${s.notify}"): a demo never sends a real SMS`);
+  if (s.voice !== 'mock') out.push(`DEMO_MODE=true requires VOICE_PROVIDER=mock (it is "${s.voice}"): a demo never places a real call`);
+  if (!s.simulator) out.push('DEMO_MODE=true requires SIMULATOR_ENABLED=true: a demo is the simulator, with made-up people only');
+  return out;
+}
+
 /** ADMIN_USER_IDS split into ids, and the entries that look like phone numbers (the mistake to catch). */
 function adminIds(list: string | undefined): { ok: string[]; phones: string[] } {
   const all = (list ?? '').split(/[,;\s]+/).filter(Boolean);
@@ -157,6 +174,16 @@ const envSchema = z
     // reach the server can then act as any phone, so it is for a closed test
     // group only — 'false' once the real carrier is live.
     SIMULATOR_ENABLED: z.enum(['true', 'false']).default('true'),
+    // Stage and booth mode (docs/DEMO.md): every page carries a "Simulation" bar, mock payments,
+    // texts and calls go out within seconds of the request that caused them instead of at the next
+    // sweep, and the presenter panel (/demo/panel) can skip an order ahead, run the sweep and reset
+    // the scene. Refused at start unless payments, SMS and calls are all the mock and the
+    // simulator is on (demoConflicts above).
+    DEMO_MODE: z.enum(['true', 'false']).default('false'),
+    // The presenter's key, sent as the x-presenter-key header by /demo/panel. Required by every
+    // route that moves the clock, decides a claim or resets the scene; in demo mode those routes
+    // refuse while it is unset. Outside demo mode an unset key leaves them as they were.
+    DEMO_PRESENTER_KEY: blankIsUnset(z.string().min(12).optional()),
     // A secret Africa's Talking must send with every USSD/voice callback
     // (?token=…) once the simulator is off. AT has no request signing, so an
     // unguessable value in the callback URL is their own recommendation.
@@ -212,7 +239,19 @@ const envSchema = z
         message: 'SIMULATOR_ENABLED=false requires CARRIER_WEBHOOK_TOKEN — otherwise anyone can drive the USSD and voice endpoints',
       });
     }
+    const demo = { demo: env.DEMO_MODE === 'true', payments: env.PAYMENT_PROVIDER, notify: env.NOTIFY_PROVIDER, voice: env.VOICE_PROVIDER, simulator: env.SIMULATOR_ENABLED === 'true' };
+    for (const message of demoConflicts(demo)) ctx.addIssue({ code: 'custom', message });
   });
+
+/**
+ * What would stop a server with these settings from starting: the messages of the check below,
+ * for any set of settings. Empty when it would start. For tests and `npm run doctor`; the
+ * server's own settings are checked once, when this module loads.
+ */
+export function checkEnvironment(env: Record<string, string | undefined>): string[] {
+  const result = envSchema.safeParse(env);
+  return result.success ? [] : result.error.issues.map((i) => i.message);
+}
 
 const parsed = envSchema.safeParse(process.env);
 if (!parsed.success) {
@@ -229,11 +268,31 @@ export const config = {
   draftLocalesLive: env.I18N_DRAFT_LOCALES_LIVE === 'true',
   supabaseUrl: env.VITE_SUPABASE_URL ? env.VITE_SUPABASE_URL.replace(/\/+$/, '') : null,
   simulatorEnabled: env.SIMULATOR_ENABLED === 'true',
+  /** Stage and booth mode (DEMO_MODE). Read it through demoModeSafe() before acting on it. */
+  demoMode: env.DEMO_MODE === 'true',
   /** Supabase user ids of F2M's reviewers. */
   adminUserIds: adminIds(env.ADMIN_USER_IDS).ok,
 };
 
 export type Config = typeof config;
+
+/** The running server's settings, in the shape demoConflicts reads. Read at call time: tests change them. */
+const demoSettings = () => ({
+  demo: config.demoMode,
+  payments: config.PAYMENT_PROVIDER,
+  notify: config.NOTIFY_PROVIDER,
+  voice: config.VOICE_PROVIDER,
+  simulator: config.simulatorEnabled,
+});
+
+/**
+ * True only when demo mode is on AND nothing real is connected. The start-up check already
+ * refuses anything else; this is asked again before every demo shortcut acts, so a setting
+ * changed while the server runs can never turn one of them onto real money or real messages.
+ */
+export function demoModeSafe(): boolean {
+  return config.demoMode && demoConflicts(demoSettings()).length === 0;
+}
 
 /**
  * Settings that will start but not work. The schema above stops a boot that
@@ -266,6 +325,11 @@ export function configWarnings(env: NodeJS.ProcessEnv = process.env): string[] {
   }
   if (config.VOICE_PROVIDER === 'at' && config.AT_USERNAME === 'sandbox') {
     out.push("VOICE_PROVIDER=at with the sandbox username: Africa's Talking has no working voice sandbox, so no call will be placed. Use the live username and key.");
+  }
+  // Refused at start (demoConflicts); only a setting changed while running can get here. Every demo shortcut is then off.
+  for (const conflict of demoConflicts(demoSettings())) out.push(`${conflict}. Every demo shortcut is off until it is fixed.`);
+  if (config.demoMode && !config.DEMO_PRESENTER_KEY) {
+    out.push('DEMO_MODE=true without DEMO_PRESENTER_KEY: the presenter panel, the test clock and claim decisions refuse every request. Set a key of 12 or more characters.');
   }
   if (config.adminUserIds.length === 0 && (!config.simulatorEnabled || config.PAYMENT_PROVIDER === 'manual')) {
     out.push('ADMIN_USER_IDS is empty: nobody can decide a refused claim or record a manual payment, so money stays held and farmers unpaid. List the reviewers\' Supabase user ids.');

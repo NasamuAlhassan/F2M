@@ -1,6 +1,6 @@
-export { config, configWarnings, REPO_ROOT, type Config } from './config';
+export { checkEnvironment, config, configWarnings, demoConflicts, demoModeSafe, REPO_ROOT, type Config } from './config';
 export { runInBackground, setBackgroundRunner } from './background';
-export { runDiagnostics, type DiagnosticCheck, type DiagnosticReport } from './diagnostics';
+export { runDiagnostics, warmupChecks, type DiagnosticCheck, type DiagnosticReport } from './diagnostics';
 export { db, dbEngine, closeDb, type Db } from './db/client';
 export { runMigrations } from './db/migrate';
 export * as schema from './db/schema';
