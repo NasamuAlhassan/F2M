@@ -8,7 +8,9 @@ import { CancelSearch } from '../components/CancelSearch';
 import { Glyph, VehicleMark } from '../components/engrave';
 import { ListCell, ListRow, ListSection, ListValueRow, PageHeader } from '../components/list';
 import { PayInstructions } from '../components/PayInstructions';
+import { PhotoCredits } from '../components/PhotoCredit';
 import { usePublicConfig } from '../components/publicConfig';
+import { SamplePhotoButton } from '../components/SamplePhotos';
 import { RatingLine } from '../components/Ratings';
 import { VerificationBadge } from '../components/VerificationBadge';
 import { MoneyState, type MoneyStateKind } from '../components/MoneyState';
@@ -747,6 +749,10 @@ export function ContractDetailPage() {
   // Older servers send no qualityDeclared: the band they send was declared.
   const qualityDeclared = (lot as ContractDetail['lot'] & { qualityDeclared?: boolean }).qualityDeclared !== false;
   const canPhoto = ['FUNDS_HELD', 'PICKUP_CONFIRMED', 'DISPUTED'].includes(contract.state);
+  // A photo from the camera or, in demo mode, a sample photo: both go up the same way.
+  const sendPhoto = (file: File) => {
+    if (!uploadPhoto.isPending) uploadPhoto.mutate(file);
+  };
   const job = transportOn ? (jobData?.job ?? null) : null;
   const deliverable = job && (job.state === 'PICKED_UP' || job.state === 'ARRIVED') ? job : null;
   // One next step, worked out once: collecting, then a photo, then the grade,
@@ -827,16 +833,24 @@ export function ContractDetailPage() {
         {t('web.contract.confirmPickup', 'Confirm goods collected')}
       </button>
     ) : step === 'photo' ? (
-      <button
-        type="button"
-        className={btnLargeCls}
-        onClick={() => fileRef.current?.click()}
-        disabled={uploadPhoto.isPending}
-        aria-busy={uploadPhoto.isPending || undefined}
-      >
-        {!uploadPhoto.isPending && <Glyph name="camera" strokeWidth={2} className="h-5 w-5" />}
-        <BusyLabel busy={uploadPhoto.isPending} label={t('web.contract.upload', 'Add a photo')} busyLabel={t('web.contract.uploading', 'Uploading…')} />
-      </button>
+      <>
+        <button
+          type="button"
+          className={btnLargeCls}
+          onClick={() => fileRef.current?.click()}
+          disabled={uploadPhoto.isPending}
+          aria-busy={uploadPhoto.isPending || undefined}
+        >
+          {!uploadPhoto.isPending && <Glyph name="camera" strokeWidth={2} className="h-5 w-5" />}
+          <BusyLabel busy={uploadPhoto.isPending} label={t('web.contract.upload', 'Add a photo')} busyLabel={t('web.contract.uploading', 'Uploading…')} />
+        </button>
+        <SamplePhotoButton
+          crop={commodity.code}
+          busy={uploadPhoto.isPending}
+          onFile={sendPhoto}
+          className={`${btnGhostCls} inline-flex w-full items-center justify-center gap-2`}
+        />
+      </>
     ) : step === 'grade' ? (
       <button type="button" className={btnLargeCls} onClick={() => openSheet('grade')} disabled={runGrading.isPending}>
         {gradeLabel}
@@ -1242,6 +1256,7 @@ export function ContractDetailPage() {
               ))}
             </ul>
           )}
+          <PhotoCredits srcs={photos.map((p) => p.url)} className="mt-2" />
           {canPhoto && (
             <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
               <input
@@ -1251,7 +1266,7 @@ export function ContractDetailPage() {
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file && !uploadPhoto.isPending) uploadPhoto.mutate(file);
+                  if (file) sendPhoto(file);
                   e.target.value = '';
                 }}
               />
@@ -1266,6 +1281,7 @@ export function ContractDetailPage() {
                 {!uploadPhoto.isPending && <Glyph name="camera" strokeWidth={2} className="h-5 w-5" />}
                 <BusyLabel busy={uploadPhoto.isPending} label={t('web.contract.upload', 'Add a photo')} busyLabel={t('web.contract.uploading', 'Uploading…')} />
               </button>
+              <SamplePhotoButton crop={commodity.code} busy={uploadPhoto.isPending} onFile={sendPhoto} />
             </div>
           )}
         </Card>

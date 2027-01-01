@@ -4,6 +4,7 @@ import { cropWord, ghs, intlLocale, placeName, sellerName, shortDate, type Marke
 import { useT } from '../lib/i18n';
 import { formatMsisdn } from '../lib/phone';
 import { cropAccent, cropPhoto, CropMark, Glyph } from './engrave';
+import { PhotoCredit } from './PhotoCredit';
 import { cedis, wholeUnitsLeft } from './LotBidForm';
 import { RatingLine } from './Ratings';
 import { btnCls, GradeBadge, pushNav } from './ui';
@@ -160,35 +161,39 @@ export function LotTile({
       {/* A real seller photo where one was uploaded; otherwise a representative
           photo of the crop (D-042), always labelled so it is never taken for this
           farmer's own produce; otherwise the crop's no-photo panel. The photo
-          opens the lot too; keyboards and screen readers use the title link. */}
-      <Link
-        to={to}
-        state={{ from }}
-        viewTransition
-        onClick={pushNav}
-        tabIndex={-1}
-        aria-hidden="true"
-        className="relative block aspect-[4/3] flex-shrink-0 overflow-hidden bg-[var(--fill-strong)]"
-      >
-        {l.photoUrl ? (
-          <LotPhoto src={l.photoUrl} alt="" priority={i < 2} />
-        ) : repPhoto ? (
-          <LotPhoto src={repPhoto} alt="" priority={i < 2} />
-        ) : (
-          <span className="hatch flex h-full w-full items-center justify-center" style={{ background: accent.wash, color: accent.ink }}>
-            <CropMark code={l.commodityCode} className="h-10 w-10" />
+          opens the lot too; keyboards and screen readers use the title link.
+          A sample photo from Wikimedia Commons carries its credit, a link of its own. */}
+      <div className="relative flex-shrink-0">
+        <Link
+          to={to}
+          state={{ from }}
+          viewTransition
+          onClick={pushNav}
+          tabIndex={-1}
+          aria-hidden="true"
+          className="relative block aspect-[4/3] flex-shrink-0 overflow-hidden bg-[var(--fill-strong)]"
+        >
+          {l.photoUrl ? (
+            <LotPhoto src={l.photoUrl} alt="" priority={i < 2} />
+          ) : repPhoto ? (
+            <LotPhoto src={repPhoto} alt="" priority={i < 2} />
+          ) : (
+            <span className="hatch flex h-full w-full items-center justify-center" style={{ background: accent.wash, color: accent.ink }}>
+              <CropMark code={l.commodityCode} className="h-10 w-10" />
+            </span>
+          )}
+          <span className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1.5">
+            <span className={photoCapsuleCls}>
+              {l.listingType === 'FORWARD'
+                ? t('web.market.readyOn', 'Ready {date}', { date: shortDate(l.readyDate, code) })
+                : t('web.market.readyNow', 'Ready now')}
+            </span>
+            {l.channel !== 'web' && <span className={photoCapsuleCls}>{t('web.market.byPhone', 'Listed by phone')}</span>}
+            {repPhoto && <span className={photoCapsuleCls}>{t('web.market.repPhoto', 'Representative photo')}</span>}
           </span>
-        )}
-        <span className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1.5">
-          <span className={photoCapsuleCls}>
-            {l.listingType === 'FORWARD'
-              ? t('web.market.readyOn', 'Ready {date}', { date: shortDate(l.readyDate, code) })
-              : t('web.market.readyNow', 'Ready now')}
-          </span>
-          {l.channel !== 'web' && <span className={photoCapsuleCls}>{t('web.market.byPhone', 'Listed by phone')}</span>}
-          {repPhoto && <span className={photoCapsuleCls}>{t('web.market.repPhoto', 'Representative photo')}</span>}
-        </span>
-      </Link>
+        </Link>
+        <PhotoCredit src={l.photoUrl} overlay className="absolute right-2 top-2 max-w-[calc(100%-1rem)]" />
+      </div>
 
       <div className="flex flex-1 flex-col p-4">
         <div className="flex items-start justify-between gap-3">

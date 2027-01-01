@@ -4,12 +4,14 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, ApiError, cropWord, ghs, intlLocale, placeName, sellerName, shortDate, type MarketLot, type MarketLotDetail } from '../api';
 import { CropMark, cropAccent, cropPhoto, Glyph } from '../components/engrave';
 import { ListCell, ListRow, ListSection, ListValueRow, QuantityField, SectionHeader } from '../components/list';
+import { PhotoCredit } from '../components/PhotoCredit';
 import { cedis, LotBidSheet, wholeUnitsLeft } from '../components/LotBidForm';
 import { CallFarmer, FairPrice, hasDeclaredGrade, LotPhoto, LotTile, NotGradedBadge, OfferAction, perKgOf, photoCapsuleCls } from '../components/LotTile';
 import { PriceHint } from '../components/PriceHint';
 import { RatingLine } from '../components/Ratings';
 import { btnTintedCls, EmptyState, GradeBadge, gradeNote, gradeWord, LoadGate, PageHeader, pushNav } from '../components/ui';
 import { VerificationBadge } from '../components/VerificationBadge';
+import { commonsPhotoOf } from '../lib/commonsPhotos';
 import { useT } from '../lib/i18n';
 import { useDebounced } from '../lib/useDebounced';
 import { POLL } from '../poll';
@@ -27,7 +29,16 @@ function Gallery({ lot, photos }: { lot: MarketLot; photos: string[] }) {
     <div className="mb-8">
       <div className="certificate relative aspect-[4/3] overflow-hidden bg-[var(--fill-strong)]">
         {shown ? (
-          <LotPhoto key={shown} src={shown} alt={t('web.lot.photoAlt', 'The farmer’s photo of this {crop}', { crop })} priority />
+          <LotPhoto
+            key={shown}
+            src={shown}
+            alt={
+              commonsPhotoOf(shown)
+                ? t('web.lot.commonsPhotoAlt', 'A photo of {crop} from Wikimedia Commons', { crop })
+                : t('web.lot.photoAlt', 'The farmer’s photo of this {crop}', { crop })
+            }
+            priority
+          />
         ) : rep ? (
           <LotPhoto src={rep} alt="" priority />
         ) : (
@@ -36,6 +47,7 @@ function Gallery({ lot, photos }: { lot: MarketLot; photos: string[] }) {
           </div>
         )}
         {rep && <span className={`${photoCapsuleCls} absolute bottom-2 left-2`}>{t('web.market.repPhoto', 'Representative photo')}</span>}
+        <PhotoCredit src={shown} overlay className="absolute right-2 top-2 max-w-[calc(100%-1rem)]" />
       </div>
       {photos.length > 1 && (
         <ul className="mt-2 flex flex-wrap gap-2">
