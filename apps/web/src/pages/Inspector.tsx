@@ -9,6 +9,7 @@ import { OfflineBar } from '../components/OfflineBar';
 import { ConfirmSheet } from '../components/Sheets';
 import { SkipLink } from '../components/SkipLink';
 import { ThemeToggle } from '../components/ThemeSwitch';
+import { PhotoCredits } from '../components/PhotoCredit';
 import {
   backLinkCls,
   btnLargeCls,
@@ -373,6 +374,7 @@ function Photos({ job }: { job: InspectorJob }) {
             ))}
           </ul>
         )}
+        <PhotoCredits srcs={job.photos.map((p) => p.url)} className="mb-3" />
         <input
           ref={input}
           type="file"

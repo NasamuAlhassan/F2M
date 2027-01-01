@@ -5,7 +5,7 @@
   "outputDirectory": "public",
   "regions": ["dub1"],
   "functions": {
-    "api/server.mjs": { "maxDuration": 60 }
+    "api/server.mjs": { "maxDuration": 60, "includeFiles": "dist/commons/**" }
   },
   "rewrites": [{ "source": "/(.*)", "destination": "/api/server" }]
 }

@@ -3871,5 +3871,17 @@
   "web.why.priceWithin": "Within the buyer’s price",
   "web.why.priceUnknown": "No asking price",
   "web.why.toggle": "Why this match",
-  "web.why.failed": "Could not load this. Try again later."
+  "web.why.failed": "Could not load this. Try again later.",
+  "web.photo.credit": "Photo: {author} · CC BY-SA 4.0",
+  "web.samples.use": "Use a sample photo",
+  "web.samples.title": "Sample photos",
+  "web.samples.failed": "That photo did not load. Try another.",
+  "web.samples.maize": "Maize",
+  "web.samples.tomatoes": "Tomatoes",
+  "web.samples.yams": "Yams at market",
+  "web.samples.rice": "Rice",
+  "web.samples.onions": "Onions, some damaged",
+  "web.samples.sprouting": "Sprouting onion (Norway)",
+  "web.lot.commonsPhotoAlt": "A photo of {crop} from Wikimedia Commons",
+  "web.impact.priceSimulated": "Not compared while the trades are made up: a made-up price is never set beside a real market price."
 }

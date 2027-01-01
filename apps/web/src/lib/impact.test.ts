@@ -5,7 +5,7 @@
  *   npx vitest run apps/web/src/lib/impact.test.ts
  */
 import { describe, expect, it } from 'vitest';
-import { channelShares, durationParts, onAxis, priceAxis, wholeCedis, wholePct } from './impact';
+import { channelShares, durationParts, onAxis, priceAxis, priceComparison, wholeCedis, wholePct } from './impact';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -40,6 +40,16 @@ describe('the impact page’s sums', () => {
     expect(onAxis(1300, axis)).toBeLessThan(100);
     expect(onAxis(99_999, axis)).toBe(100);
     expect(priceAxis([])).toBeNull();
+  });
+
+  it('never sets made-up trades against a real market price, and says so when there is nothing to compare', () => {
+    const row = { commodityCode: 'MAIZE', trades: 3, agreedPerKg: 650, publishedPerKg: 620, publishedDay: '2026-12-28', source: 'wfp', credit: 'WFP', old: false, gapPct: 5 };
+    // Made-up trades: no comparison drawn, whatever published prices exist.
+    expect(priceComparison({ simulated: true, prices: [row] })).toBe('simulated');
+    expect(priceComparison({ simulated: true, prices: [] })).toBe('simulated');
+    // Real trades: drawn only where a published price exists.
+    expect(priceComparison({ simulated: false, prices: [] })).toBe('none');
+    expect(priceComparison({ simulated: false, prices: [row] })).toBe('rows');
   });
 
   it('writes a value at a glance in whole cedis', () => {

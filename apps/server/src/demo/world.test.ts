@@ -1,11 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { allJournalsBalanced, buildBoard, config, db, REPO_ROOT, schema } from '@ftm/core';
+import { allJournalsBalanced, AVAILABLE_LOCALES, buildBoard, config, db, getMediaStore, REPO_ROOT, SAMPLE_PHOTOS, schema } from '@ftm/core';
 import { testLoginToken } from '@ftm/core/testing';
+import { inArray, like } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildServer } from '../buildServer';
+import { FARMERS } from './people';
 import { DEMO_PHONE_PREFIX, demoWorldExists, isDemoPhone, seedDemoWorld, type DemoWorldSummary } from './world';
 
 const realDateNow = Date.now;
@@ -160,6 +162,76 @@ describe('the demo world (small)', () => {
     const exporter = person('buyer', 'Nii Armah Quaye');
     const { offers } = await get<{ offers: Array<{ turn: string | null }> }>('/api/offers?status=open', tokenFor(exporter));
     expect(offers.some((o) => o.turn === 'buyer')).toBe(true); // a farmer's counter waits on the buyer
+  });
+
+  it('gives its farmers the languages of their regions, and their calls use them', async () => {
+    const supported = AVAILABLE_LOCALES.map((l) => l.code as string);
+    for (const f of FARMERS) expect(supported, f.key).toContain(f.locale);
+    const spoken = (...regions: string[]) => FARMERS.filter((f) => regions.includes(f.regionCode)).map((f) => f.locale);
+    // Twi across the Akan regions, with some English.
+    const akan = spoken('ASHANTI', 'BONO', 'BONO_EAST', 'EASTERN', 'CENTRAL', 'AHAFO');
+    expect(akan.filter((l) => l === 'tw').length / akan.length).toBeGreaterThan(0.75);
+    expect(new Set(akan)).toEqual(new Set(['tw', 'en']));
+    // Ewe in Volta and Oti, Dagbani in Northern and North East, Kusaal around Bawku.
+    expect(new Set(spoken('VOLTA', 'OTI'))).toEqual(new Set(['ee']));
+    expect(new Set(spoken('NORTHERN', 'NORTH_EAST'))).toEqual(new Set(['dag']));
+    expect(FARMERS.filter((f) => f.locale === 'kus').map((f) => f.regionCode)).toEqual(['UPPER_EAST', 'UPPER_EAST']);
+    expect(spoken('UPPER_EAST')).toContain('kus');
+    // Hausa only in northern towns; English in several regions.
+    const north = ['NORTHERN', 'NORTH_EAST', 'SAVANNAH', 'UPPER_EAST', 'UPPER_WEST'];
+    const hausa = FARMERS.filter((f) => f.locale === 'ha');
+    expect(hausa.length).toBeGreaterThanOrEqual(2);
+    for (const f of hausa) expect(north, f.key).toContain(f.regionCode);
+    expect(new Set(FARMERS.filter((f) => f.locale === 'en').map((f) => f.regionCode)).size).toBeGreaterThanOrEqual(4);
+
+    // Stored as seeded: the small world alone speaks all six.
+    const stored = (await db.select().from(schema.farmers)).filter((f) => !farmersBefore.has(f.id));
+    expect(stored).toHaveLength(world.farmers);
+    for (const row of stored) expect(row.locale, String(row.name)).toBe(FARMERS.find((f) => f.name === row.name)!.locale);
+    expect(new Set(stored.map((f) => f.locale))).toEqual(new Set(supported));
+
+    // The impact page counts every one of them.
+    const impact = await get<{ languages: Array<{ code: string; farmers: number }> }>('/api/public/impact');
+    expect(new Set(impact.languages.map((l) => l.code))).toEqual(new Set(supported));
+
+    // A call to a farmer is in the farmer's language (the words fall back to English where no reviewed translation exists).
+    const localeOf = new Map(stored.map((f) => [f.phone, f.locale]));
+    const calls = (await db.select().from(schema.voiceCalls)).filter((c) => localeOf.has(c.phone));
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) expect(c.locale, c.phone).toBe(localeOf.get(c.phone));
+    expect(calls.some((c) => c.locale !== 'en')).toBe(true);
+
+    // Nothing was said in any language: no spoken listing, no transcript, no call answered.
+    expect(await db.select().from(schema.voiceListings)).toEqual([]);
+    for (const c of calls) expect(['pending', 'placing', 'failed'], c.status).toContain(c.status);
+  });
+
+  it('shows real produce photos on its maize, tomato, yam, rice and onion listings, and grades none of them', async () => {
+    const buyer = person('buyer', 'Dennis Tetteh');
+    const { lots } = await get<{ lots: Array<{ id: string; commodityCode: string; photoUrl: string | null }> }>('/api/market/lots', tokenFor(buyer));
+    const photoCrops = ['MAIZE', 'TOMATO', 'YAM', 'RICE', 'ONION'];
+    const shown = lots.filter((l) => photoCrops.includes(l.commodityCode));
+    expect(new Set(shown.map((l) => l.commodityCode))).toEqual(new Set(photoCrops));
+    for (const l of shown) {
+      const slug = /\/photos\/commons\/([a-z0-9-]+)\.jpg$/.exec(l.photoUrl ?? '')?.[1];
+      const sample = SAMPLE_PHOTOS.find((p) => p.slug === slug);
+      expect(sample, `${l.commodityCode}: ${l.photoUrl}`).toBeDefined();
+      expect(sample!.crop).toBe(l.commodityCode);
+      expect(sample!.fromGhana).toBe(true); // a listing never shows the photo taken outside Ghana
+      expect(await getMediaStore().exists(`photos/commons/${slug}.jpg`)).toBe(true);
+    }
+    // Other crops keep the labelled representative photo (no photo of their own).
+    for (const l of lots.filter((x) => !photoCrops.includes(x.commodityCode))) expect(l.photoUrl, l.commodityCode).toBeNull();
+
+    // The photos are listing photos: no order, and no grade read from them.
+    const rows = await db.select().from(schema.photos).where(like(schema.photos.path, 'photos/commons/%'));
+    expect(rows.length).toBeGreaterThanOrEqual(shown.length);
+    expect(rows.every((p) => p.contractId === null && p.gradingId === null)).toBe(true);
+    expect(await db.select().from(schema.gradings).where(inArray(schema.gradings.lotId, shown.map((l) => l.id)))).toEqual([]);
+    // Every grade the world holds is the labelled stand-in: no model was asked about made-up produce.
+    const grades = await db.select().from(schema.gradings);
+    expect(grades.length).toBeGreaterThan(0);
+    expect(grades.every((g) => g.provider === 'mock' && g.model === null && g.readAt === null)).toBe(true);
   });
 });
 

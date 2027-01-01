@@ -25,6 +25,7 @@ import { BuyerRequests, useBuyerRequests } from '../components/BuyerRequests';
 import { FarmerGroups, useFarmerGroups } from '../components/FarmerGroups';
 import { PriceHint } from '../components/PriceHint';
 import { ActionSheet, ConfirmSheet, SheetFrame, SuccessSheet, SummaryRows, type SummaryRow } from '../components/Sheets';
+import { PhotoCredit } from '../components/PhotoCredit';
 import {
   affixInputCls,
   affixTextCls,
@@ -1099,6 +1100,7 @@ function LotCell({ lot, registries }: { lot: Lot; registries: Registries }) {
           <p className="serial mt-0.5 text-footnote font-normal text-[var(--label-secondary)]">
             {t('web.farmer.refLine', 'Ref {code}, quote this on the phone menu', { code: lot.lotCode })}
           </p>
+          <PhotoCredit src={lot.photoUrl} className="mt-0.5 inline-block" />
         </div>
         <div className="basis-full pl-14 @min-[30rem]:basis-auto @min-[30rem]:pl-0 @min-[30rem]:text-right">
           {lot.askingPricePerKg !== null ? (

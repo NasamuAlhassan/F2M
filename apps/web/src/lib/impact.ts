@@ -63,6 +63,18 @@ export function channelShares(l: ImpactData['listings']): Array<{ key: 'ussd' | 
   return parts;
 }
 
+/**
+ * Whether the page sets agreed prices beside published market prices, and if not, why.
+ * - 'simulated': the trades are made up. A made-up price beside a real WFP or MoFA price would read
+ *   as farmers getting more (or less) than the market, which no real trade has shown: never drawn.
+ * - 'none': real trades, but no published price for any crop traded.
+ * - 'rows': real trades, each crop beside its published price.
+ */
+export function priceComparison(data: Pick<ImpactData, 'simulated' | 'prices'>): 'rows' | 'simulated' | 'none' {
+  if (data.simulated) return 'simulated';
+  return data.prices.length > 0 ? 'rows' : 'none';
+}
+
 /** A shared axis for the price rows: from a little under the lowest price to a little over the highest, in pesewas per kg. */
 export function priceAxis(rows: ImpactData['prices']): { min: number; max: number } | null {
   if (rows.length === 0) return null;

@@ -9,7 +9,13 @@
  *   number uses (DEMO_PHONE_PREFIX);
  * - everything runs inside the practice scope (domain/practice.ts): every price the world records,
  *   its deals included, is practice data (dataset 'sim'), never evidence on the real board, and its
- *   produce is graded by the offline grader;
+ *   produce is graded by the offline grader, whose grades every screen labels a stand-in;
+ * - its farmers use the languages of their regions (people.ts), so their texts and calls are in
+ *   that language where a reviewed translation exists, English where not. Nothing is said in any
+ *   language on their behalf: no spoken listing, no transcript;
+ * - its maize, tomato, yam, rice and onion listings (open, and the orders on stage) show real
+ *   photos from Wikimedia Commons (photos.ts), credited on every screen. A listing photo is card
+ *   art: nothing grades it;
  * - trades go through the same domain steps a real trade takes (list, request or bid, accept, hold,
  *   hire a driver, pickup, grade, deliver, receive), so the ledger, the trace and every invariant hold.
  *   The past is made by running those steps on the world's own clock (clock.ts). The only direct
@@ -20,6 +26,7 @@ import crypto from 'node:crypto';
 import {
   acceptJob,
   acceptOfferThread,
+  addLotPhoto,
   addPhoto,
   asPractice,
   answerInvite,
@@ -73,6 +80,7 @@ import {
 import { and, eq, inArray, like, or } from 'drizzle-orm';
 import sharp from 'sharp';
 import { withWorldClock, type WorldClock } from './clock';
+import { LISTING_PHOTOS, samplePhotoBytes } from './photos';
 import { BUYERS, DRIVERS, FARMERS, GROUPS, SMALL, type Band, type BuyerSeed, type DriverSeed, type FarmerSeed, type Point } from './people';
 
 const MINUTE = 60 * 1000;
@@ -133,6 +141,8 @@ const OPEN_SMALL: OpenListing[] = [
   ['adiza', 'SOYBEAN', 20, 'B', 1.05, 0, 'web', 5],
   ['atinga', 'MILLET', 10, 'B', 1.04, 12, 'ussd', 3],
   ['ama', 'YAM', 3, 'B', 1.05, 0, 'ussd', 6],
+  ['adiza', 'RICE', 30, 'A', 1.05, 0, 'ivr', 2],
+  ['ayamba', 'ONION', 14, 'B', 1.05, 0, 'ussd', 1],
 ];
 
 const OPEN_MORE: OpenListing[] = [
@@ -283,6 +293,8 @@ interface TradePlan {
   /** How long each step waits, in ms. */
   pace: { toBid: number; negotiate: number; toTransport: number; toPickup: number; travel: number; toReceipt: number };
   ratings?: { farmerStars: number; buyerStars: number; driverStars: number; comment: string | null };
+  /** The listing shows the crop's real photo, where there is one (the orders on stage; the past needs none). */
+  photo?: boolean;
 }
 
 interface TradeResult {
@@ -458,7 +470,7 @@ class World {
     for (const seed of farmerSeeds) {
       this.clock.set(joinFrom + i++ * 4 * HOUR);
       const phone = demoPhone(1, FARMERS.indexOf(seed) + 1);
-      const row = await registerFarmer({ phone, name: seed.name, regionCode: seed.regionCode, district: seed.town, gpsLat: seed.at.lat, gpsLng: seed.at.lng });
+      const row = await registerFarmer({ phone, name: seed.name, regionCode: seed.regionCode, district: seed.town, gpsLat: seed.at.lat, gpsLng: seed.at.lng, locale: seed.locale });
       this.farmers.push({ ...seed, row });
       await this.account('farmer', row.id, phone, seed.name, `demo-farmer-${seed.key}`);
       // Most farmers have had their identity and mobile-money name checked; some only their phone.
@@ -621,11 +633,19 @@ class World {
 
   // ── one trade, through the domain ───────────────────────────────────────────
 
-  private async listing(farmer: FarmerRow, crop: string, units: number, band: Band, askPerKg: number, channel: 'ussd' | 'web' | 'ivr', readyDate?: number): Promise<Lot> {
+  private async listing(
+    farmer: FarmerRow,
+    crop: string,
+    units: number,
+    band: Band,
+    askPerKg: number,
+    channel: 'ussd' | 'web' | 'ivr',
+    opts: { readyDate?: number; photo?: boolean } = {},
+  ): Promise<Lot> {
     const spec = CROPS[crop]!;
     const kgPerUnit = getUnit(getCommodityByCode(crop).id, spec.unit).kgPerUnit;
     this.lotSeq += 1;
-    return registerLot({
+    const lot = await registerLot({
       farmerId: farmer.row.id,
       commodityCode: crop,
       unitCode: spec.unit,
@@ -633,12 +653,22 @@ class World {
       declaredBand: band,
       askingPricePerUnit: cedis(askPerKg * kgPerUnit),
       harvestedAt: this.clock.now() - this.dice.int(1, 6) * DAY,
-      readyDate,
+      readyDate: opts.readyDate,
       community: farmer.town,
       landmark: farmer.landmark,
       channel,
       clientKey: `demo-lot-${this.lotSeq}`,
     });
+    await this.listingPhoto(farmer, lot, crop, opts.photo === true);
+    return lot;
+  }
+
+  /** The crop's real photo on the listing card, through the same step a farmer's upload takes. */
+  private async listingPhoto(farmer: FarmerRow, lot: Lot, crop: string, wanted: boolean): Promise<void> {
+    const photo = wanted ? LISTING_PHOTOS[crop] : undefined;
+    if (!photo) return;
+    const bytes = await samplePhotoBytes(photo);
+    if (bytes) await addLotPhoto({ lotId: lot.id, farmerId: farmer.row.id, buffer: bytes });
   }
 
   /** The offer now waiting on this farmer for this listing. */
@@ -651,7 +681,7 @@ class World {
   private async trade(plan: TradePlan): Promise<TradeResult> {
     const { farmer, buyer, crop, units, band } = plan;
     const kgPerUnit = getUnit(getCommodityByCode(crop).id, CROPS[crop]!.unit).kgPerUnit;
-    const lot = await this.listing(farmer, crop, units, band, plan.perKg * 1.06, plan.channel);
+    const lot = await this.listing(farmer, crop, units, band, plan.perKg * 1.06, plan.channel, { photo: plan.photo });
     this.clock.advance(plan.pace.toBid);
 
     let offer: Offer;
@@ -800,7 +830,7 @@ class World {
     const at = (hoursAgo: number) => this.now - hoursAgo * HOUR;
     const pace = (m: number) => ({ toBid: 30 * m * MINUTE, negotiate: 30 * m * MINUTE, toTransport: 40 * m * MINUTE, toPickup: 3 * m * HOUR, travel: 0, toReceipt: 90 * m * MINUTE });
     const price = (crop: string) => Math.round(this.priceOn(crop, 0));
-    const plan = (p: Omit<TradePlan, 'via' | 'counter' | 'pace'> & Partial<Pick<TradePlan, 'via' | 'counter' | 'pace'>>): TradePlan => ({ via: 'request', counter: false, pace: pace(1), ...p });
+    const plan = (p: Omit<TradePlan, 'via' | 'counter' | 'pace'> & Partial<Pick<TradePlan, 'via' | 'counter' | 'pace'>>): TradePlan => ({ via: 'request', counter: false, pace: pace(1), photo: true, ...p });
 
     // A claim: delivered last night, the buyer found two bags light this morning.
     this.clock.set(at(23));
@@ -875,7 +905,7 @@ class World {
       const farmer = this.farmer(key);
       this.clock.set(this.now - daysListed * DAY - this.dice.int(3, 10) * HOUR);
       const readyDate = readyInDays > 0 ? this.clock.now() + readyInDays * DAY : undefined;
-      lots.push({ farmer, lot: await this.listing(farmer, crop, units, band, this.priceOn(crop, daysListed) * ask, channel, readyDate) });
+      lots.push({ farmer, lot: await this.listing(farmer, crop, units, band, this.priceOn(crop, daysListed) * ask, channel, { readyDate, photo: true }) });
     }
 
     type R = [buyer: string, crop: string, kg: number, minBand: Band, priceLift: number, windowDays: number, hoursAgo: number];

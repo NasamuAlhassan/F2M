@@ -57,6 +57,25 @@ No phone number or password is asked for. Judges with a link can start here.
 - With demo mode off, the buttons are hidden, the server refuses to make guests (404) and any
   guest session stops working (401).
 
+## The demo world: languages and photos
+
+**Reset scene** fills the stage with made-up farmers, buyers and drivers (`apps/server/src/demo/`).
+
+- **Languages.** Each farmer has the language people around their town would choose: Twi in the
+  Akan regions, Ewe in Volta and Oti, Dagbani in Northern and North East, Kusaal around Bawku, Hausa
+  in a few northern towns, English here and there. `/impact` counts all six. Their texts and calls
+  use it where a reviewed translation exists and English where not. Nobody's words are made up: the
+  world holds no spoken listing and no transcript. Signing in as a Twi farmer on a fresh browser
+  switches the screens to Twi only if Twi is live (`I18N_DRAFT_LOCALES_LIVE` or a reviewed catalog).
+- **Photos.** The maize, tomato, yam, rice and onion listings show real photos from Wikimedia
+  Commons, each with its credit ("Photo: author · CC BY-SA 4.0", linked to its page). They are
+  listing photos only: no seeded listing has an AI grade.
+- **Use a sample photo** (demo mode only). On an order's pickup step, next to **Add a photo**, it
+  opens the six photos (five from Ghana, one sprouting onion from Norway). The one picked goes up
+  like a camera photo and **Check quality** grades it live with whichever grader is configured.
+  The same sample graded again in one scene reuses its first reading, dated. Credits and licence:
+  `apps/web/public/images/commons/CREDITS.md`.
+
 ## The stage view (projector)
 
 `/demo/stage`, same presenter key as the panel. The left half is the farmer's Demo phone, the

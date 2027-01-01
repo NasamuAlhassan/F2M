@@ -77,6 +77,7 @@ export * from './domain/settings';
 export * from './domain/deals';
 export * from './storage/index';
 export * from './domain/photos';
+export * from './domain/samplePhotos';
 export * from './domain/gradingFlow';
 export * from './domain/marketPrices';
 export * from './domain/priceIntel';

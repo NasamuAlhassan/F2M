@@ -5,6 +5,7 @@ import { db } from '../db/client';
 import { lots as lotsTable, photos, type Photo } from '../db/schema';
 import { getContract } from './contracts';
 import { DomainError, notFound } from './errors';
+import { samplePhotoFor, samplePhotoKey } from './samplePhotos';
 import { appendLotEvent } from './trace';
 import type { GradingImage } from '../providers/grading/index';
 import { getMediaStore } from '../storage/index';
@@ -39,6 +40,16 @@ export async function readPhoto(buffer: Buffer, maxPixels = MAX_PHOTO_PIXELS): P
   }
 }
 
+/**
+ * Where a photo is kept: a fresh name under its lot, or, for one of the demo's sample photos sent
+ * byte for byte, that sample's own name (samplePhotos.ts), so screens can credit it and it is
+ * stored once however often it is sent. Nothing deletes photo files, so a shared one stays.
+ */
+function storedKey(lotId: string, original: Buffer): string {
+  const sample = samplePhotoFor(original);
+  return sample ? samplePhotoKey(sample) : path.posix.join('photos', lotId, `${crypto.randomUUID()}.jpg`);
+}
+
 export async function addPhoto(opts: {
   contractId: string;
   buffer: Buffer;
@@ -52,8 +63,8 @@ export async function addPhoto(opts: {
 
   const processed = await readPhoto(opts.buffer);
 
-  const fileName = `${crypto.randomUUID()}.jpg`;
-  await getMediaStore().put(path.posix.join('photos', contract.lotId, fileName), processed, 'image/jpeg');
+  const key = storedKey(contract.lotId, opts.buffer);
+  await getMediaStore().put(key, processed, 'image/jpeg');
 
   return db.transaction(async (tx) => {
     const photo = (await tx
@@ -61,7 +72,7 @@ export async function addPhoto(opts: {
               .values({
                 lotId: contract.lotId,
                 contractId: contract.id,
-                path: path.posix.join('photos', contract.lotId, fileName), // posix — it becomes a URL
+                path: key, // posix — it becomes a URL
                 mime: 'image/jpeg',
                 bytes: processed.byteLength,
               })
@@ -92,8 +103,8 @@ export async function addLotPhoto(opts: { lotId: string; farmerId: string; buffe
 
   const processed = await readPhoto(opts.buffer);
 
-  const fileName = `${crypto.randomUUID()}.jpg`;
-  await getMediaStore().put(path.posix.join('photos', lot.id, fileName), processed, 'image/jpeg');
+  const key = storedKey(lot.id, opts.buffer);
+  await getMediaStore().put(key, processed, 'image/jpeg');
 
   return db.transaction(async (tx) => {
     const photo = (await tx
@@ -101,7 +112,7 @@ export async function addLotPhoto(opts: { lotId: string; farmerId: string; buffe
               .values({
                 lotId: lot.id,
                 contractId: null,
-                path: path.posix.join('photos', lot.id, fileName),
+                path: key,
                 mime: 'image/jpeg',
                 bytes: processed.byteLength,
               })
