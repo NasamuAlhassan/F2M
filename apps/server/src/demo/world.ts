@@ -120,6 +120,47 @@ const CROPS: Record<string, CropSpec> = {
   COWPEA: { unit: 'BAG_100KG', base: 1010, units: [4, 14], drift: 0.06 },
 };
 
+/** The open listings: farmer, crop, units, declared grade, asking price against the day's level, ready in days, channel, days listed. */
+type OpenListing = [farmer: string, crop: string, units: number, band: Band, ask: number, readyInDays: number, channel: 'ussd' | 'web' | 'ivr', daysListed: number];
+const OPEN_SMALL: OpenListing[] = [
+  ['ama', 'MAIZE', 60, 'B', 1.05, 0, 'ussd', 4],
+  ['yawf', 'MAIZE', 30, 'A', 1.08, 0, 'ussd', 2],
+  ['ayamba', 'GROUNDNUT', 25, 'A', 1.06, 0, 'ussd', 3],
+  ['atinga', 'TOMATO', 12, 'B', 1.04, 0, 'ussd', 0],
+  ['korkor', 'PEPPER', 10, 'B', 1.05, 0, 'web', 1],
+  ['nana', 'PLANTAIN', 80, 'B', 1.03, 0, 'ivr', 1],
+  ['kafui', 'CASSAVA', 12, 'B', 1.02, 0, 'ussd', 2],
+  ['adiza', 'SOYBEAN', 20, 'B', 1.05, 0, 'web', 5],
+  ['atinga', 'MILLET', 10, 'B', 1.04, 12, 'ussd', 3],
+  ['ama', 'YAM', 3, 'B', 1.05, 0, 'ussd', 6],
+];
+
+const OPEN_MORE: OpenListing[] = [
+  ['sarpong', 'MAIZE', 50, 'B', 1.04, 21, 'web', 2],
+  ['iddrisu', 'RICE', 40, 'A', 1.05, 0, 'ussd', 3],
+  ['adongo', 'RICE', 30, 'A', 1.06, 0, 'ivr', 1],
+  ['esi', 'RICE', 20, 'B', 1.04, 0, 'ussd', 4],
+  ['dery', 'GROUNDNUT', 30, 'B', 1.05, 0, 'ussd', 2],
+  ['edem', 'ONION', 18, 'B', 1.06, 0, 'ussd', 1],
+  ['kwaku', 'TOMATO', 15, 'B', 1.05, 0, 'web', 0],
+  ['akosua', 'PLANTAIN', 100, 'B', 1.02, 0, 'ussd', 2],
+  ['ampofo', 'CASSAVA', 10, 'B', 1.03, 0, 'ussd', 3],
+  ['bayor', 'MILLET', 12, 'B', 1.05, 0, 'ussd', 5],
+  ['nabie', 'SORGHUM', 15, 'B', 1.04, 0, 'ussd', 4],
+  ['wumbei', 'SORGHUM', 18, 'B', 1.03, 9, 'ussd', 2],
+  ['fatimatu', 'SOYBEAN', 25, 'B', 1.05, 0, 'ussd', 3],
+  ['memunatu', 'SOYBEAN', 20, 'A', 1.06, 0, 'ivr', 1],
+  ['zenabu', 'COWPEA', 10, 'B', 1.05, 0, 'ussd', 2],
+  ['azure', 'COWPEA', 8, 'A', 1.07, 0, 'ussd', 6],
+  ['safia', 'YAM', 4, 'B', 1.04, 0, 'ussd', 3],
+  ['nsor', 'YAM', 5, 'B', 1.05, 0, 'ussd', 1],
+  ['quansah', 'PLANTAIN', 60, 'B', 1.04, 0, 'ivr', 2],
+  ['ocansey', 'PEPPER', 8, 'B', 1.06, 0, 'ussd', 1],
+];
+
+/** Farmers with open listings: the ones judges meet first, so most of the history is theirs. */
+const REGULARS = new Set([...OPEN_SMALL, ...OPEN_MORE].map((l) => l[0]));
+
 const CAPACITY: Record<DriverSeed['vehicle'], number> = { tricycle: 400, van: 1500, light_truck: 5000 };
 
 /** Practice market reports: real market names, made-up prices. */
@@ -527,7 +568,12 @@ class World {
       const crop = this.dice.pick(buyer.crops);
       const growers = this.farmers.filter((f) => f.crops.includes(crop));
       if (growers.length === 0) continue;
-      const farmer = this.dice.pick(growers);
+      // Most of the history belongs to a core of farmers, so their records (and ratings, shown from
+      // three up) fill out; the rest to others with open listings, a little to everyone.
+      const core = growers.filter((f) => SMALL.farmers.includes(f.key));
+      const regulars = growers.filter((f) => REGULARS.has(f.key));
+      const roll = this.dice.float();
+      const farmer = this.dice.pick(core.length > 0 && roll < 0.6 ? core : regulars.length > 0 && roll < 0.9 ? regulars : growers);
       const spec = CROPS[crop]!;
       const kgPerUnit = getUnit(getCommodityByCode(crop).id, spec.unit).kgPerUnit;
       let units = this.dice.int(spec.units[0], spec.units[1]);
@@ -824,43 +870,8 @@ class World {
    * produce whose offers lapse in two hours.
    */
   private async openMarket(): Promise<void> {
-    type L = [farmer: string, crop: string, units: number, band: Band, ask: number, readyInDays: number, channel: 'ussd' | 'web' | 'ivr', daysListed: number];
-    const small: L[] = [
-      ['ama', 'MAIZE', 60, 'B', 1.05, 0, 'ussd', 4],
-      ['yawf', 'MAIZE', 30, 'A', 1.08, 0, 'ussd', 2],
-      ['ayamba', 'GROUNDNUT', 25, 'A', 1.06, 0, 'ussd', 3],
-      ['atinga', 'TOMATO', 12, 'B', 1.04, 0, 'ussd', 0],
-      ['korkor', 'PEPPER', 10, 'B', 1.05, 0, 'web', 1],
-      ['nana', 'PLANTAIN', 80, 'B', 1.03, 0, 'ivr', 1],
-      ['kafui', 'CASSAVA', 12, 'B', 1.02, 0, 'ussd', 2],
-      ['adiza', 'SOYBEAN', 20, 'B', 1.05, 0, 'web', 5],
-      ['atinga', 'MILLET', 10, 'B', 1.04, 12, 'ussd', 3],
-      ['ama', 'YAM', 3, 'B', 1.05, 0, 'ussd', 6],
-    ];
-    const more: L[] = [
-      ['sarpong', 'MAIZE', 50, 'B', 1.04, 21, 'web', 2],
-      ['iddrisu', 'RICE', 40, 'A', 1.05, 0, 'ussd', 3],
-      ['adongo', 'RICE', 30, 'A', 1.06, 0, 'ivr', 1],
-      ['esi', 'RICE', 20, 'B', 1.04, 0, 'ussd', 4],
-      ['dery', 'GROUNDNUT', 30, 'B', 1.05, 0, 'ussd', 2],
-      ['edem', 'ONION', 18, 'B', 1.06, 0, 'ussd', 1],
-      ['kwaku', 'TOMATO', 15, 'B', 1.05, 0, 'web', 0],
-      ['akosua', 'PLANTAIN', 100, 'B', 1.02, 0, 'ussd', 2],
-      ['ampofo', 'CASSAVA', 10, 'B', 1.03, 0, 'ussd', 3],
-      ['bayor', 'MILLET', 12, 'B', 1.05, 0, 'ussd', 5],
-      ['nabie', 'SORGHUM', 15, 'B', 1.04, 0, 'ussd', 4],
-      ['wumbei', 'SORGHUM', 18, 'B', 1.03, 9, 'ussd', 2],
-      ['fatimatu', 'SOYBEAN', 25, 'B', 1.05, 0, 'ussd', 3],
-      ['memunatu', 'SOYBEAN', 20, 'A', 1.06, 0, 'ivr', 1],
-      ['zenabu', 'COWPEA', 10, 'B', 1.05, 0, 'ussd', 2],
-      ['azure', 'COWPEA', 8, 'A', 1.07, 0, 'ussd', 6],
-      ['safia', 'YAM', 4, 'B', 1.04, 0, 'ussd', 3],
-      ['nsor', 'YAM', 5, 'B', 1.05, 0, 'ussd', 1],
-      ['quansah', 'PLANTAIN', 60, 'B', 1.04, 0, 'ivr', 2],
-      ['ocansey', 'PEPPER', 8, 'B', 1.06, 0, 'ussd', 1],
-    ];
     const lots: Array<{ farmer: FarmerRow; lot: Lot }> = [];
-    for (const [key, crop, units, band, ask, readyInDays, channel, daysListed] of this.full ? [...small, ...more] : small) {
+    for (const [key, crop, units, band, ask, readyInDays, channel, daysListed] of this.full ? [...OPEN_SMALL, ...OPEN_MORE] : OPEN_SMALL) {
       const farmer = this.farmer(key);
       this.clock.set(this.now - daysListed * DAY - this.dice.int(3, 10) * HOUR);
       const readyDate = readyInDays > 0 ? this.clock.now() + readyInDays * DAY : undefined;
@@ -923,12 +934,26 @@ class World {
   // ── tidying and counting ────────────────────────────────────────────────────
 
   /**
-   * On the simulated rails only: send the texts and place the calls the world queued, at the
-   * world's time, so a farmer's inbox reads as it happened and nothing months old goes out later.
+   * The texts and calls the world queued. On the simulated rails they go out now, at the world's
+   * time, so an inbox reads as it happened and nothing months old goes out later. With a real
+   * carrier configured they never go: the world's own (made-up numbers only) are closed as not sent.
    */
   private async flushMessages(): Promise<void> {
+    const reason = 'Made-up demo number: never sent to a carrier';
     if (config.NOTIFY_PROVIDER === 'mock') await sendPendingNotifications();
+    else {
+      await db
+        .update(schema.notifications)
+        .set({ status: 'failed', error: reason })
+        .where(and(eq(schema.notifications.status, 'pending'), like(schema.notifications.phone, `${DEMO_PHONE_PREFIX}%`)));
+    }
     if (config.VOICE_PROVIDER === 'mock') await placePendingVoiceCalls();
+    else {
+      await db
+        .update(schema.voiceCalls)
+        .set({ status: 'failed', outcome: JSON.stringify({ result: reason }), updatedAt: Date.now() })
+        .where(and(eq(schema.voiceCalls.status, 'pending'), like(schema.voiceCalls.phone, `${DEMO_PHONE_PREFIX}%`)));
+    }
   }
 
   private dayStart(daysAgo: number): number {
