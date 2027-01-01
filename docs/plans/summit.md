@@ -55,7 +55,7 @@ reproducible evaluation is stream F below.
 | D | Honest photo grading: grader named on every grade, stand-in shown in amber, at most 3 photos, strict JSON, second real model, reuse real results, HF token for the speech Space | done (migration 0022, D-068) |
 | E | Request box that never fails (rules first, AI fills gaps, chips marked rules/AI) and a why-this-match card | done |
 | F | Price model evaluation on WFP Ghana data, pre-registered: no method beat "same as last month" on the held-out year; nothing adopted ([report](../research/price-forecast-evaluation.md)) | done |
-| G | Free-licence produce photos for the stage grading demo | done 2027-01-01: resized into the repo with credits, on the demo world's listings, "Use a sample photo" on the pickup step in demo mode |
+| G | Free-licence produce photos for the stage grading demo | done 2027-01-01: resized into the repo with credits; where they are used, see H5 |
 | H | Booth kiosk reset, public /demo page with QR, landing "What the AI does" | done |
 | H2 | Practice prices kept out of real estimates; outlook coverage look-ahead; honest grader wording before grading and in texts; no placeholder dial code in real texts | done |
 | H3 | Guest "look around as buyer / farmer / driver" (demo mode only), stage split view `/demo/stage`, "AI at work" strip on the deal page, public `/impact` page (labelled simulated) | done |
